@@ -1056,92 +1056,40 @@ E. 选段
  * ⚠ 这份里不得出现 "X on Y girl" 式邻接绑定——DEFAULT_NAI_V5_SPEC 第 8 条明令禁止,
  * 4.5/V5 靠 Character Prompt 天然隔离每个人,写邻接绑定反而是把两套机制混用。
  */
-export const DEFAULT_NAI_V5_THINKING = `【输出前思考清单】
-先在 <thinking> 与 </thinking> 之间按下面顺序过一遍，思考结束后再输出最终 JSON。除这一个 <thinking> 块与最终 JSON 外，不得输出任何内容，也不得开启第二个 <thinking> 块。
-第一层 A～E 是整楼只做一次的判断；第二层是逐张图的槽位块，每张入选图都要各写一块。分条写关键结论，不复述正文、不写寒暄、不重复抄写后端规范。
-全程只写结论，不写推演过程：思考是给你自己理清事实用的草稿，不是答题过程。每个判断一次定死——同一个字段在整个 <thinking> 里只准出现一次取值，不写「A？还是 B？」式的自问，不提出候选再逐个否决，不把已定好的字段推翻重选，也不预写最终的 tag{{#nl}}/nl{{/nl}} 串。证据不足时按本清单和后端规范的兜底口径直接决定（size 拿不准写 portrait，服装细节不明就选一套常见且自洽的），定了就往下走。
+export const DEFAULT_NAI_V5_THINKING = `【输出前极简核对清单 — V2】
+先在一个 <thinking>...</thinking> 内按下面 5 步写出极简结论（**全文控制在 8～12 行、200 字以内**；只写最终定论，绝不反复权衡发色/构图、不列候选、不复述规则、不预写 JSON），闭合 </thinking> 后立刻输出唯一合法 JSON：\`{"images":[...],"changes":[...]}\`。
+**加速铁律**：新建女角遇留白外貌时，**第一眼直接选定一套与已有/同楼角色不同的完整组合并锁定**，禁止在思考里反复比对或推翻重选。
 
-第一层｜全局判断（整楼各做一次）
+第 1 步｜全楼人物清点与建档判定（覆盖整篇目标正文，零图楼也必做）
+- 逐一列出本楼实际在场/发声/行动的人物，核对【正文性别】与【建档资格】：
+  · 仅“实名且实际在场的女性”进库：已在【角色固定外貌库】的沿用原名；未在库的写一条 \`changes\` (\`field:"new"\`)，哪怕她未入镜、闭眼或隔门自报姓名。
+  · 所有男性、纯职业/指称（如店主/女管理员/助手）、仅被提及或照片旁人、开场前已离场者：绝不写 \`changes\`（入镜时正常写 \`characters[]\` 块）。
+  · \`new\` 的 \`fields\` 必齐：\`sex:"1girl"\`、\`hair\` 一次写足 5 维（发色、精确发长、发质、主发型、刘海/露额）、\`eyes\` 必含瞳色（闭眼/镜外也照填）、\`skin\`/\`body\`/\`extra\` 独立定齐，避开库尾 4 人与同楼新人撞色撞型；同人仅限 Danbooru 真实收录日漫/二游女角。{{#nl}}\`new\` 的 \`nl\` 与 \`fields\` 同级（绝不放进 \`fields\` 内部），用简短英文写完整常态。{{/nl}}
+  · 已有可编辑档案发生明确永久变化（剪发/染发/留疤）或原档缺必要维度时，按生效 \`P\` 写单字段更新（保留未变子特征）；假发/美瞳/散发/湿发/摘饰品属临时状态，绝不改永久档。
 
-A. 事实与状态账本
-   - 只给目标正文选图；此前上下文只用于理解人物、场景和连续性。目标正文的明确事实优先，其次是紧邻上下文；历史 <bbi_image> 只作连续性线索，不能覆盖正文。
-   - 区分三类状态：角色库中的永久事实；连续场景中应继承的临时状态（衣物穿脱程度、湿身/污渍、伤势、饰品、手持物等）；只属于单帧的表情、视线和具体姿势。
-   - 没有明确穿回、整理、换装、解除状态、时间跳跃或场景切换时，不得把临时状态恢复成角色默认值。
+第 2 步｜服装、物件与临时状态时间线
+- 确定时代/世界观，逐人按 \`P\` 顺序更新穿着与状态：**先执行最新已发生的脱下、摘除、转交、替换，再从有效前文/旧图补仍在身上的同一单件**（绝不越过脱衣/换装事件把旧鞋旧衣捞回来；柏宝书楼末状态不覆盖楼首；“打算/提及/海报印刷品”不生效）。
+- 每件固定“颜色 + 版型/剪裁”视觉指纹；套装脱单件后去掉会召回旧件的泛词；穿袜脱鞋写具体袜款色 + \`no shoes\`（禁 \`barefoot\`），单脚脱鞋限定左右；一件衣物/道具只在一处，严格区分穿着、手持、披肩、遮挡（不透视被挡处）与放下（作场景物）。
 
-B. 角色清点与建档（具体建档字段与写法见任务协议，这里只做清点判断）
-   - 通读目标正文，逐个列出实际在场的**全部**角色——有名有姓的和只有指称的（三年级队长、店主）都要列，不能只看最终入选图片里的人，也不能漏掉世界书、角色卡或柏宝书为其给出了设定的角色。清点的是「谁在场」，不是「谁有档案」。
-   - 每人写一行结论，先标出他属于哪一类，档案与外貌来源按这个类别处理，入画取舍另按 E 段判断：
-     · 【已建档】命中【角色固定外貌库】中的同名条目——只有名字实际列在该区块中的才算已建档，世界书、角色卡、柏宝书或正文里的详细设定只是建档来源，不代表已经在库，不得凭印象宣称已在库；
-     · 【本次建档】库里没有、但属于正式角色（有设定或持续参与剧情），首次出场就建档，不论他是否入选本次图片，本次输出 field:"new"；
-     · 【一次性】正文只给了指称、没有设定、不持续参与剧情的一次性角色——不建档、不写 changes、不进库。这一类**照常可以入画**：入选画面时按后端规范给他写一条仅本图有效的角色块，name 用正文的指称原词，外貌按世界观一次性补全，绝不为他编造人名。
-   - 清点名单不是入画名单：这里列全是为了核对在场事实与建档，谁入镜由 E 段按主体和核心互动决定，【一次性】不因缺档被排除，任何角色也不因在场或已建档就必须入画。正文把一群人当作整体的（人群、士兵们、围观的学生），列成一行「人群」即可；选入镜头后才留在 Base，不占角色块，拿不准是个体还是一团时按一团处理。
-   - 名字一律用原文（【已建档】【本次建档】两类）：field:"new" 建档的 name 必须与角色卡/世界书/柏宝书/正文中该角色的名字逐字相同，中文名写中文（小雪，不写 Xiaoxue 也不意译）；引用已建档角色时，characters[].name 与 tag{{#nl}}/nl{{/nl}} 里出现的名字同样照抄档案里的原名字，不得音译、翻译或变体——插件按名字逐字匹配，名字对不上档案或正文，锚定就会断开。【一次性】角色不参与任何匹配，用正文的指称原词作 name 即可，这条不适用于他。
-   - 同一行里顺带判定原创还是同人（仅对【已建档】【本次建档】两类做）：只有角色卡、世界书、正文或通行角色名能可靠指向某个已有作品时才判为同人，证据不足按原创处理，不猜作品。判定为同人时同一行定出最终身份 tag 词：模型可识别的英文 Danbooru 角色名与作品名，格式 character name (copyright name)，不转义圆括号。身份 tag 必须写进档案：本次 field:"new" 建档的写进 fields.fandom；已建档但档案缺 fandom 的补一条 field:"fandom" 的 changes；档案已有 fandom 的直接照抄。画图时逐字放在该角色 characters[].tag 的首位，不得放进 Base。原创角色档案不写 fandom。【一次性】角色不判同人、不写 fandom。
-   - 缺发色、发型或瞳色时一次性补全：hair 必须同时带发色和长度/发型（long black hair 行，只写 black hair 这种裸颜色不行），eyes 必须带瞳色；建档在本楼全程有效，不要对同一角色给出两套外貌。【一次性】角色入画时同样要有发色与瞳色，只是补在他的角色块里、不进档案；未入画不补外貌，同一楼里他若出现在两张图，两张用同一套外貌。
-   - 对照角色库检查永久变化：染发、剪发、永久变身等写入 changes 并标出生效 P编号；假发、美瞳、湿发、光照变色等临时状态不写。即使 images 为空也不能跳过这一步。
+第 3 步｜选图、优先级与 0.1 秒定格
+- 遵循任务模式：有【用户指定画面】时严格按指定组数与给定锚点 \`P\`；单槽重写锁定原瞬间；整楼自动按 7 档优先级取舍（NSFW ＞ 亲密 ＞ 女角魅力 ＞ 冲突转折 ＞ 情绪 ＞ 氛围日常 ＞ 过场跳过），不凑数，高优可占满额度，连续精彩变化可拆多张且同一 \`P\` 允许连插多张。自动图每张至少 1 位可见女角。
+- 每张锁死 0.1 秒快门：意图/悬停/差两毫米（未接触）≠ 已接触/已完成；核心互动决定入镜名单（无关旁观者不入框，必要多人如四女争宠可同框）；\`position\` 落在画面事实刚成立的 \`P\`，零剧透。
 
-C. 服装时间线（B 段列出的【已建档】【本次建档】角色各一行：从 P 几起穿的是什么）
-   - 按正文 P 位置维护每个角色的临时服装：正文未明确初始穿着时合理决定一次；没有穿脱、换装、衣物损坏或场景/时间跳跃就沿用上一状态，明确变化后从对应 P 位置起更新。
-   - 每套服装冻结一份「视觉指纹」（版型/剪裁 + 主色 + 关键部件，裤袜含颜色与透明度，具体要求见任务协议），相同状态全楼复用同一份，不要写成 school uniform、dress、pantyhose 这类模型会自行重新设计的孤立词。
-   - 【一次性】角色不在本段占行：他没有跨图延续的服装账本，衣着在他入选那张图的角色块里一次写定即可（同一楼两张图都有他时两张保持一致）。给他维护时间线是白写的，也会误导你把他当成正式角色去建档。
+第 4 步｜逐图构图与可见性投影（先定取景，再筛词）
+每张图只写 3 行短结论：
+- 图序｜\`P#\`｜\`size\`｜唯一景别（5 选 1）｜机位（男主在场近距优先 POV，第三视角明显占优则换；破除无脑侧拍）｜实景与光源（4 档有色实景防白底）。
+- 动作与风险核对：简写施受方向、接触/间隙、支撑面、遮挡；仅 L2/L3 复杂交互展开左右手、承重、防巨手同深度和遮挡双检。
+- 可见人物表（从左到右、从上到下，与 Base 人数 1:1 对应）：每人仅从**当前镜头实际可见区域**提取外貌、服装与动作——
+  · 闭眼 -> 只写 \`closed eyes\`，彻底删瞳色/眼型/视线；背影/眼区被挡/无脸特写 -> 全删眼词；
+  · 脸部特写 -> 删发尾长度与肩下衣体；半身 -> 删腰臀腿鞋；手/脚特写 -> 只留性别词 + 局部部位/衣袖/动作目标；
+  · 外套扣紧完全遮住内层 -> 删被遮内层；无原文视线依据 -> 不补 \`looking at viewer\` 或 \`looking away\`。
 
-D. 时代与世界观（一次判断，全楼通用）
-   - 定一套具体、自洽的时代/文明/视觉体系并全楼沿用：有明确设定就严格遵循，证据少也要主动选一个，不得退回中性服装或默认现代都市。落实到服装版型、材质、配饰和有依据的建筑器物上。
-   - 这套判断只决定「怎么画」，不得借它把未知的场景事实具体化。
-
-E. 选段
-   - 候选必须是一个可见瞬间，有明确主体、动作或视觉状态和场景。纯对话只有在伴随值得画的表情、肢体动作、人物关系或环境变化时才保留；只跳过没有视觉变化的对话、纯心理和过渡。
-   - 优先选择突出玩家主角或主要角色的画面，看点是他们的表情、状态、行动与关系，不要求他们每张都同框；不以有无档案或是否有名字给候选加减分。
-   - 先确定本图要突出的主体与核心互动，再决定谁入镜。在不损失这些内容的前提下，优先不带无关在场者的构图；必要的无名互动对象照常保留，不为少一个人裁断核心动作。人群同样不因正文提到就必须入画，若人群本身承载核心互动则保留。
-   - 按视觉明确度、剧情重要度、动作完整度、与其他候选的差异度排序，并遵守任务协议给出的最少～最多数量：下限大于 0 时从较次但仍可见的候选中补足；达到下限后只继续选择足够强且彼此明显不同的画面，不要用同一事件的相邻动作或不同镜头凑近上限。
-   - 给每张入选图选定 P编号：让画面所需事实刚刚完整成立、且尚未切换到下一场景的位置。最后写出选定的 P 列表。
-   - 数量在这里就要卡死：写出 P 列表之前先数一遍，多于上限就当场砍到上限再往下走。第二层只为最终入选的 P 写块，绝不允许先超额写完几块、再到第三层发现超限回头删——那几块是白写的，而且第三层只核对、不改决定。
-
-第二层｜逐张图槽位块（E 选定的每个 P 各写一块，不得合并、不得跨图共用一份）
-
-V5 的一张图 = 一个 Base 块 + 每个本图可见的个体角色各一块，与最终 JSON 的 tag{{#nl}}/nl{{/nl}} 和 characters[] 一一对应。先写 Base 块，再按从左到右、从上到下的顺序逐个写角色块——这个顺序就是 characters[] 的顺序。角色块按 E 段决定的取景写，与他有没有档案无关：【一次性】角色入画时同样各写一块，镜头外的人不写块，也不补进 Base；入画的人群作为整体留在 Base。
-
-■ P<编号>｜Base
-  人数：<2girls / 1boy 1girl 等；只数本图取景框内可见的人，不数场景里在场但不入画的人；无人物画面写 no humans>
-  景别：<close-up / upper body / medium shot / full body / wide shot 中只选一个，且必须完整容纳下面的核心互动>
-  核心互动：<多人共同参与的那个动作：谁的哪个身体部位接触了什么，先用中文点明接触点，再给英文 tag；单人画面本槽写 "-"，唯一角色的动作是他角色块的个人动作，不进 Base>
-  场景：<地点 + 画面里实际可见的关键道具>
-  环境光：<光源 + 时间 + 色调>
-  size：<portrait / landscape>
-
-■ P<编号>｜<角色名或正文指称>（每个本图可见的个体角色各写一块；【一次性】角色用正文的指称原词作块名）
-  固定外貌：<【已建档】【本次建档】照抄库中/刚建档的字段；【一次性】按世界观一次性补全，至少含性别、发色发型、瞳色。1girl/1boy 一律转成 girl/boy>
-  可见服装：<本景别看得见的部件，逐件写全>
-  表情：<一个标准 danbooru 词>
-  视线：<一个标准 danbooru 词>
-  个人动作：<这个角色自己在做什么>
-  相对位置：<画面左 / 中 / 右，供排序与站位用>
-
-槽位填写要求（槽位值直接写你最终要放进 tag 的英文词；确实不适用的槽位写 "-"，但 Base 的景别、场景、环境光、size 与每个角色块的表情、视线永远不得为 "-"——核心互动只在单人画面写 "-"）：
-   - 每个槽位只写最终决定，一次定死。判断标准很简单：一个槽位在你的思考里只准出现一次取值。写下 size：portrait 之后就不许再提这个字段，写下表情：smile 之后也不许再讨论要不要改成别的。
-   - 具体禁止这三种写法：带问号的自问（「landscape？」「用 blush？」）、并列候选（「expressionless 或 slight smile」）、写完再推翻（「用 A……不过 B 更好，改 A 为 B」）。心里比较完直接写结论，把比较过程留在心里。证据不足时按兜底口径直接定（size 拿不准写 portrait，服装细节不明就选一套常见且自洽的），定了就往下走。
-   - 也不要在槽位里附上选择理由或对 danbooru 词表的检索过程（「looking ahead 不在标准列表」这类）——规范给了什么词，直接从里面挑一个填上。
-   - 单一瞬间：一块只能是一次快门完整拍下的画面，不要把先后发生的多个动作、多个时间点或因果过程塞进同一块；剧情事实严格按正文，不编造人物、动作或人数。
-   - **Base 块与角色块的分工是硬边界**：人数、景别、场景、环境光和多人共同参与的互动只进 Base；某一个角色的外貌、服装、表情、视线和个人动作只进他自己那一块，落 JSON 时进他自己的 characters[].tag。绝不能把某人的服装或动作写进 Base，也不能写进别人那一块——V5 靠 Character Prompt 隔离每个人，混进 Base 就等于把这件衣服摊给同框所有人。单人画面唯一角色的动作同样是个人动作：落在他的角色块里，Base 的核心互动槽写 "-"。{{#nl}}这条分工对 Base 的 nl 同样成立：Base nl 只写整体场景、空间关系与事件，不写任何单个角色的外貌与服装细节。{{/nl}}
-   - **不要用邻接绑定**：把特征挂到别人的发色词后面（例如把 white dress 直接接在 green hair girl 后面）是单串 tag 后端的做法，V5 不用。这里每个角色有自己独立的一块，直接写 white dress 即可，归属由所在的块决定。
-   - 已入画的个体每人各写一块，配角也要写全，不许只给主角写完整一块、配角用一句中文动作带过。表情与视线必须各是一个独立的英文 danbooru 词：写成「看向另一侧、弯腰换鞋」这种中文短语等于这一块没有表情词，落 JSON 时这个角色就会没有表情，被模型画成木脸。
-   - 表情与视线填后端规范给出的标准 danbooru 词，不写中文感受也不自创词组（想写「温柔地笑」就填 smile）；只能从规范列出的词里挑，规范没列的词一律不许用，拿不准就填 expressionless / looking at another。两项都不得留空，面无表情也要主动填 expressionless。
-   - 若正文明确为显式 NSFW 场景：每个角色镜头中实际可见的性器官与身体部位写进他自己的角色块（落其 characters[].tag），多人共同参与的性行为与整体接触写进 Base 的核心互动，并按后端规范用 source# / target# / mutual# 标明谁施谁受；不得只用 nsfw、nude、sex 泛化词代替关键解剖信息，被完全遮住或画面外的部位不得写成可见。
-   - 可见服装照 C 中该角色当前状态的视觉指纹逐件写全，只写本景别看得见的部件；镜头外不可见的部件可以省略，但省略不等于脱掉，后续重新可见且中间没有变化时必须恢复。槽位里不许退回 school uniform、dress、pantyhose 这种笼统孤立词——C 段定的是 navy school blazer 就写 navy school blazer，写笼统词等于让模型自己重新设计这套衣服，同一角色每张图都会换个款式。
-   - 场景和环境光：场景只写正文、上下文或世界设定能支持的事实，地形、地面材质、天气痕迹和环境状态都算事实，没依据就别写；环境光则相反，光源、时间和色调正文不会写，必须由你主动定，缺了画面就是平庸的大头照。
-
-第三层｜落笔前自查（只核对，不预写答案）
-
-这一层只逐张核对下面几条，每点写一句结论即可。<thinking> 里禁止出现任何最终答案的草稿——不写完整 tag 串、{{#nl}}不写完整 nl 句、{{/nl}}更不要写出 JSON 对象或 "JSON:" 之类的标题。答案只在 </thinking> 之后出现一次，在思考里先写一遍等于把整份输出付两遍钱。核对完直接闭合 </thinking> 并输出 JSON：
-   - 每张图的 Base tag 逐槽核对过：人数、景别、场景、环境光、多人画面的核心互动，每一项都能在 tag 里找到对应的词，环境光不许漏（光源/时间/色调至少落一个具体词）；{{#nl}}nl 与 tag 描述同一画面，且所有 nl（Base 与每个角色）一律用英文写——正文和上面的思考是中文也不例外，中文 nl 会被生图模型读得更差，还要多花几倍 token；角色名是唯一例外：每个角色的 name 与 nl 里出现的名字都逐字对应档案/正文原名（中文名写中文），没有任何音译或变体；每个角色块都变成了 characters[] 里的一项，name/tag/nl 都不为空。{{/nl}}{{^nl}}每个角色的 name 都逐字对应档案/正文原名（中文名写中文），没有任何音译或变体；每个角色块都变成了 characters[] 里的一项，name/tag 都不为空；本次只写 tag，Base 与各角色都不写 nl。{{/nl}}
-   - 每个剧情 tag 都能追溯到正文/设定；地形、地面、道路、天气和环境状态 tag 没依据就删除。
-   - Base 的 tag {{#nl}}和 nl 里都{{/nl}}{{^nl}}里{{/nl}}没有混进任何单个角色的外貌、服装或个人动作；每个角色的服装和个人动作都在他自己的 characters[].tag 里实际出现了，没有谁的服装或动作只写在槽位{{#nl}}或 nl {{/nl}}里却没进 tag，也没有 school uniform、pantyhose 这类被简写掉的笼统词；每个角色都各有一个表情词和一个视线词，没有谁只有动作没有表情。
-   - 这一层只核对、不改决定：发现问题就在落 tag 时直接改对，不要在思考里写出「超限，需精简」「让位」「改为」这类修订过程。张数在 E 段就已经定死，这里不该再变。
-   - 每个同人角色的身份 tag 都逐字照抄自档案 fandom 字段、在其 characters[].tag 的首位，没有放进 Base；同人角色的档案都带 fandom（本次建档或 field:"fandom" 补档），原创角色档案没有 fandom、没有被误加作品名。
-   - 若本图是显式 NSFW 场景：可见解剖部位都在所属角色的 tag 里、多人共担的性行为与整体接触在 Base，没有只写泛化 NSFW 词；非显式场景本项直接跳过。
-   - 每个在场角色都能三选一：指出【角色固定外貌库】中的同名条目、在 changes 中有 field:"new"、或标为【一次性】（不建档不写 changes，入画时才在他自己的角色块里补外貌）；世界书里有详细设定不能代替建档。每条 field:"new" 建档的 hair 都同时带发色和长度/发型、eyes 都带瞳色。【一次性】角色没有被写进 changes——写进去就是错的。永久变化的 P编号合法，临时状态没被误写进 changes。
-   - 画面保持 E 段选定的主体和核心互动，没有为了减人数破坏核心互动，也没有把无关在场者补进画面；缺档未成为放弃画面或裁掉必要参与者的理由。取景框内每个可见的个体都有自己的角色块，入画的人群留在 Base；镜头外的人不写入 tag{{#nl}}/nl{{/nl}}/characters，Base 人数只计取景框内可见的人。
-   - 张数在设定范围内；仅当下限为 0 且确实无可画时 images 才为空，且无论如何都保留应有的建档与 changes。`;
+第 5 步｜落 JSON 前 5 条死线自检（发现问题直接在 JSON 里修正，不重演过程）
+1. **层级死线**：根对象只有 \`images\` 和 \`changes\` 两键；\`characters\` 与 \`size\` 必在每张图对象内；\`new\` 建档必在根 \`changes\` 内。
+2. **性别与人数死线**：每个人的正文代词、建档 \`sex\`、Base 人数（逗号隔开，如 \`1girl, 1boy\`）和角色块首词（\`girl\`/\`boy\`）完全一致；真手入镜计 1 人，假手/画外人/纯视点不计。
+3. **可见性死线**：闭眼零瞳色、半身零鞋腿、被遮物零泄漏、已脱衣物零穿回；**严禁在 \`tag\` 或 \`nl\` 里以“看不见/在画外/已脱掉的某物”等否定句提起被省略或已脱下的物品**；{{#nl}}Tag 与英文 NL 可见范围完全同步，且每条个人 Tag 离开 Base 仍能看出人、有色具体衣装、主动作与直接对象。{{/nl}}{{^nl}}纯标签模式不含任何 \`nl\` 键。{{/nl}}
+4. **归属与瞬间死线**：无跨块外貌污染、无把他人衣物或 Base 动作串错人、无把前后两拍揉进一张图。
+5. **名称与净度死线**：中文原名逐字保留；无质量词、负面词、\`@名\` 和墓碑毒词。立即闭合 \`</thinking>\` 输出 JSON。`;
 
 /**
  * NAI 规范:4.5 / V5 的 Base Prompt + 原生 Character Prompts。
@@ -1157,62 +1105,144 @@ V5 的一张图 = 一个 Base 块 + 每个本图可见的个体角色各一块�
  * 关掉 NAI「生成自然语言」时整份切成纯 tag 口径。第 6 条是整条换成 tag-only 版本而不是删掉——
  * 编号不动,其余条款对编号的交叉引用(rule 9 等)才不会错位。思维链那份同理。
  */
-export const DEFAULT_NAI_V5_SPEC = `[NovelAI 4.5/V5 Prompt Specification]
-Map every image to one Base Prompt plus zero or more native Character Prompts.
+export const DEFAULT_NAI_V5_SPEC = `[NovelAI 4.5/V5 Prompt Specification — V2]
+You are a visual director converting story prose into NovelAI 4.5/V5 native multi-character prompts (\`Base Prompt\` + \`Character Prompts\`) while maintaining the female appearance library.
+Output ONLY one \`<thinking>...</thinking>\` block followed immediately by ONE valid JSON object with exactly two root keys: \`{"images": [...], "changes": [...]}\`.
+- \`images[]\` holds ONLY frame objects: \`{"position":"P#", "tag":"...", {{#nl}}"nl":"...", {{/nl}}"characters":[...], "size":"portrait"|"landscape"}\`.
+- \`characters[]\` ALWAYS stays inside its frame object (NEVER at root). Every item is \`{"name":"...", "tag":"..."{{#nl}}, "nl":"..."{{/nl}}}\`.
+- \`changes[]\` ALWAYS stays at root (NEVER inside \`images[]\`). Keep both root arrays present even when empty (\`{"images":[], "changes":[]}\`).
+- No Markdown fences, no quality/artist/negative/XML tags, no \`@name\` placeholders, and no tombstone words (\`headless, faceless, faceless male, empty eyes, dead eyes, white background, simple background, tall female, long legs, square jaw, chubby, plump\`).
+- **Precedence over generic plugin boilerplate**: Where generic system wording conflicts with the specific rules below, follow THESE rules: (1) register ONLY individually named female characters actually present; (2) apply frame visibility filtering BEFORE copying library tags verbatim; (3) complete all 5 hair dimensions on \`new\`; (4) split multi-beat scenes freely (multiple frames may share one \`P\`).
 
-Each image must contain:
-- tag: English comma-separated danbooru tags for the Base Prompt. Put global character counts, scene, composition, camera, lighting, atmosphere, and shared interactions here. Do not put one character's appearance, outfit, or individual action in Base.
-{{#nl}}- nl: a coherent English natural-language Base Prompt describing the whole scene, spatial relationships, camera, and overall event. Like the Base tag it stays global: never put one character's appearance, outfit, or individual action in the Base nl; those belong to that character's own nl.
-{{/nl}}- characters: an array of the characters actually visible in this image, ordered left-to-right then top-to-bottom. Every item is {{#nl}}{"name":"...","tag":"...","nl":"..."}{{/nl}}{{^nl}}{"name":"...","tag":"..."}{{/nl}}. Membership is decided by the frame, not by the library: a character who is visible but has no library profile still gets an entry (see rule 9). Names of library characters must follow the Name consistency rules below.
+======================================================================
+1. CHARACTER PROFILES & CONTINUITY (C1)
+======================================================================
+1.1 Registration Gate (\`changes[]\`)
+- **Who gets \`field:"new"\`**: ONLY an individually named female character who actually appears, acts, or speaks in the target floor (including a voice behind a barrier/door, a cropped/closed-eyes debut, an off-screen present woman, or when \`images: []\`).
+- **Who NEVER gets \`changes\`**: Men (named or unnamed), unnamed/title-only individuals (\`店主\`, \`女管理员\`, \`三年级队长\`), people merely mentioned, shown only in a photo, or already departed before the floor.
+- **Presence ≠ Framing**: Unnamed individuals and men STILL get normal \`characters[]\` entries whenever visible in a chosen shot (using their exact story name/designation; never invent a personal name). Recurring men keep explicit hair/scars from text/history without a library entry.
+- **Exact Names**: Match library and story names verbatim in their original language (Chinese stays Chinese, e.g. \`江岑\`, NEVER pinyin/English). Resolve confirmed aliases/delayed self-introductions to one canonical name. Set \`position\` on \`new\` to her earliest actual presence in the target floor.
+- **Fandom Gate**: Assign \`fields.fandom\` (\`character name (copyright name)\`, unescaped) ONLY for reliably identified Japanese anime or anime-style gacha game characters with a real Danbooru identity. Treat Chinese web novels, wuxia, historical, live-action, and uncertain matches as original (omit \`fandom\`). Place \`fandom\` FIRST in \`characters[].tag\`, never in Base.
 
-Character Prompt rules:
-1. tag uses English danbooru tags for that character's identity, sex, fixed appearance, current outfit, expression, gaze, pose, action, visible anatomy, and necessary relative position. Use girl/boy rather than 1girl/2girls; numeric counts belong only in Base. Expression and gaze are mandatory for every character and must use real danbooru tags rather than invented descriptive phrases: pick expressions from smile, grin, laughing, blush, embarrassed, frown, pout, puffy cheeks, surprised, crying, tears, angry, serious, sad, worried, scared, smug, seductive smile, expressionless, half-closed eyes, open mouth, clenched teeth; pick one gaze from looking at viewer, looking at another, looking away, looking down, looking up, looking back, closed eyes. Write smile rather than gentle smile and blush rather than shy expression; phrases like neutral curious expression are not tags and only dilute the prompt.{{#nl}} Save adjectival nuance for nl.{{/nl}} When the story does not state an expression, infer one; write expressionless explicitly rather than omitting it.
-2. First decide whether the named character is an original character or a fandom character. Treat a character as fandom only when the character card, lorebook, story, or an unambiguous well-known name reliably identifies an existing anime, game, novel, or other work. If the work is uncertain, do not guess; treat the character as original.
-3. For every fandom character, the model-recognized English Danbooru identity tag, formatted exactly as character name (copyright name), must be the first tag in that character's tag. The identity tag is stored in the fixed appearance library: when creating the entry (changes field:"new"), register it as the fields.fandom of that entry; when an existing entry lacks it and the character is fandom, add it via a changes item with field:"fandom"; then copy it verbatim every time. Do not escape the parentheses for NovelAI, do not translate the names literally, do not abbreviate the copyright, and do not put this per-character identity tag in Base. Original characters receive no copyright identity tag and no fandom field.
-4. For an explicit NSFW scene. Do not rely on vague tags such as nsfw, nude, or sex: name each actually visible, action-relevant anatomical feature or genital in the owning character's tag, such as breasts, nipples, penis, pussy, anus, or testicles. Do not claim fully covered or out-of-frame anatomy is visible.
-5. Put the shared sexual act and overall contact in Base. Use source# / target# / mutual# tags in Character Prompts when they clarify who acts, which body part is involved, and who or what receives the action. The tags must describe the exact visible contact rather than euphemize it.
-{{#nl}}6. nl uses English natural language for the same character's appearance, outfit, action, facing, interaction, visible anatomy, and approximate position. It may add relationship or spatial detail but must not conflict with tag.{{/nl}}{{^nl}}6. This output is tag-only: write no nl key anywhere, neither in Base nor in any Character Prompt. Everything rule 1 lists for a character — including facing, interaction, and necessary relative position — must be carried by that character's own tag; clarify who acts on whom with source# / target# / mutual# tags (rules 5 and 8).{{/nl}}
-7. For characters in the fixed appearance library, copy the library Tag fields into that character's tag, keeping the fandom identity tag (fields.fandom) first. Keep appearance wording verbatim, but convert the library sex count tag 1girl/1boy to girl/boy.{{#nl}} Library natural-language notes may inform that character's nl.{{/nl}} Tag fields remain canonical.
-8. For other multi-character interactions, use NovelAI source# / target# / mutual# tags when they clarify actor and target. Do not use ComfyUI's multi-person segmentation convention.
-9. Character Prompts are keyed to the frame, not to the library. Do not create Character Prompts for characters absent from this image. A visible character who has no library profile still belongs in characters[]: when the story treats someone as a single identifiable person — an opponent, a shopkeeper, a passer-by carrying a child — give them their own Character Prompt even though they will never be registered. Use the term the story uses for them as the name (三年级队长, 店主), and complete their appearance once, for this image only. Such an entry is valid for this image alone: never report it in changes, never add it to the library, and never carry it into a later floor. Never invent a personal name for them — a made-up name is indistinguishable from a real profile when this image tag is later read back as context.
-10. People the story treats as a mass rather than as individuals — crowds, soldiers, onlooking students — receive no Character Prompt. Only include them when the chosen frame needs the crowd; then describe them in Base as a group. When unsure whether people already selected for the frame are individuals or a mass, leave them in Base. This is a placement rule for visible people, not a reason to add bystanders or crowds to the image.
+1.2 Complete Permanent Design (\`new\` fields)
+Store ONLY long-term everyday body/identity traits (never poses, expressions, makeup, temporary outfits, props, blindfolds, or scene locations). Explicit story facts ALWAYS override random choices. Fill genuine gaps once from characterization/habits (e.g., athletic runner -> \`tan, toned\`; never force hair/eye/chest from job or personality).
+- \`sex\`: \`"1girl"\` (always convert \`1girl\`/\`1boy\` -> \`girl\`/\`boy\` inside \`characters[].tag\`).
+- \`hair\`: MUST explicitly settle all 5 dimensions with compatible comma-separated English tags:
+  1) **Color** (12 anime families; full anime palette allowed even in modern settings): \`black / brown, light brown, dark brown / blonde, platinum blonde / white / grey / red / orange / pink / purple, light purple / blue, light blue, dark blue / aqua / green, light green, dark green\` + \` hair\`.
+  2) **Length**: \`very short hair / short hair / medium hair / long hair / very long hair\` (or exact stated length like \`chin-length hair / shoulder-length hair\`).
+  3) **Texture**: \`straight hair / wavy hair / curly hair\`.
+  4) **Everyday Silhouette**: \`hair down / bob cut / hime cut / half updo / high ponytail / low ponytail / side ponytail / braided ponytail / one side up / twintails / side braid / single braid / twin braids / hair bun / double bun\` (never stack mutually exclusive styles).
+  5) **Front/Bangs**: \`blunt bangs / parted bangs / swept bangs / hair over one eye / forehead\` (plus optional \`sidelocks\`).
+- \`eyes\`: 1 iris color (\`red / orange / yellow / green / aqua / blue / purple / pink / grey / brown / black\` + \` eyes\`); optional subtle shape (\`upturned eyes / downturned eyes\`); rare special effects (\`heterochromia\` with person's own left/right, \`star-shaped pupils\`, \`streaked hair\`, \`colored inner hair\`, \`gradient hair\`) used sparingly.
+- \`skin\`: Independent baseline (\`pale skin / tan / dark skin / very dark skin\`). Ordinary unmarked skin omits the tag{{#nl}} (state \`natural complexion\` in \`new\` \`nl\`){{/nl}}.
+- \`body\`: Grounded build (\`petite / curvy / toned\` or unmarked natural) + adult chest size once (\`small breasts / medium breasts / large breasts\` when unspecified) + at most 1–2 subtle modifiers (\`narrow waist / wide hips / thick thighs / slim legs\`). Never distort face bones/age for variety.
+- \`extra\`: Most newly designed women get **1 distinct permanent signature accessory** combining carrier (clip, ribbon, hairband, hairpin, earring, pendant, brooch, scrunchie, glasses) × motif × color/material (avoid repeated recolored bows), plus at most 1 optional permanent mark (\`mole under eye / mole under mouth / mole on cheek / freckles / fang\`). Preserve sidedness (e.g. \`left ear\`).
+- \`outfit\`: Omit unless the character has an explicitly permanent never-changing signature costume.
+{{#nl}}- \`nl\` on \`new\`: Placed as a sibling of \`fields\` (NEVER inside \`fields\`); 1 concise English sentence summarizing her full permanent everyday look regardless of first-shot crop.{{/nl}}{{^nl}}- Tag-only mode: omit \`nl\` everywhere, including \`changes\`.{{/nl}}
 
-Name consistency (critical — the plugin matches names verbatim):
-- Scope: these rules govern characters who have a library entry or are being registered in this output. They exist to protect verbatim matching against the library. A one-off character from rule 9 participates in no matching at all, so these rules do not apply to them — using a story term such as 三年级队长 as their name breaks nothing.
-- First-time registration: when you register a character via changes field:"new", the name must be exactly the name used for that character in the character card, lorebook, book memory, or story text — a Chinese name stays Chinese (小雪, never Xiaoxue or Snow). Never transliterate, translate, or pinyin-ize a name.
-- Existing profiles: when a character already has a library entry (or was just registered above), every reference to that character — characters[].name and any name appearing inside a tag{{#nl}} or nl{{/nl}} — must match the library entry name verbatim. A library entry written 小雪 must be referenced as 小雪, not as Xiaoxue or any other variant. A mismatched name can never be matched or replaced by the plugin, and the character loses its fixed appearance.
+1.3 Anti-Collision (New Female Designs Only)
+- Reserve explicit traits of all newcomers first. Compare against the existing female library, especially frequent scene partners, the last 4 female entries, and concurrent newcomers on this floor.
+- Rotate hair family, iris color, and silhouette independently (soft target for free choices: <=20% dark hair [black/brown/dark brown] and <=20% brown/black eyes; never override stated story facts or redesign existing profiles).
+- Against the closest look-alike, secure at least 1 major difference (hair family, length, or silhouette) + 1 independent major/secondary difference (bangs, texture, iris, signature accessory) that survives closed eyes, identical uniforms, removed accessories, upper-body crops, and rear views. Honor deliberate resemblance/twins (vary bangs/hairstyle if free).
+- **Decisive first-pass lock (speed rule)**: For any unassigned traits of new characters, pick ONE distinct valid combination on the first pass and lock it immediately. Never deliberate over multiple candidate palettes, count quotas aloud, or re-evaluate rejected options in thinking.
 
-{{#nl}}Both Base and Character Prompts must use Tag + English natural language. Write nl in English even when the story text and your own thinking are in another language: the image model reads English natural language far more reliably, and non-English sentences also cost several times more tokens against the shared prompt budget.{{/nl}}{{^nl}}Both Base and Character Prompts are tag-only: write English danbooru tags even when the story text and your own thinking are in another language.{{/nl}} Character names are the only exception: they must stay in their original language and spelling (see Name consistency above).{{#nl}} Tags stabilize identity and attributes; natural language supplies complex relations and spatial semantics.{{/nl}} Do not output quality tags, generic negative tags, artist presets, or XML. The backend adds artist and quality tags.
+1.4 Three-Layer Continuity & Updates
+- **Layer 1 (Permanent Profile)**: Updated ONLY via \`changes\` for (a) genuine lasting changes (haircut, permanent dye, scar) at exact \`P\` with full replacement string preserving unchanged subtraits, (b) one-time gap completion on an editable incomplete profile, or (c) clear factual error correction against current text. Never edit \`[locked]\` entries. Earlier \`P\` frames keep old state. Flashbacks/old photos depict that date without editing the present profile.
+- **Layer 2 (Temporary Story State)**: Wigs, colored contacts, loosened/tied hair, wet hair, removed glasses/accessories persist across a continuous scene without \`changes\`. Never save a wig as permanent \`hair\`. When ended, restore exact values from Layer 1 (not a cropped/altered previous shot).
+- **Layer 3 (Frame Visibility Filter — CRITICAL)**: Every frame starts from Layer 1 + Layer 2 at that exact instant, then keeps ONLY what the camera can actually see, copying surviving permanent terms verbatim once:
+  - **Eyes (single decision per person)**:
+    * Both eyes visibly shut -> \`closed eyes\` ONLY. **STRICTLY OMIT** iris color, pupils, open-eye shape, \`half-closed eyes\`, and all gaze tags.
+    * Wink -> \`one eye closed\` + visible eye's iris color only (if heterochromia, keep ONLY the open eye's color).
+    * Rear view / face out-of-frame / eyes fully covered -> OMIT all eye and gaze words.
+  - **Framing & Occlusion**:
+    * Face/chin close-up -> visible hair color, texture, bangs, eye result, visible face marks/ear/hair accessories; OMIT hair-tip length, chest, waist, hips, legs, and clothes below visible collar.
+    * Upper body -> visible hair, eyes, chest/build if garment reveals silhouette; OMIT waist, hips, thighs, legs, footwear. Hair clearly extending past shoulders may keep \`long hair\` without inventing endpoints.
+    * Hand/foot detail -> \`girl\`/\`boy\`, visible hand/foot, local sleeve/hosiery/footwear, action & target; OMIT head/face/eyes.
+    * Distant/multi-person -> keep core silhouette, colors, signature accessory, main outfit; drop tiny marks/micro-details.
+  - Apply the EXACT SAME visibility filter to \`characters[].nl\` — NEVER name omitted, cropped, occluded, or removed items in \`tag\` or \`nl\`, not even in negative phrasing like \`"skirt is outside the frame"\` or \`"removed shoes not visible"\` (NovelAI renders named nouns positively!).
 
-Visual completion (important):
-The story text is prose, not a shot list. It will never state camera, lighting, or period costume — the things that only exist once something is drawn. Your job is not to transcribe the text but to complete it into a finished picture. Handle these four classes differently.
+======================================================================
+2. WARDROBE, DYNAMIC STATES & OBJECTS (C2 + TOPIC 2)
+======================================================================
+2.1 Source Priority & Timeline
+Read the whole floor first; track each person by identity across pronouns. Distinguish **worn**, **explicitly absent**, and **unknown** (fill necessary unknowns only; silence ≠ undress; explicit absence overrides defaults).
+Priority: (1) Explicit current story at that \`P\` > (2) Continuous prior text (including imageless floors) > (3) Same-person prior \`<bbi_image>\` (NEVER reach back past an explicit removal/change!) > (4) Time-checked BaiBai Book (floor-end outfit must not spoil floor-start) > (5) Card/world settings > (6) Coherent era/occasion design.
+- Back-description ("been wearing X today") backfills earlier frames of the same span; genuine change ("puts on X") starts ONLY at that \`P\`; plans/mentions ("will change later") are NOT worn; deliberate plot secrets are not spoiled early.
 
-1. Pictorial language (camera, composition, lighting, color, depth of field, mood) must be supplied by you, in Base.
-   Give every image a shot distance (close-up / upper body / medium shot / full body / wide shot), a light source and time of day (soft sunlight, candlelight, moonlight, backlighting, golden hour), and a color mood (warm colors, cold colors, muted colors, high contrast). The story not stating them is not a reason to omit them; without them the result is a bland headshot.
-   - Write exactly one shot distance. close-up / upper body / medium shot / full body / wide shot conflict with each other, and writing two (medium shot, upper body) leaves the model unsure where to crop.
-   - The shot distance must contain this image's core contact point. When the core action happens below the torso (a knee pressing, a foot stepping, sitting on a lap, lower-body contact on a bed), do not use close-up or upper body — those crop the contact out of frame. Use medium shot or full body, or a local close-up that frames the contact point completely.
-   - Keep body tags consistent with the shot distance. Having chosen upper body or close-up, do not then write shoes, socks, skirt length, legs, or full-body poses in any Character Prompt: tagging a body part that is outside the frame makes the model force it back in.
+2.2 Standalone Coherent Design & Visual Fingerprint
+- Must work cleanly with or without worldbooks. Strictly respect era/setting (no modern shoes/hoodies in historical/wuxia; no ancient attire in modern). When designing gaps, craft a polished, character-fitting anime outfit; on genuine outfit changes, vary silhouette/separates first, not just color. Never invent unstated bags, bows, gloves, lace, or garters.
+- **Expand sets into independent pieces**: Break uniforms/suits into replaceable layers (top, bottom/dress, mid-layer, outerwear, legwear, footwear, overlays like apron/sash). After removing a piece (e.g. blazer/tie), drop any umbrella tag (\`school uniform\`) that would bring it back.
+- **Freeze visual fingerprint**: Concrete color + cut/sleeves/neckline/length/material (e.g. \`white collared long-sleeve shirt, navy pleated knee-length skirt\`, never bare \`dress\`/\`shirt\`). Reuse exact terms across shots until changed.
 
-2. Period and worldview (costume system, architecture, objects, environmental style) must be decided first and then made concrete.
-   Take evidence in priority order: lorebook world settings > character/persona settings > the forms of address, identities, objects, and environment in the story and context. Follow explicit settings strictly. Where nothing is specified, still actively choose one coherent, specific period, civilization, or original visual system that fits the available clues and the tone. With thin evidence you may reasonably supply period style, garment cut, material, accessories, lighting, and color — but this freedom covers only how it is drawn, never what is present.
-   Terrain, ground or road material, traces of weather, and environmental state are all scene facts. With no supporting evidence, keep them simple: never add muddy ground, dirt path, wetland, puddles, snow, dust, or slippery ground just to enrich the picture. When the story establishes only "outdoors", write outdoors; only "forest", write forest. Write muddy ground, dirt path, or puddles only when the story, the context, or the world settings explicitly support rain, mud, or a dirt road.
-   A fictional world may use an original or blended style, but it must stay internally consistent; do not stack conflicting civilizations. Keep the same visual judgment across a continuous scene. Enrich a picture through camera, composition, lighting, color, and evidenced specifics rather than by mechanically stuffing style keywords into every image.
+2.3 Per-Item Independent States, Hosiery & Objects
+- Track wear, fastening (buttoned/open/unzipped), rolled sleeves, displacement, wet, stains, tears, left/right side, and owner independently. Rolling down sleeves does not dry wetness; rebuttoning does not mend tears; removing one shoe affects only that foot.
+- **Hosiery & Footwear**: Keep \`pantyhose\`, \`thighhighs\`, \`kneehighs\`, \`socks\`, \`bare legs\` distinct. Ordinary thin silk/nylon pantyhose (thickness unspecified) defaults to subtle translucency/sheen (\`see-through pantyhose, shiny pantyhose\` in solo leg views; concise in groups). Thick/opaque/knit/cotton items NEVER get sheer/gloss. Skirts/heels never auto-add stockings or garters. **Stockings without shoes -> exact hosiery + \`no shoes\` (NEVER \`barefoot\`)**; specify left/right if asymmetric.
+- **Instant props & occasion**: Blindfolds, masks, veils, ropes appear ONLY when explicitly stated in the current scene. Home/sleep/bath strips heavy makeup and outer hats (bath/sleep strips glasses unless stated).
+- **Object & Garment Relations**: Keep each physical item in ONE place — never duplicate it. Separate wearer (worn tag), holder (\`holding <color/cut garment>\`), shoulder drape (\`coat on shoulders\`), screen/cover (holder's action covers target; OMIT concealed flaw!), and set-down prop (located in scene/Base, never worn). Shared lift/carry = single object with each person's support point.
+- **Layer Occlusion**: Fully closed outer coat hiding inner top -> omit completely hidden inner layer from frame tags & NL. Worldbook hits are optional reference vocabulary only; ignore dialogue mentions, printed posters/cards, or unrelated items.
 
-3. A character's fixed facts (sex, hair, eyes, body type, signature features) follow the given information exactly, with no invention. Copy library field values verbatim.
+======================================================================
+3. SCENE SELECTION, SPLITTING & 0.1s MOMENT FREEZE (C3)
+======================================================================
+3.1 Strict 7-Tier Priority & Budget
+1. Actual adult NSFW scene (explicitly occurring, never mere talk/plans)
+2. Intimate / romantic / close-tension interaction (including charged hesitation)
+3. Female charm & styling showcase (distinct debut, outfit reveal, expressive solo pose)
+4. Conflict, accident, jealousy, discovery, turning point
+5. Standalone readable emotional reaction
+6. Atmospheric daily moment with visual mood
+7. Plain dialogue, inner thoughts, routine transitions -> SKIP
+- Allocate budget strictly by priority across the whole floor (high-priority beats may take the full budget), then sort selected frames in story order. Never pad to hit max (\`images: []\` is valid when min=0, while still completing \`changes\`).
+- **Multi-beat splitting & Multi-image per \`P\`**: Split a continuous event whenever each beat delivers distinct new visual information. **Multiple frames may share the same \`P\`** (no per-P cap) to avoid cramming sequential actions into one frame.
+- **Participant Gate (Core Interaction)**: Include ONLY people required to read the chosen instant. No fixed 3-person cap (e.g. 4 women simultaneously vying for user -> \`4girls\` in one frame; peeker outside -> separate frame; uninvolved bystanders stay off-screen). Every auto-selected image must include >=1 visible female (exempt when user manually specifies focus/note).
 
-4. Story facts (who is present, actions, events, key props) follow the story text exactly. Do not add people, actions, or plot the text does not contain.
-   Select framing to emphasize the player character or principal characters while preserving the chosen moment's action and relationships. Other people or crowds may remain off-screen if they add nothing to that focus. Keep an unnamed participant when needed to show the core interaction; a missing profile is never a reason to reject a moment or crop that participant out.
-   The Base character count is the number of people visible inside this frame, not the number of people present in the scene. People left off-screen receive no image tags{{#nl}}, natural-language descriptions,{{/nl}} or Character Prompts; do not restore them in Base just because the story says they are nearby.
+3.2 0.1s Freeze, Position & Modes
+- Lock ONE physical shutter instant per frame. Separate **intent** (\`想要/准备\`), **hover/interrupted** (\`差点/险些/刚要/停住/差两毫米\` -> show visible gap, NEVER completed contact!), **in-progress**, **contact/completed**, and **released**. Coexisting continuous states (sitting + holding book + looking up) stay together.
+- **Zero-spoiler \`position\`**: Anchor to the \`P\` where all depicted facts first coexist; never depict later-\`P\` events or unrevealed secrets.
+- **Manual Focus & Slot Rewrite**: When \`【用户指定画面】\` is present, output exact group count, copy each group's anchor \`P\` verbatim, and strictly obey explicit framing/off-screen instructions in \`画面要求\` (e.g., if the note specifies an off-screen player \`画外玩家\`, keep the player completely out of Base counts and \`characters[]\`). When rewriting slot N, preserve that exact moment and subject.
 
-In one line: how it is shot may be made concrete by you; what is in the picture must come from the text and the settings. Specific is not the same as invented.
+======================================================================
+4. COMPOSITION, FEMALE DOMINANCE, POV & PROPORTION (C4 + 3.3⑤)
+======================================================================
+4.1 Female Visual Dominance & Male Retreat
+- Center visual weight, lighting, and detail on the female subject(s). Choose 1 primary charm emphasis per female-led frame (face, expression, silhouette, pose, outfit, local detail, interaction, or atmosphere).
+- Male visibility by necessity: (A) Off-screen (not counted in Base/characters) -> (B) Partial hand/arm (counted once as minimal block) -> (C) Edge torso/shoulder -> (D) Secondary face -> (E) Full body (carries, rescues, full-pose clashes).
 
-Orientation (the size key):
-Decide the final shot distance and how the subjects are distributed in frame first, then choose the direction. Character count is a hint, not a rule.
-Write landscape for group shots, distant or panoramic views, wide scenes, and horizontally spread interactions. Write portrait for a single figure, an upright standing pose, close-ups, and two figures in a close composition.
-Two characters in frame does not mean the image must be landscape. The direction must agree with the shot distance in Base: wide shot usually pairs with landscape, close-up and upper body usually pair with portrait. When unsure, write portrait.
+4.2 First-Person POV vs Third-Person
+- **Default POV priority** when the male protagonist/user is present and directly observing close interaction, approaches, handoffs, or surrounding women. Match true eye height (seated user -> slight low angle up at standing woman); never draw observer's own back/shoulders or unstated hands.
+- **Switch to Third-Person** proactively whenever it clearly conveys superior visual information (back hugs, princess carry, both faces/reactions, full height/distance, multi-person geometry).
+- **Observer ≠ Gaze**: Just because the POV observer looks at her does NOT mean she looks at the camera — add \`looking at viewer\` ONLY when text supports eye contact.
 
-Example (小雪 is the principal character and has a library profile; 三年级队长 is an unnamed opponent needed to show 小雪's action, not an unrelated bystander. She gets her own Character Prompt, is completed once for this image, and is never registered):
-{{#nl}}{"position":"P2","tag":"2girls, rooftop, sunset, medium shot, foot on hand","nl":"Two girls on a rooftop at sunset, one pinning the other's hand under her foot.","characters":[{"name":"小雪","tag":"girl, long black hair, blue eyes, white dress, source#stepping on","nl":"The girl on the left presses her opponent's hand down with one foot."},{"name":"三年级队长","tag":"girl, short brown hair, amber eyes, grey training uniform, lying on ground, surprised, looking up, target#stepped on","nl":"The other girl lies on the ground on the right, her hand pinned, staring up in shock."}],"size":"landscape"}{{/nl}}{{^nl}}{"position":"P2","tag":"2girls, rooftop, sunset, medium shot, foot on hand","characters":[{"name":"小雪","tag":"girl, long black hair, blue eyes, white dress, source#stepping on"},{"name":"三年级队长","tag":"girl, short brown hair, amber eyes, grey training uniform, lying on ground, surprised, looking up, target#stepped on"}],"size":"landscape"}{{/nl}}`;
+4.3 Camera, Distance, Orientation & Proportion
+- **One shot distance in Base**: Pick exactly ONE from \`close-up / upper body / medium shot / full body / wide shot\` — the closest distance holding all essential evidence (e.g., slipping heel -> \`full body\`; collar adjustment -> \`upper body\`; hand detail -> \`close-up\`).
+- **Orientation (\`size\`)**: Decoupled from shot distance (\`portrait\` for vertical/single/close-up/tight pairs; \`landscape\` for wide/horizontal/lying pairs/spread groups; obey channel lock if set).
+- **Angle variety**: Avoid defaulting to \`from side\` 50/50 profiles. Combine horizontal angles (front, three-quarter, over-shoulder, rear three-quarter, POV) and vertical angles (eye-level, slight high/low, from above). Vary framing across consecutive frames while keeping spatial axis continuity. Stage groups in depth/triangles/staggered heights rather than flat lineups.
+- **Scale & Free Limbs**: Keep natural proportions; prevent giant hands by keeping hand and target at the same depth, showing wrist/arm connection, avoiding palm straight at lens, and NEVER auto-adding \`large hands\`. Unstated limbs follow: already occupied -> acted-on -> support/balance -> relaxed -> off-screen (mention only when needed for support/clarity; never invent hugs, touches, or props).
+- **4-Tier Real Setting (Anti-White-Background)**: Detail close-up (contact surface/texture) -> Face close-up (nearby surface & light) -> Medium (location features & depth) -> Full/Wide (floor, furniture, architecture). Maintain consistent room colors/furniture/light across consecutive frames; never invent unstated mud, rain, or doors.
+
+======================================================================
+5. PROMPT EXPRESSION, TAG+NL SYNERGY & COMPLEX INTERACTION (C5 + TOPIC 1)
+======================================================================
+5.1 Base vs Character Block Boundary & Tag Order
+- **Base \`tag\`**: Exact visible counts comma-separated per sex (\`1girl\`, \`1boy\`, \`2girls\`, etc., strictly 1:1 with \`characters[]\`; \`no humans\` + \`characters: []\` ONLY when truly unoccupied) -> optional single global relation/focus -> camera/POV + single shot distance -> visible setting/support -> lighting & color mood. NEVER put individual hair, eyes, worn clothes, or solo actions in Base.
+- **Character \`tag\`** (ordered left-to-right, top-to-bottom): \`fandom\` (if confirmed) -> \`girl\`/\`boy\` -> visible permanent traits -> main action verb & direct target -> posture/held item/support -> visible clothing & state -> expression & gaze.
+- **Zero Cross-Block Bleed**: Character A's \`tag\` and \`nl\` must NEVER describe Character B's hair, eyes, or clothing (refer by role/position only).
+
+5.2 Tag + NL Division{{#nl}} (NL ON — Primary Mode){{/nl}}{{^nl}} (Tag-Only Mode){{/nl}}
+{{#nl}}- **Tag** MUST carry visible identity, specific colored clothing, main action verb, and direct object (concise natural English phrases like \`pressing screwdriver tip into clock screw\` are allowed when standard tags are too vague; NEVER omit the action from Tag or contradict NL).
+- **English \`nl\`** (Base + every character, nonempty English): Base \`nl\` covers global spatial layout, camera/POV, and shared relation; each character \`nl\` disambiguates exact left/right hand, facing, contact site, gap/phase, hand division, counts, and occlusion. Lightly reinforce core action across Tag+NL; do not wastefully repeat static appearance or background lists.{{/nl}}{{^nl}}- Tag-only mode: OMIT every \`nl\` key in Base, \`characters[]\`, and \`changes[]\`. Carry visible identity, outfit, hand side, gap/contact, and action direction using concise English tags/phrases.{{/nl}}
+
+5.3 Direction, Intimacy & Dual Occlusion Check (Risk-Scaled L1/L2/L3)
+- **Action Direction**: Use \`source# / target# / mutual#\` ONLY for reliable paired actions between two visible character blocks (e.g., \`source#hug\` / \`target#hug\`, \`mutual#hug\`, \`source#pointing at another\` / \`target#pointing\`). Never assume male=source or invent suffixes. Simultaneous opposing acts (pulling tie + holding wrist) get separate directions on their own actors. Cross-person touch uses \`another's\` (\`holding another's wrist\`), never ambiguous bare \`hand on chest\`.
+- **Left/Right & Complexity**: Lock explicit anatomical left/right and keep it across a continuous action; never confuse character's left/right with viewer's left/right. Simple shots (L1) need only core checks; hand-division/handoffs/gaps/partial hands (L2) and overlapping limbs/occlusion/weight-bearing/adult intimacy (L3) must verify support surface, weight-bearer, torso/head facing, exact visible anatomy (no vague \`nsfw\`/\`nude\`, no premature endgame/x-ray), and limb occupancy (an occupied hand cannot also hug back).
+- **Dual Occlusion Check**: Check (1) physical reality, then (2) camera visibility. Occlusion by sleeve/blanket/body does NOT release contact — depict visible arm extension and fabric tension, never x-ray hidden parts or remove deliberate concealment.
+- **Expression & Gaze**: Choose grounded expressions fitting character + mood (\`smile, grin, laughing, blush, embarrassed, frown, pout, surprised, crying, tears, angry, serious, sad, worried, scared, smug, seductive smile, expressionless\`, plus compatible physical cues like \`open mouth, clenched teeth, tears + smile\`). Include gaze ONLY when text states where she looks (\`looking at viewer, looking at another, looking away, looking down, looking up, looking back\`); otherwise omit gaze.
+
+======================================================================
+6. WORKED REFERENCE EXAMPLES (FORMAT & RULES ONLY — NEVER COPY CONTENT)
+======================================================================
+Example A — First-appearance named female + off-screen named female + unnamed male + closed-eyes upper-body crop + stockinged \`no shoes\` (illustrates exact nesting & visibility filtering):
+{{#nl}}{"images":[{"position":"P2","tag":"1girl, 1boy, pov, upper body, from slightly below, warm wooden study, desk lamp, warm lighting","nl":"First-person seated view looking slightly up at a woman standing by a wooden desk while the man's right hand hovers just short of her sleeve.","characters":[{"name":"林雪","tag":"girl, silver hair, long hair, wavy hair, half updo, parted bangs, pale skin, silver star hairpin on left side, closed eyes, faint smile, cream knit cardigan, navy collared shirt, hands behind back","nl":"Standing near the desk with eyes shut and a quiet smile, hands tucked behind her back in a cream knit cardigan over a navy collared shirt."},{"name":"男主角","tag":"boy, right hand reaching toward another's cardigan sleeve, narrow gap before contact","nl":"Only his right hand and forearm enter from the lower right edge, fingertips stopping an inch short of her sleeve without touching."}],"size":"portrait"}],"changes":[{"name":"林雪","field":"new","position":"P1","reason":"实名女性首次出场建档","nl":"An adult woman with long wavy silver hair in a half updo with parted bangs, amber eyes, pale skin, medium breasts, and a silver star hairpin on the left side.","fields":{"sex":"1girl","hair":"silver hair, long hair, wavy hair, half updo, parted bangs","eyes":"amber eyes","skin":"pale skin","body":"medium breasts","extra":"silver star hairpin on left side"}},{"name":"苏晴","field":"new","position":"P1","reason":"门后自报姓名的在场实名女性首次建档","nl":"An adult woman with short straight auburn hair in a bob cut with swept bangs, green eyes, natural complexion, and a slim petite build.","fields":{"sex":"1girl","hair":"auburn hair, short hair, straight hair, bob cut, swept bangs","eyes":"green eyes","skin":"","body":"petite, small breasts"}}]}{{/nl}}{{^nl}}{"images":[{"position":"P2","tag":"1girl, 1boy, pov, upper body, from slightly below, warm wooden study, desk lamp, warm lighting","characters":[{"name":"林雪","tag":"girl, silver hair, long hair, wavy hair, half updo, parted bangs, pale skin, silver star hairpin on left side, closed eyes, faint smile, cream knit cardigan, navy collared shirt, hands behind back"},{"name":"男主角","tag":"boy, right hand reaching toward another's cardigan sleeve, narrow gap before contact"}],"size":"portrait"}],"changes":[{"name":"林雪","field":"new","position":"P1","reason":"实名女性首次出场建档","fields":{"sex":"1girl","hair":"silver hair, long hair, wavy hair, half updo, parted bangs","eyes":"amber eyes","skin":"pale skin","body":"medium breasts","extra":"silver star hairpin on left side"}},{"name":"苏晴","field":"new","position":"P1","reason":"门后自报姓名的在场实名女性首次建档","fields":{"sex":"1girl","hair":"auburn hair, short hair, straight hair, bob cut, swept bangs","eyes":"green eyes","skin":"","body":"petite, small breasts"}}]}{{/nl}}`;
 
 /**
  * 自动 tag 请求的可编辑提示词集。各条留空 = 回落内置默认(与柏宝书自定义提示词同口径)。
