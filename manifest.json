@@ -3,9 +3,9 @@
   "loading_order": 100,
   "requires": [],
   "optional": [],
-  "js": "dist/index.js?ver=2.0.0",
+  "js": "dist/index.js?ver=2.0.1",
   "author": "alensstream-dotcom (forked from 柏柏)",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "homePage": "https://github.com/alensstream-dotcom/ST-BaiBai-Image-V2",
   "auto_update": false,
   "minimum_client_version": "1.12.13"
