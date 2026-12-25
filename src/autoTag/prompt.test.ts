@@ -500,13 +500,14 @@ describe('auto tag prompt', () => {
         expect([banned, text.includes(banned)]).toEqual([banned, false]);
       }
 
-      // V2 内置极简五步核对清单:保留 Base/角色硬边界、可见性过滤与视觉指纹,无邻接绑定。
-      expect(text).toContain('【输出前极简核对清单 — V2】');
-      expect(text).toContain('可见人物表');
+      // V3 内置结构化五步核对清单:保留 Base/角色硬边界、先定观察者/POV、服装视觉指纹与可见性过滤,无邻接绑定。
+      expect(text).toContain('【输出前结构化核对清单 — V3】');
+      expect(text).toContain('最后算可见人物名单');
       expect(text).toContain('Base vs Character Block Boundary');
       expect(text).toContain('视觉指纹');
       expect(text).toContain('闭眼零瞳色');
       expect(text).toContain('no shoes');
+      expect(text).toContain('OBSERVER-FIRST PROTOCOL');
     } finally {
       settings.defaultBackend = oldBackend;
       activeNaiPlan().model = oldModel;
@@ -568,7 +569,7 @@ describe('auto tag prompt', () => {
         activeNaiPlan().model = model;
         const messages = await buildAutoTagMessages(context(), 1, options, null);
         const contract = messages.find(m => m.content.startsWith('你是严谨的剧情画面规划'))!.content;
-        const thinking = messages.find(m => m.content.startsWith('【输出前极简核对清单'))!.content;
+        const thinking = messages.find(m => m.content.startsWith('【输出前结构化核对清单'))!.content;
         const spec = messages.find(m => m.content.startsWith('[NovelAI'))!.content;
 
         expect(contract).toContain('优先表现正文中玩家主角和主要角色的表情、状态、行动及关系');
@@ -577,10 +578,10 @@ describe('auto tag prompt', () => {
         expect(contract).toContain('主要角色依据设定与剧情判断，不等同于所有已建档角色');
         expect(contract).toContain('仅仅在场不构成入画理由');
         expect(contract).toContain('Anonymous crowds visible in the frame remain in Base');
-        expect(thinking).toContain('核心互动决定入镜名单');
-        expect(thinking).toContain('无关旁观者不入框');
-        expect(spec).toContain('Participant Gate (Core Interaction)');
-        expect(spec).toContain('uninvolved bystanders stay off-screen');
+        expect(thinking).toContain('先定“谁在看”与机位，最后才算可见人数');
+        expect(thinking).toContain('观察者全在画外 -> **不计入 Base 人数');
+        expect(spec).toContain('Participant Gate (Core Interaction');
+        expect(spec).toContain('Event participants ≠ visible cast');
       } finally {
         settings.defaultBackend = oldBackend;
         activeNaiPlan().model = oldModel;
@@ -607,14 +608,13 @@ describe('auto tag prompt', () => {
       const messages = await buildAutoTagMessages(context(), 1, options, null);
       const text = messages.map(m => m.content).join('\n');
 
-      expect(text).toContain('One shot distance in Base');
-      expect(text).toContain('close-up / upper body / medium shot / full body / wide shot');
+      expect(text).toContain('Exactly ONE shot distance in Base');
+      expect(text).toContain('`close-up`');
       expect(text).toContain('4-Tier Real Setting');
-      expect(text).toContain('smile, grin, laughing, blush');
-      expect(text).toContain('crying, tears, angry');
+      expect(text).toContain('smile, gentle smile, grin, blush');
+      expect(text).toContain('crying, tears, red around eyes, angry');
       expect(text).toContain('worried, scared, smug');
-      expect(text).toContain('open mouth, clenched teeth');
-      expect(text).toContain('never invent unstated mud, rain, or doors');
+      expect(text).toContain('never invent unstated windows, lamps, rain, or doors');
       expect(text).toContain('Orientation (`size`)');
     } finally {
       settings.defaultBackend = oldBackend;
@@ -748,7 +748,7 @@ describe('auto tag prompt', () => {
       settings.defaultBackend = 'nai';
       activeNaiPlan().model = 'nai-diffusion-5-full';
       const messages = await buildAutoTagMessages(context(), 1, options, null);
-      expect(messages.some(message => message.content.includes('[NovelAI 4.5/V5 Prompt Specification — V2]'))).toBe(true);
+      expect(messages.some(message => message.content.includes('[NovelAI 4.5/V5 Prompt Specification — V3]'))).toBe(true);
       expect(messages.some(message => message.content.includes('"characters":['))).toBe(true);
       expect(messages.some(message => message.content.includes('source# / target# / mutual#'))).toBe(true);
       expect(messages.some(message => message.content.includes('Character tag uses girl/boy without a numeric count'))).toBe(true);
@@ -1016,8 +1016,8 @@ describe('NAI「生成自然语言」开关与渠道画幅锁', () => {
   }
 
   const CONTRACT_MARK = '你是严谨的剧情画面规划与生图提示词编写员';
-  const NAI_SPEC_MARK = '[NovelAI 4.5/V5 Prompt Specification — V2]';
-  const THINKING_MARK = '【输出前极简核对清单 — V2】';
+  const NAI_SPEC_MARK = '[NovelAI 4.5/V5 Prompt Specification — V3]';
+  const THINKING_MARK = '【输出前结构化核对清单 — V3】';
 
   function pick(messages: { content: string }[], mark: string): string {
     const found = messages.find(m => m.content.includes(mark));
@@ -1048,7 +1048,7 @@ describe('NAI「生成自然语言」开关与渠道画幅锁', () => {
         expect(spec).toContain('{"name":"...", "tag":"..."}');
         expect(spec).not.toContain('"nl":');
         expect(thinking).toContain('纯标签模式不含任何 `nl` 键');
-        expect(thinking).not.toContain('Tag 与英文 NL 可见范围完全同步');
+        expect(thinking).not.toContain('Tag 离开 NL 仍完整保留机位');
         expect(thinking).toContain('characters[]');
 
         activeNaiPlan().naturalLanguage = true;
@@ -1058,7 +1058,7 @@ describe('NAI「生成自然语言」开关与渠道画幅锁', () => {
         expect(on).toContain('"nl":"A girl stands in a classroom');
         expect(on).toContain('NL ON — Primary Mode');
         expect(on).toContain('every field:"new" change must include a non-empty nl');
-        expect(on).toContain('Tag 与英文 NL 可见范围完全同步');
+        expect(on).toContain('Tag 离开 NL 仍完整保留机位');
         expect(on).not.toContain('This output is tag-only');
         expect(on).not.toContain('纯标签模式不含任何 `nl` 键');
       } finally {

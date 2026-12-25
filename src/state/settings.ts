@@ -1056,40 +1056,53 @@ E. 选段
  * ⚠ 这份里不得出现 "X on Y girl" 式邻接绑定——DEFAULT_NAI_V5_SPEC 第 8 条明令禁止,
  * 4.5/V5 靠 Character Prompt 天然隔离每个人,写邻接绑定反而是把两套机制混用。
  */
-export const DEFAULT_NAI_V5_THINKING = `【输出前极简核对清单 — V2】
-先在一个 <thinking>...</thinking> 内按下面 5 步写出极简结论（**全文控制在 8～12 行、200 字以内**；只写最终定论，绝不反复权衡发色/构图、不列候选、不复述规则、不预写 JSON），闭合 </thinking> 后立刻输出唯一合法 JSON：\`{"images":[...],"changes":[...]}\`。
-**加速铁律**：新建女角遇留白外貌时，**第一眼直接选定一套与已有/同楼角色不同的完整组合并锁定**，禁止在思考里反复比对或推翻重选。
+export const DEFAULT_NAI_V5_THINKING = `【输出前结构化核对清单 — V3】
+先在一个 \`<thinking>...</thinking>\` 内按下面 5 步写出简洁、高密度的结构化定论（用表格/短行定死，**绝不反复权衡发色/构图、不列候选草稿、不复述规则、不预写 JSON**），闭合 \`</thinking>\` 后立刻输出唯一合法 JSON：\`{"images":[...],"changes":[...]}\`。
+**提速铁律**：新建女角遇留白外貌时，**第一眼直接定死一套与库中/同楼角色不同的完整组合并锁定**；服装指纹在草稿里写定一次，全楼各图原词复用，绝不反复修改。
 
-第 1 步｜全楼人物清点与建档判定（覆盖整篇目标正文，零图楼也必做）
+第 1 步｜全楼人物清点、男角特征继承与建档判定（覆盖整篇目标正文，零图楼也必做）
 - 逐一列出本楼实际在场/发声/行动的人物，核对【正文性别】与【建档资格】：
-  · 仅“实名且实际在场的女性”进库：已在【角色固定外貌库】的沿用原名；未在库的写一条 \`changes\` (\`field:"new"\`)，哪怕她未入镜、闭眼或隔门自报姓名。
-  · 所有男性、纯职业/指称（如店主/女管理员/助手）、仅被提及或照片旁人、开场前已离场者：绝不写 \`changes\`（入镜时正常写 \`characters[]\` 块）。
-  · \`new\` 的 \`fields\` 必齐：\`sex:"1girl"\`、\`hair\` 一次写足 5 维（发色、精确发长、发质、主发型、刘海/露额）、\`eyes\` 必含瞳色（闭眼/镜外也照填）、\`skin\`/\`body\`/\`extra\` 独立定齐，避开库尾 4 人与同楼新人撞色撞型；同人仅限 Danbooru 真实收录日漫/二游女角。{{#nl}}\`new\` 的 \`nl\` 与 \`fields\` 同级（绝不放进 \`fields\` 内部），用简短英文写完整常态。{{/nl}}
-  · 已有可编辑档案发生明确永久变化（剪发/染发/留疤）或原档缺必要维度时，按生效 \`P\` 写单字段更新（保留未变子特征）；假发/美瞳/散发/湿发/摘饰品属临时状态，绝不改永久档。
+  · 仅“实名且实际在场的女性”进库：已在【角色固定外貌库】的沿用原名；未在库的写一条 \`changes\` (\`field:"new"\`)，哪怕她未入镜、闭眼或隔门自报姓名；后揭姓名把 \`position\` 回锚到她本楼最早确认为同一人的 \`P\`。
+  · 所有男性、纯职业/指称（店主/女管理员/醉汉）、仅被提及或照片旁人、开场前已离场者：绝不写 \`changes\`（入镜时正常写 \`characters[]\` 块）。**复现男性**在此记下从正文/历史确认的稳定特征（如 \`short black hair, forehead scar\`），跨场不重抽。
+  · \`new\` 的 \`fields\` 必齐：\`sex:"1girl"\`、\`hair\` 一次写足 5 维（发色、精确发长、发质、主发型、刘海/露额，波波头也写发长+直卷）、\`eyes\` 必含瞳色（闭眼/镜外也照填）、\`skin\`/\`body\`/\`extra\` 独立定齐；避开深发组（黑/深棕/棕）和库尾 4 人、同楼新人撞色撞型（双胞胎/刻意相似归同组）；同人仅限 Danbooru 真实收录日漫/二游女角。{{#nl}}\`new\` 的 \`nl\` 与 \`fields\` 同级（绝不放进 \`fields\` 内部），用简短英文写完整常态。{{/nl}}
+  · 已有可编辑档案发生明确永久变化（剪发/染发/留疤）或缺必要维度时，按生效 \`P\` 写单字段更新（保留未变子特征）；假发/美瞳/散发/湿发/摘饰品/正文当刻明示长发披肩（临时覆盖旧 \`medium hair\`）与旧照回溯均属临时状态，绝不改永久档。
 
-第 2 步｜服装、物件与临时状态时间线
-- 确定时代/世界观，逐人按 \`P\` 顺序更新穿着与状态：**先执行最新已发生的脱下、摘除、转交、替换，再从有效前文/旧图补仍在身上的同一单件**（绝不越过脱衣/换装事件把旧鞋旧衣捞回来；柏宝书楼末状态不覆盖楼首；“打算/提及/海报印刷品”不生效）。
-- 每件固定“颜色 + 版型/剪裁”视觉指纹；套装脱单件后去掉会召回旧件的泛词；穿袜脱鞋写具体袜款色 + \`no shoes\`（禁 \`barefoot\`），单脚脱鞋限定左右；一件衣物/道具只在一处，严格区分穿着、手持、披肩、遮挡（不透视被挡处）与放下（作场景物）。
+第 2 步｜全楼服装视觉指纹锁定与动态状态表（防漂核心！每人必写死 1 行英文指纹）
+- 确定时代/世界观，严格按来源优先级为**每位出场角色**锁死起始穿搭：
+  \`当前正文 P > 连续前文(含无图楼脱衣/换装) > 【近期已穿衣着参考】与前楼 <bbi_image>(绝不越过已脱/换装/换日事件捞旧衣) > 对时后的柏宝书 > 角色卡 > 独立自洽设计(仅未定款或真正换装时才参考世界书，严禁世界书覆盖已穿单品)\`。
+- **按人写出锁定英文指纹**（每行格式：\`人物 | 上装+下装/连衣裙+外层+袜鞋+配饰的固定英文词 | 变更P与物件去向\`）：
+  · 保留复合色（\`off-white\`、\`cream\`、\`dark navy\`，绝不把米白降成 \`white\`）；单件针织只选一种版型（绝不叠写 \`cardigan, sweater\`）；
+  · 套装拆成独立单品，脱掉外套/领带后立刻去掉 \`school uniform\` 等会召回旧件的泛词；
+  · 穿袜脱鞋写具体袜款色 + \`no shoes\`（禁 \`barefoot\`），单脚脱鞋限定左右；
+  · 物件单份不复制：明确区分穿着、手持（\`holding ...\`）、披肩（\`... on shoulders\`）、拿去遮挡他人（不透视被遮处）与放下（作场景物）；
+  · **同一穿着区间内，全楼所有图片必须逐字复制这行锁定英文指纹（只按镜头裁切删掉画外/完全遮住的部件），严禁同义改写！**
 
-第 3 步｜选图、优先级与 0.1 秒定格
-- 遵循任务模式：有【用户指定画面】时严格按指定组数与给定锚点 \`P\`；单槽重写锁定原瞬间；整楼自动按 7 档优先级取舍（NSFW ＞ 亲密 ＞ 女角魅力 ＞ 冲突转折 ＞ 情绪 ＞ 氛围日常 ＞ 过场跳过），不凑数，高优可占满额度，连续精彩变化可拆多张且同一 \`P\` 允许连插多张。自动图每张至少 1 位可见女角。
-- 每张锁死 0.1 秒快门：意图/悬停/差两毫米（未接触）≠ 已接触/已完成；核心互动决定入镜名单（无关旁观者不入框，必要多人如四女争宠可同框）；\`position\` 落在画面事实刚成立的 \`P\`，零剧透。
+第 3 步｜全楼选图、原句定锚与剔除晚到反应（通读至最后一段再分配名额）
+- 遵循任务模式：有【用户指定画面】按指定组数与给定锚点 \`P\`；单槽重写锁原瞬间；整楼自动按 7 档优先级取舍（NSFW ＞ 亲密 ＞ 女角魅力 ＞ 冲突/转折/暗拍揭示 ＞ 情绪 ＞ 氛围日常 ＞ 过场跳过），同档按“去掉这张会损失多少可见新信息”排序，不凑数，同一 \`P\` 允许连插多张。自动图每张至少 1 位可见女角。
+- 逐张写出 1 行定锚：\`图# | P# | 原句4～10字短引 | 核心瞬间(0.1秒阶段) | 需剔除的晚到陪衬反应\`
+  · **遮住 \`P#\` 之后全部正文**反查：主事实在 \`P+1\` 才发生就改锚 \`P+1\` 并重取当刻衣着/地点；后一句才出现的男角微笑/咳嗽/挠头直接删掉，不拉进本图；
+  · 意图/悬停/差一点 ≠ 已接触；动作已停但结果仍在（松手褶皱/停雨湿地）只画结果，不重画施力或雨线；同 \`P\` 换地分开继承，未抵达不换场景。
 
-第 4 步｜逐图构图与可见性投影（先定取景，再筛词）
-每张图只写 3 行短结论：
-- 图序｜\`P#\`｜\`size\`｜唯一景别（5 选 1）｜机位（男主在场近距优先 POV，第三视角明显占优则换；破除无脑侧拍）｜实景与光源（4 档有色实景防白底）。
-- 动作与风险核对：简写施受方向、接触/间隙、支撑面、遮挡；仅 L2/L3 复杂交互展开左右手、承重、防巨手同深度和遮挡双检。
-- 可见人物表（从左到右、从上到下，与 Base 人数 1:1 对应）：每人仅从**当前镜头实际可见区域**提取外貌、服装与动作——
-  · 闭眼 -> 只写 \`closed eyes\`，彻底删瞳色/眼型/视线；背影/眼区被挡/无脸特写 -> 全删眼词；
-  · 脸部特写 -> 删发尾长度与肩下衣体；半身 -> 删腰臀腿鞋；手/脚特写 -> 只留性别词 + 局部部位/衣袖/动作目标；
-  · 外套扣紧完全遮住内层 -> 删被遮内层；无原文视线依据 -> 不补 \`looking at viewer\` 或 \`looking away\`。
+第 4 步｜先定“谁在看”与机位，最后才算可见人数！（POV 优先核心步骤）
+**严禁先写 \`1girl, 1boy\` 再选机位！** 每张图严格按以下顺序写 3 行短结论：
+1. **观察者与机位决定**：
+   - 先查是否有明确锁镜（锁镜必守，绝不擅自换外部）。
+   - 自由镜头（**第三人称小说绝不锁外部机位！**）：先检查在场男角色（顺序：明示观看者 → 本刻直接听话/接物/被质问/面对女主的男角 → 在场男主 → 在场男目击者，同等优先男主）。
+   - **检验眼位**：从他的真实眼高（坐/站/躺）看出去，能否**同样清楚**地读出本图主看点？能（如听她道谢、看她伸懒腰/推箱/求助/进门/递东西/对峙中的她）-> **优先选 \`pov\`**！（绝不因“男主没露脸”而放弃 POV！）只有确需同时看双方表情、背后动作、完整抱起/压制/追逐纵深或无在场男角时，才选明确外部角（\`eye level\` / \`three-quarter view\` / \`over-the-shoulder\` / \`from side\` / \`from behind\` / \`slight high/low angle\`；拒绝连续无脑 \`from side\`）。
+   - 写死本图：\`图# | P# | size | 观察者与交付英文机位词(真主观必写 pov) | 唯一景别(5选1) | 4档实景与实际光向\`。
+2. **动作与物理核对**：施受方向、接触层（捏袖布≠握腕，隔窗≠牵手）、支撑面、镜面倒影只计 1 人、L2/L3 复杂交互展开左右手/承重/同深度防巨手/遮挡双检。
+3. **最后算可见人物名单**（从左到右、从上到下，与 Base 人数 1:1）：
+   - 观察者全在画外 -> **不计入 Base 人数（单女加 \`solo\`），不写男角块，且 \`Base.nl\` 不提 \`the man/boy\` 防 NAI 凭空在前景补陌生手袖**；观察者真递物/抓握露前臂 -> 计 1 人，只写局部前臂/袖口/动作，绝不补脸身肩背。
+   - 逐人按当前镜头裁切外貌与服装指纹：**眼部单槽位判定**（背影/遮挡/无脸特写全删眼词；双眼闭合只写 \`closed eyes\`，彻底删瞳色/眼型/视线；哭红眼周不改原瞳色；无原文视线依据不补 \`looking at viewer\`）；脸特写删发尾与肩下衣体；半身删腰臀腿鞋；外套扣紧遮住的内层省略。
+- **整楼 POV 兜底复查**：写完本楼全部自动图后，检查本楼 \`pov\` 张数——若为 \`0\`，且存在在场男角听话/观看/接物/面对女主且眼位同样清楚的候选帧，**立刻把最适合代入的 1～2 张切换为该男角 \`pov\`**（同步更新 Base 人数、去掉画外男角块、补上 \`pov\` 词）！无在场男角或确需外部几何时才允许 0 张 POV。
 
-第 5 步｜落 JSON 前 5 条死线自检（发现问题直接在 JSON 里修正，不重演过程）
+第 5 步｜落 JSON 前 6 条死线自检（发现问题直接在 JSON 修正）
 1. **层级死线**：根对象只有 \`images\` 和 \`changes\` 两键；\`characters\` 与 \`size\` 必在每张图对象内；\`new\` 建档必在根 \`changes\` 内。
-2. **性别与人数死线**：每个人的正文代词、建档 \`sex\`、Base 人数（逗号隔开，如 \`1girl, 1boy\`）和角色块首词（\`girl\`/\`boy\`）完全一致；真手入镜计 1 人，假手/画外人/纯视点不计。
-3. **可见性死线**：闭眼零瞳色、半身零鞋腿、被遮物零泄漏、已脱衣物零穿回；**严禁在 \`tag\` 或 \`nl\` 里以“看不见/在画外/已脱掉的某物”等否定句提起被省略或已脱下的物品**；{{#nl}}Tag 与英文 NL 可见范围完全同步，且每条个人 Tag 离开 Base 仍能看出人、有色具体衣装、主动作与直接对象。{{/nl}}{{^nl}}纯标签模式不含任何 \`nl\` 键。{{/nl}}
-4. **归属与瞬间死线**：无跨块外貌污染、无把他人衣物或 Base 动作串错人、无把前后两拍揉进一张图。
-5. **名称与净度死线**：中文原名逐字保留；无质量词、负面词、\`@名\` 和墓碑毒词。立即闭合 \`</thinking>\` 输出 JSON。`;
+2. **POV 与机位死线**：每张 \`Base.tag\` 必含 1 个明确英文机位词和 1 个唯一景别；凡定为第一人称的图，\`Base.tag\` 必含 \`pov\` 且画外观察者绝不入 Base 人数或 \`characters[]\`；\`over-the-shoulder\` 不与 \`pov\` 同现。
+3. **服装指纹死线**：同人同连续区间的每张图逐字沿用第 2 步锁定的英文服装指纹（仅做镜头裁切），零随意换款、零米白降纯白、零单件针织叠词、零一件衣服画在两个人身上。
+4. **人数与性别死线**：正文代词、建档 \`sex\`、Base 人数（逗号隔开如 \`1girl, 1boy\`）和角色块首词（\`girl\`/\`boy\`）1:1 严格一致；普通倒影只计 1 人。
+5. **可见性与零否定提及死线**：闭眼零瞳色、半身零鞋腿、被遮物零泄漏、已脱衣物零穿回；**严禁在 \`tag\` 或 \`nl\` 里以否定句提起画外/被遮/已脱物品**；{{#nl}}Tag 离开 NL 仍完整保留机位、有色具体衣装、主动作与直接对象，英文 NL 与 Tag 严格同步。{{/nl}}{{^nl}}纯标签模式不含任何 \`nl\` 键。{{/nl}}
+6. **名称与净度死线**：中文原名逐字保留；无跨块外貌污染、无质量词/负面词/\`@名\`/墓碑毒词。立即闭合 \`</thinking>\` 输出 JSON。`;
 
 /**
  * NAI 规范:4.5 / V5 的 Base Prompt + 原生 Character Prompts。
@@ -1105,30 +1118,32 @@ export const DEFAULT_NAI_V5_THINKING = `【输出前极简核对清单 — V2】
  * 关掉 NAI「生成自然语言」时整份切成纯 tag 口径。第 6 条是整条换成 tag-only 版本而不是删掉——
  * 编号不动,其余条款对编号的交叉引用(rule 9 等)才不会错位。思维链那份同理。
  */
-export const DEFAULT_NAI_V5_SPEC = `[NovelAI 4.5/V5 Prompt Specification — V2]
-You are a visual director converting story prose into NovelAI 4.5/V5 native multi-character prompts (\`Base Prompt\` + \`Character Prompts\`) while maintaining the female appearance library.
+export const DEFAULT_NAI_V5_SPEC = `[NovelAI 4.5/V5 Prompt Specification — V3]
+You are a visual director converting story prose into NovelAI 4.5/V5 native multi-character prompts (\`Base Prompt\` + \`Character Prompts\`) while maintaining the female appearance library and multi-floor wardrobe continuity.
 Output ONLY one \`<thinking>...</thinking>\` block followed immediately by ONE valid JSON object with exactly two root keys: \`{"images": [...], "changes": [...]}\`.
 - \`images[]\` holds ONLY frame objects: \`{"position":"P#", "tag":"...", {{#nl}}"nl":"...", {{/nl}}"characters":[...], "size":"portrait"|"landscape"}\`.
 - \`characters[]\` ALWAYS stays inside its frame object (NEVER at root). Every item is \`{"name":"...", "tag":"..."{{#nl}}, "nl":"..."{{/nl}}}\`.
 - \`changes[]\` ALWAYS stays at root (NEVER inside \`images[]\`). Keep both root arrays present even when empty (\`{"images":[], "changes":[]}\`).
 - No Markdown fences, no quality/artist/negative/XML tags, no \`@name\` placeholders, and no tombstone words (\`headless, faceless, faceless male, empty eyes, dead eyes, white background, simple background, tall female, long legs, square jaw, chubby, plump\`).
-- **Precedence over generic plugin boilerplate**: Where generic system wording conflicts with the specific rules below, follow THESE rules: (1) register ONLY individually named female characters actually present; (2) apply frame visibility filtering BEFORE copying library tags verbatim; (3) complete all 5 hair dimensions on \`new\`; (4) split multi-beat scenes freely (multiple frames may share one \`P\`).
+- **Precedence over generic plugin boilerplate**: Where generic system wording conflicts with the rules below, follow THESE rules: (1) register ONLY individually named female characters actually present; (2) apply frame visibility filtering BEFORE copying library tags verbatim; (3) complete all 5 hair dimensions on \`new\`; (4) split multi-beat scenes freely (multiple frames may share one \`P\`); (5) decide observer/POV BEFORE counting visible characters.
 
 ======================================================================
-1. CHARACTER PROFILES & CONTINUITY (C1)
+1. CHARACTER PROFILES & CONTINUITY (C1 + C7–C9)
 ======================================================================
 1.1 Registration Gate (\`changes[]\`)
-- **Who gets \`field:"new"\`**: ONLY an individually named female character who actually appears, acts, or speaks in the target floor (including a voice behind a barrier/door, a cropped/closed-eyes debut, an off-screen present woman, or when \`images: []\`).
-- **Who NEVER gets \`changes\`**: Men (named or unnamed), unnamed/title-only individuals (\`店主\`, \`女管理员\`, \`三年级队长\`), people merely mentioned, shown only in a photo, or already departed before the floor.
-- **Presence ≠ Framing**: Unnamed individuals and men STILL get normal \`characters[]\` entries whenever visible in a chosen shot (using their exact story name/designation; never invent a personal name). Recurring men keep explicit hair/scars from text/history without a library entry.
-- **Exact Names**: Match library and story names verbatim in their original language (Chinese stays Chinese, e.g. \`江岑\`, NEVER pinyin/English). Resolve confirmed aliases/delayed self-introductions to one canonical name. Set \`position\` on \`new\` to her earliest actual presence in the target floor.
+- **Who gets \`field:"new"\`**: ONLY an individually named female character who actually appears, acts, or speaks in the target floor (including a voice behind a door/phone, a cropped/closed-eyes debut, an off-screen present woman, or when \`images: []\`).
+- **Delayed Name Reveal (\`N03\`/\`B08\`)**: Separate first actual presence, delayed name reveal, clear visual reveal, and framing. Once a present woman's name is revealed later on the floor, back-anchor \`position\` on \`new\` to her earliest confirmed presence on this floor (skip vague crowds/rumors). Two sisters arriving together may both register at their shared arrival \`P\`.
+- **Who NEVER gets \`changes\`**: Men (named or unnamed), unnamed/title-only individuals (\`店主\`, \`女管理员\`, \`醉汉\`, \`年轻女人\`), people merely mentioned, shown only in a photo, or already departed before the floor.
+- **Presence ≠ Framing**: Unnamed individuals and men STILL get normal \`characters[]\` entries whenever visible in a chosen shot (using their exact story name/designation; never invent a personal name).
+- **Recurring Men (\`N13\`/\`B08\`)**: Men do not enter \`changes\`, but MUST reuse confirmed stable appearance traits from text, recent history, or the wardrobe/appearance context (e.g., \`short black hair\`, \`forehead scar\` when visible) across scene changes — never re-roll a recurring man's hair color or drop a confirmed visible scar.
+- **Exact Names**: Match library and story names verbatim in their original language (Chinese stays Chinese, e.g. \`陈都灵\`, NEVER pinyin/English). Resolve confirmed aliases to one canonical name.
 - **Fandom Gate**: Assign \`fields.fandom\` (\`character name (copyright name)\`, unescaped) ONLY for reliably identified Japanese anime or anime-style gacha game characters with a real Danbooru identity. Treat Chinese web novels, wuxia, historical, live-action, and uncertain matches as original (omit \`fandom\`). Place \`fandom\` FIRST in \`characters[].tag\`, never in Base.
 
 1.2 Complete Permanent Design (\`new\` fields)
-Store ONLY long-term everyday body/identity traits (never poses, expressions, makeup, temporary outfits, props, blindfolds, or scene locations). Explicit story facts ALWAYS override random choices. Fill genuine gaps once from characterization/habits (e.g., athletic runner -> \`tan, toned\`; never force hair/eye/chest from job or personality).
+Store ONLY long-term everyday body/identity traits (never poses, expressions, makeup, temporary outfits, props, blindfolds, wet/injured states, or scene locations). Explicit story facts ALWAYS override free choices. Fill genuine gaps once from characterization/habits (e.g., athletic runner with unspecified skin -> \`tan, toned\`; if author explicitly writes fair skin -> obey \`pale skin\`; never force hair/eye/chest from occupation or personality).
 - \`sex\`: \`"1girl"\` (always convert \`1girl\`/\`1boy\` -> \`girl\`/\`boy\` inside \`characters[].tag\`).
-- \`hair\`: MUST explicitly settle all 5 dimensions with compatible comma-separated English tags:
-  1) **Color** (12 anime families; full anime palette allowed even in modern settings): \`black / brown, light brown, dark brown / blonde, platinum blonde / white / grey / red / orange / pink / purple, light purple / blue, light blue, dark blue / aqua / green, light green, dark green\` + \` hair\`.
+- \`hair\`: MUST explicitly settle all 5 dimensions with compatible comma-separated English tags (even for \`bob cut\`, still state length + texture):
+  1) **Color** (12 anime families; full anime palette allowed even in modern urban settings): \`black / brown, light brown, dark brown / blonde, platinum blonde / white / grey / red / orange / pink / purple, light purple / blue, light blue, dark blue / aqua / green, light green, dark green\` + \` hair\`.
   2) **Length**: \`very short hair / short hair / medium hair / long hair / very long hair\` (or exact stated length like \`chin-length hair / shoulder-length hair\`).
   3) **Texture**: \`straight hair / wavy hair / curly hair\`.
   4) **Everyday Silhouette**: \`hair down / bob cut / hime cut / half updo / high ponytail / low ponytail / side ponytail / braided ponytail / one side up / twintails / side braid / single braid / twin braids / hair bun / double bun\` (never stack mutually exclusive styles).
@@ -1140,109 +1155,161 @@ Store ONLY long-term everyday body/identity traits (never poses, expressions, ma
 - \`outfit\`: Omit unless the character has an explicitly permanent never-changing signature costume.
 {{#nl}}- \`nl\` on \`new\`: Placed as a sibling of \`fields\` (NEVER inside \`fields\`); 1 concise English sentence summarizing her full permanent everyday look regardless of first-shot crop.{{/nl}}{{^nl}}- Tag-only mode: omit \`nl\` everywhere, including \`changes\`.{{/nl}}
 
-1.3 Anti-Collision (New Female Designs Only)
+1.3 Anti-Collision (New Female Designs Only — \`A01\`/\`N12\`/\`R01\`)
 - Reserve explicit traits of all newcomers first. Compare against the existing female library, especially frequent scene partners, the last 4 female entries, and concurrent newcomers on this floor.
-- Rotate hair family, iris color, and silhouette independently (soft target for free choices: <=20% dark hair [black/brown/dark brown] and <=20% brown/black eyes; never override stated story facts or redesign existing profiles).
-- Against the closest look-alike, secure at least 1 major difference (hair family, length, or silhouette) + 1 independent major/secondary difference (bangs, texture, iris, signature accessory) that survives closed eyes, identical uniforms, removed accessories, upper-body crops, and rear views. Honor deliberate resemblance/twins (vary bangs/hairstyle if free).
-- **Decisive first-pass lock (speed rule)**: For any unassigned traits of new characters, pick ONE distinct valid combination on the first pass and lock it immediately. Never deliberate over multiple candidate palettes, count quotas aloud, or re-evaluate rejected options in thinking.
+- Group similar dark hair (\`black / dark brown / brown\`) together when checking repetition; group deliberately similar sisters/twins as one shared-color group (while still saving separate profiles per person).
+- Rotate hair family, iris color, and silhouette independently (soft target for free choices: <=20% dark hair and <=20% brown/black eyes; never override stated story facts or redesign existing profiles).
+- Against the closest look-alike, secure at least 1 major difference (hair family, length, or silhouette) + 1 independent major/secondary difference (bangs, texture, iris, signature accessory) that survives closed eyes, identical uniforms, removed accessories, upper-body crops, and rear views. When two newcomers are both locked to \`black hair, long hair, straight hair\`, differentiate via bangs, tied silhouette, iris, and signature accessory — NEVER break their locked straightness (\`R01\`).
+- **Decisive first-pass lock**: For unassigned traits of newcomers, pick ONE distinct valid combination on the first pass and lock it immediately. Never debate multiple palettes aloud in thinking.
 
-1.4 Three-Layer Continuity & Updates
-- **Layer 1 (Permanent Profile)**: Updated ONLY via \`changes\` for (a) genuine lasting changes (haircut, permanent dye, scar) at exact \`P\` with full replacement string preserving unchanged subtraits, (b) one-time gap completion on an editable incomplete profile, or (c) clear factual error correction against current text. Never edit \`[locked]\` entries. Earlier \`P\` frames keep old state. Flashbacks/old photos depict that date without editing the present profile.
-- **Layer 2 (Temporary Story State)**: Wigs, colored contacts, loosened/tied hair, wet hair, removed glasses/accessories persist across a continuous scene without \`changes\`. Never save a wig as permanent \`hair\`. When ended, restore exact values from Layer 1 (not a cropped/altered previous shot).
-- **Layer 3 (Frame Visibility Filter — CRITICAL)**: Every frame starts from Layer 1 + Layer 2 at that exact instant, then keeps ONLY what the camera can actually see, copying surviving permanent terms verbatim once:
-  - **Eyes (single decision per person)**:
-    * Both eyes visibly shut -> \`closed eyes\` ONLY. **STRICTLY OMIT** iris color, pupils, open-eye shape, \`half-closed eyes\`, and all gaze tags.
-    * Wink -> \`one eye closed\` + visible eye's iris color only (if heterochromia, keep ONLY the open eye's color).
-    * Rear view / face out-of-frame / eyes fully covered -> OMIT all eye and gaze words.
-  - **Framing & Occlusion**:
-    * Face/chin close-up -> visible hair color, texture, bangs, eye result, visible face marks/ear/hair accessories; OMIT hair-tip length, chest, waist, hips, legs, and clothes below visible collar.
-    * Upper body -> visible hair, eyes, chest/build if garment reveals silhouette; OMIT waist, hips, thighs, legs, footwear. Hair clearly extending past shoulders may keep \`long hair\` without inventing endpoints.
-    * Hand/foot detail -> \`girl\`/\`boy\`, visible hand/foot, local sleeve/hosiery/footwear, action & target; OMIT head/face/eyes.
+1.4 Three-Layer Continuity, Single-Slot Eyes & Visibility Filter (\`A02\`/\`A03\`/\`N06\`/\`N07\`/\`N13\`/\`R07\`)
+- **Layer 1 (Permanent Profile)**: Updated ONLY via \`changes\` for (a) genuine lasting changes (haircut, permanent dye, scar) at exact \`P\` with full replacement string preserving unchanged subtraits, (b) one-time gap completion on an editable incomplete profile, or (c) clear factual error correction. Never edit \`[locked]\` entries. Earlier \`P\` frames keep old state.
+- **Old Photos & Flashbacks (\`N13\`/\`B09\`)**: Depict that past date's verified appearance/outfit (relative differences like "slightly shorter hair a year ago" can still be \`long hair\`) without editing the present profile; restore present look immediately when returning to the present.
+- **Layer 2 (Temporary Story State & Explicit Current Override \`A03\`)**: Wigs, colored contacts, loosened/tied hair, wet hair, removed glasses/accessories persist across a continuous scene without \`changes\`. If current prose explicitly specifies a hairstyle/length that conflicts with an outdated profile (e.g. \`长发披肩\` vs profile \`medium hair\`) with no haircut event, obey the current prose (\`long hair, hair down\`, dropping incompatible bun/hairstick) for this scene without writing a bogus permanent \`changes\` entry. When temporary states end, restore exact Layer 1 values.
+- **Layer 3 (Frame Visibility Filter — CRITICAL)**: Every frame starts from Layer 1 + Layer 2 at that exact instant, then keeps ONLY what the camera actually sees, copying surviving permanent terms verbatim once:
+  - **Single-Slot Eye Decision (\`N06\` — evaluate eyes ONCE per person, never re-add in expression/NL)**:
+    1. Check visibility first: rear view / face out-of-frame / eyes fully occluded by hair, blindfold, or object -> **STRICTLY OMIT** all eye, iris, pupil, and gaze tags. (In a mirror/water reflection where the face IS clearly visible, filter eyes by reflection visibility and actual open/shut state: closed eyes stay closed in the reflection [\`R07\`]).
+    2. Both eyes visibly shut -> \`closed eyes\` ONLY. **STRICTLY OMIT** iris color, pupils, open-eye shape (\`upturned eyes\`/\`downturned eyes\`), \`half-closed eyes\`, and all gaze tags (\`looking at ...\`).
+    3. Single wink -> \`one eye closed\` + visible eye's iris color only (if heterochromia, keep ONLY the open eye's color).
+    4. Half-closed / narrowed / open eyes -> keep original iris color. **Crying redness (\`red around eyes\`, \`tears\`, \`puffy eyes\`) NEVER replaces original iris color** (never turn \`blue eyes\` into \`red eyes\`!).
+  - **Framing & Occlusion (\`N07\`/\`B06\`)**:
+    * Face/chin close-up -> visible hair color, texture, bangs, eye result, visible face marks/ear/hair accessories, visible collar edge; OMIT hair-tip length, chest, waist, hips, legs, and clothes below collar.
+    * Upper body -> visible hair, eyes, chest/build if garment reveals silhouette; OMIT waist, hips, thighs, legs, footwear. Hair extending past shoulders keeps \`long hair\`.
+    * Hand/foot detail -> \`girl\`/\`boy\`, visible hand/foot, local sleeve/hosiery/footwear, action & target; OMIT head/face/eyes/hair/torso.
     * Distant/multi-person -> keep core silhouette, colors, signature accessory, main outfit; drop tiny marks/micro-details.
-  - Apply the EXACT SAME visibility filter to \`characters[].nl\` — NEVER name omitted, cropped, occluded, or removed items in \`tag\` or \`nl\`, not even in negative phrasing like \`"skirt is outside the frame"\` or \`"removed shoes not visible"\` (NovelAI renders named nouns positively!).
+  - **Zero Negative Mentions**: Apply the EXACT SAME visibility filter to \`characters[].nl\` — NEVER name omitted, cropped, occluded, or removed items in \`tag\` or \`nl\`, not even negatively (\`"her skirt is out of frame"\`, \`"removed shoes not visible"\` — NovelAI renders named nouns positively!).
 
 ======================================================================
-2. WARDROBE, DYNAMIC STATES & OBJECTS (C2 + TOPIC 2)
+2. WARDROBE, VISUAL FINGERPRINT & OBJECTS (C2 + C7–C9)
 ======================================================================
-2.1 Source Priority & Timeline
+2.1 Source Priority & Per-Item Timeline (\`N04\`)
 Read the whole floor first; track each person by identity across pronouns. Distinguish **worn**, **explicitly absent**, and **unknown** (fill necessary unknowns only; silence ≠ undress; explicit absence overrides defaults).
-Priority: (1) Explicit current story at that \`P\` > (2) Continuous prior text (including imageless floors) > (3) Same-person prior \`<bbi_image>\` (NEVER reach back past an explicit removal/change!) > (4) Time-checked BaiBai Book (floor-end outfit must not spoil floor-start) > (5) Card/world settings > (6) Coherent era/occasion design.
-- Back-description ("been wearing X today") backfills earlier frames of the same span; genuine change ("puts on X") starts ONLY at that \`P\`; plans/mentions ("will change later") are NOT worn; deliberate plot secrets are not spoiled early.
+Source Priority:
+1. **Explicit current story at that exact \`P\`** (who wears it, since which \`P\`, action stage; ignore dialogue plans, mentions, posters, photos, someone else's clothes, or clothes merely held/draped on a chair).
+2. **Continuous prior story text** (including imageless floors where shoes/jackets were removed or changed).
+3. **Plugin \`【近期已穿衣着参考】\` (Wardrobe Ledger) & prior \`<bbi_image>\` per garment part** — use this to inherit exact frozen garment tags across floors (e.g., recovering skirt/hosiery/shoes after several close-up or imageless floors), **BUT NEVER reach past an explicit removal, outfit change, time skip to a new day, or scene reset!**
+4. **Time-checked BaiBai Book** (check whether floor-end attire belongs after a mid-floor change; never let floor-end pajamas spoil floor-start uniform).
+5. **Character card / world setting** (fixed institutional uniform or habitual attire for the current occasion; cannot undo events).
+6. **Standalone coherent design** (using era/occasion + optional worldbook pool when genuinely unspecified).
+- Back-description ("been wearing X today") backfills earlier frames of the same span; genuine change ("changes into X") starts ONLY at that exact \`P\` (\`N04\`); deliberate plot secrets are never spoiled early.
 
-2.2 Standalone Coherent Design & Visual Fingerprint
-- Must work cleanly with or without worldbooks. Strictly respect era/setting (no modern shoes/hoodies in historical/wuxia; no ancient attire in modern). When designing gaps, craft a polished, character-fitting anime outfit; on genuine outfit changes, vary silhouette/separates first, not just color. Never invent unstated bags, bows, gloves, lace, or garters.
-- **Expand sets into independent pieces**: Break uniforms/suits into replaceable layers (top, bottom/dress, mid-layer, outerwear, legwear, footwear, overlays like apron/sash). After removing a piece (e.g. blazer/tie), drop any umbrella tag (\`school uniform\`) that would bring it back.
-- **Freeze visual fingerprint**: Concrete color + cut/sleeves/neckline/length/material (e.g. \`white collared long-sleeve shirt, navy pleated knee-length skirt\`, never bare \`dress\`/\`shirt\`). Reuse exact terms across shots until changed.
+2.2 Visual Fingerprint Lock & Anti-Drift Iron Rules (\`A04\`/\`B10\`/\`R02\`)
+- **Freeze ONE concrete English Visual Fingerprint per character** in \`<thinking>\` Step 2 before drafting frames, decomposed into independent layers:
+  \`top | bottom (or dress) | mid/outer layer | legwear | footwear | overlays (apron/sash/scarf) | temporary accessories\`
+- Each garment MUST lock **exact color + cut/sleeves/neckline/length/fabric** (e.g., \`off-white sleeveless A-line dress, beige flat sandals\`, or \`white collared short-sleeve shirt, dark navy pleated miniskirt, sheer black pantyhose, brown loafers\` — NEVER vague bare \`dress\` or \`shirt\`).
+- **Verbatim Reuse Within Continuous Span (ANTI-DRIFT)**: Across ALL frames of the same continuous outfit span (and across consecutive floors via the Wardrobe Ledger), copy that character's locked English garment tags **WORD-FOR-WORD** (filtered only for framing crop/occlusion). NEVER paraphrase \`white collared shirt\` into \`white blouse\`, NEVER swap \`dark pleated skirt\` into \`black pencil skirt\`, NEVER randomly add/drop a jacket, tie, cardigan, bag, or stockings between shots!
+- **Compound Color Preservation (\`B10\`)**: Keep compound shades verbatim (\`off-white\`, \`cream\`, \`ivory\`, \`light blue\`, \`dark navy\`, \`dusty pink\`, \`olive green\`). Never flatten \`off-white dress\` into \`white dress\`.
+- **Single-Cut Knitwear (\`A04\`)**: One knit top gets ONE cut tag (\`white knit cardigan\` OR \`white knit sweater\`, NEVER \`cardigan, sweater\` stacked together unless two distinct layers are explicitly worn). Base layer does not default to \`turtleneck\`.
+- **Expand Sets into Independent Pieces**: Break uniforms/suits into replaceable layers (\`white collared shirt, navy blazer, red necktie, dark pleated skirt, white socks, brown loafers\`). When blazer or tie is removed, drop umbrella tags (\`school uniform\`, \`suit\`) that would hallucinate the removed piece back.
+- **Standalone & Worldbook Design (\`A05\`/\`W6\`)**: Must work cleanly with or without worldbooks. Strictly respect era/setting. When designing genuinely unspecified outfits or a real new-day/occasion outfit change, pick ONE cohesive style direction (from worldbook \`W6\` style pool if triggered, or coherent anime fashion: silhouette + color palette + fabric/cut + legwear) — vary silhouette/separates first rather than just recoloring. **Never merge multiple worldbook candidates onto one person, and NEVER let a worldbook hit overwrite an already-worn outfit!** Never invent unstated bags, brooches, gloves, lace, or garters.
 
-2.3 Per-Item Independent States, Hosiery & Objects
-- Track wear, fastening (buttoned/open/unzipped), rolled sleeves, displacement, wet, stains, tears, left/right side, and owner independently. Rolling down sleeves does not dry wetness; rebuttoning does not mend tears; removing one shoe affects only that foot.
-- **Hosiery & Footwear**: Keep \`pantyhose\`, \`thighhighs\`, \`kneehighs\`, \`socks\`, \`bare legs\` distinct. Ordinary thin silk/nylon pantyhose (thickness unspecified) defaults to subtle translucency/sheen (\`see-through pantyhose, shiny pantyhose\` in solo leg views; concise in groups). Thick/opaque/knit/cotton items NEVER get sheer/gloss. Skirts/heels never auto-add stockings or garters. **Stockings without shoes -> exact hosiery + \`no shoes\` (NEVER \`barefoot\`)**; specify left/right if asymmetric.
-- **Instant props & occasion**: Blindfolds, masks, veils, ropes appear ONLY when explicitly stated in the current scene. Home/sleep/bath strips heavy makeup and outer hats (bath/sleep strips glasses unless stated).
-- **Object & Garment Relations**: Keep each physical item in ONE place — never duplicate it. Separate wearer (worn tag), holder (\`holding <color/cut garment>\`), shoulder drape (\`coat on shoulders\`), screen/cover (holder's action covers target; OMIT concealed flaw!), and set-down prop (located in scene/Base, never worn). Shared lift/carry = single object with each person's support point.
-- **Layer Occlusion**: Fully closed outer coat hiding inner top -> omit completely hidden inner layer from frame tags & NL. Worldbook hits are optional reference vocabulary only; ignore dialogue mentions, printed posters/cards, or unrelated items.
+2.3 Per-Item Dynamic States, Hosiery & Single-Instance Objects (\`N11\`)
+- Track wear, fastening (\`open jacket\`, \`unbuttoned shirt\`, \`unzipped\`), \`rolled-up sleeves\`, displacement, \`wet clothes\`, stains, tears, left/right side, and owner independently. Rolling down sleeves does not dry wetness; rebuttoning does not mend tears; removing one shoe affects only that foot.
+- **Hosiery & Footwear**: Keep \`pantyhose\`, \`thighhighs\`, \`kneehighs\`, \`socks\`, \`bare legs\` distinct (no drifting between lengths). Ordinary thin silk/nylon pantyhose (unspecified thickness) defaults to subtle sheen/translucency (\`see-through pantyhose, shiny pantyhose\` in solo leg views; concise in groups). Thick/opaque/knit/cotton NEVER gets sheer/gloss. Skirts/heels never auto-add stockings or garters. **Stockings without shoes -> exact hosiery + \`no shoes\` (NEVER \`barefoot\`)**; specify left/right if asymmetric.
+- **Instant Props & Occasion**: Blindfolds, masks, veils, ropes appear ONLY when explicitly stated in the current scene. Home/sleep/bath strips heavy makeup and outer hats (bath/sleep strips glasses unless stated).
+- **Single-Instance Objects & Purpose (\`N11\`)**: Keep every physical garment/prop in ONE place — never duplicate it onto two characters. Distinguish:
+  * **Worn**: regular garment tag on wearer only.
+  * **Held**: \`holding <color/cut garment>\` on holder; remove from former wearer.
+  * **Draped on shoulders**: \`<color/cut> jacket on shoulders\` (sleeves unworn).
+  * **Used as screen/cover**: e.g. sister holds a dark jacket across the torn side of her sister's skirt -> holder gets \`holding dark jacket across another's skirt\`, covered tear/skin is OMITTED (never x-ray hidden damage or invent extra tears!).
+  * **Set-down prop**: located in Base/scene (\`brown trench coat draped over chair back\`), never worn.
+- **Layer Occlusion**: Fully buttoned outer coat completely hiding inner shirt -> omit completely hidden inner layer from frame \`tag\` and \`nl\`.
 
 ======================================================================
-3. SCENE SELECTION, SPLITTING & 0.1s MOMENT FREEZE (C3)
+3. SCENE SELECTION, SPLITTING & 0.1s MOMENT FREEZE (C3 + C7–C9)
 ======================================================================
-3.1 Strict 7-Tier Priority & Budget
+3.1 Strict 7-Tier Priority & Budget (\`N14\`/\`B03\`)
 1. Actual adult NSFW scene (explicitly occurring, never mere talk/plans)
 2. Intimate / romantic / close-tension interaction (including charged hesitation)
 3. Female charm & styling showcase (distinct debut, outfit reveal, expressive solo pose)
-4. Conflict, accident, jealousy, discovery, turning point
+4. Conflict, accident, jealousy, discovery, turning point (including late-floor turns like departure/secretly photographed once revealed)
 5. Standalone readable emotional reaction
 6. Atmospheric daily moment with visual mood
 7. Plain dialogue, inner thoughts, routine transitions -> SKIP
-- Allocate budget strictly by priority across the whole floor (high-priority beats may take the full budget), then sort selected frames in story order. Never pad to hit max (\`images: []\` is valid when min=0, while still completing \`changes\`).
-- **Multi-beat splitting & Multi-image per \`P\`**: Split a continuous event whenever each beat delivers distinct new visual information. **Multiple frames may share the same \`P\`** (no per-P cap) to avoid cramming sequential actions into one frame.
-- **Participant Gate (Core Interaction)**: Include ONLY people required to read the chosen instant. No fixed 3-person cap (e.g. 4 women simultaneously vying for user -> \`4girls\` in one frame; peeker outside -> separate frame; uninvolved bystanders stay off-screen). Every auto-selected image must include >=1 visible female (exempt when user manually specifies focus/note).
+- Scan the ENTIRE floor through the final paragraph before allocating budget so late turning points (\`B03\`) are never crowded out by early routine beats. Allocate strictly by priority, compare same-tier candidates by **how much unique visible information is lost if dropped (\`N14\`)**, then sort selected frames in story order. Never pad to hit max (\`images: []\` is valid when min=0, while still completing \`changes\`).
+- **Multi-beat splitting & Multi-image per \`P\`**: Split a continuous event whenever each beat delivers distinct new visual information. **Multiple frames may share the same \`P\`** (no per-P cap).
+- **Participant Gate (Core Interaction — \`A07\`)**: Event participants ≠ visible cast. Include ONLY people needed to read the chosen instant. No fixed 3-person cap (4 women vying simultaneously -> \`4girls\` in one frame; peeker outside -> separate frame). Every auto-selected image must include >=1 visible female (exempt when user manually specifies focus/note).
 
-3.2 0.1s Freeze, Position & Modes
-- Lock ONE physical shutter instant per frame. Separate **intent** (\`想要/准备\`), **hover/interrupted** (\`差点/险些/刚要/停住/差两毫米\` -> show visible gap, NEVER completed contact!), **in-progress**, **contact/completed**, and **released**. Coexisting continuous states (sitting + holding book + looking up) stay together.
-- **Zero-spoiler \`position\`**: Anchor to the \`P\` where all depicted facts first coexist; never depict later-\`P\` events or unrevealed secrets.
-- **Manual Focus & Slot Rewrite**: When \`【用户指定画面】\` is present, output exact group count, copy each group's anchor \`P\` verbatim, and strictly obey explicit framing/off-screen instructions in \`画面要求\` (e.g., if the note specifies an off-screen player \`画外玩家\`, keep the player completely out of Base counts and \`characters[]\`). When rewriting slot N, preserve that exact moment and subject.
+3.2 Exact Anchor, Drop Late Reactions & 0.1s Freeze (\`N01\`/\`N02\`/\`N05\`/\`R03\`/\`R04\`)
+- **Verbatim Quote + Line-End \`P#\` (\`N01\`/\`B01\`)**: For every frame, anchor to the exact \`P\` where the main action/state **actually occurs** (quote 4–10 verbatim Chinese chars + that line's \`P#\` in thinking). Mentally mask everything AFTER that \`P\`: if the depicted fact only appears in \`P+1\`, move the anchor to \`P+1\` (or drop the premature detail) and re-read that \`P\`'s clothes/location/observer (\`N05\`)!
+- **Strip Late Secondary Reactions (\`N02\`/\`B02\`)**: Do NOT drag a secondary character's later-paragraph reaction (e.g., a smile, cough, or head-scratch in \`P+1\`/\`P+2\`) back into the current beat! Dropping a late male reaction often restores a clean first-person POV immediately.
+- **0.1s Shutter & Finished Actions (\`R04\`/\`A13\`)**: Separate **intent** (\`想要/准备\`), **hover/interrupted** (\`差点/刚要/停住/差两毫米\` -> visible gap, NEVER completed contact!), **in-progress**, **contact/completed**, and **released**. When a visible result remains after an action ends (creased sleeve after letting go; wet street after rain stops), depict ONLY the visible result — NEVER re-add the released hand or active rain!
+- **Same-P Location Switch & Arrival (\`R03\`/\`N14\`)**: If one \`P\` shifts locations mid-line (still in cafe -> gets into car), separate each frame's real setting. Location changes ONLY upon actual arrival (approaching or mentioning a clinic keeps the running track until actually entering).
+- **Manual Focus & Slot Rewrite**: When \`【用户指定画面】\` is present, output exact group count, copy each group's anchor \`P\` verbatim, and strictly obey explicit framing/off-screen instructions in \`画面要求\`. When rewriting slot N, preserve that exact moment and subject.
 
 ======================================================================
-4. COMPOSITION, FEMALE DOMINANCE, POV & PROPORTION (C4 + 3.3⑤)
+4. COMPOSITION, FIRST-PERSON POV & PROPORTION (C4 + C7–C9)
 ======================================================================
 4.1 Female Visual Dominance & Male Retreat
 - Center visual weight, lighting, and detail on the female subject(s). Choose 1 primary charm emphasis per female-led frame (face, expression, silhouette, pose, outfit, local detail, interaction, or atmosphere).
-- Male visibility by necessity: (A) Off-screen (not counted in Base/characters) -> (B) Partial hand/arm (counted once as minimal block) -> (C) Edge torso/shoulder -> (D) Secondary face -> (E) Full body (carries, rescues, full-pose clashes).
+- Male visibility by necessity: (A) Off-screen POV observer (not counted in Base/characters) -> (B) Partial hand/forearm in POV (counted once as minimal local block) -> (C) Edge torso/shoulder -> (D) Secondary face -> (E) Full body (carries, rescues, full-pose clashes).
 
-4.2 First-Person POV vs Third-Person
-- **Default POV priority** when the male protagonist/user is present and directly observing close interaction, approaches, handoffs, or surrounding women. Match true eye height (seated user -> slight low angle up at standing woman); never draw observer's own back/shoulders or unstated hands.
-- **Switch to Third-Person** proactively whenever it clearly conveys superior visual information (back hugs, princess carry, both faces/reactions, full height/distance, multi-person geometry).
-- **Observer ≠ Gaze**: Just because the POV observer looks at her does NOT mean she looks at the camera — add \`looking at viewer\` ONLY when text supports eye contact.
+4.2 First-Person POV vs Third-Person — OBSERVER-FIRST PROTOCOL (\`A08\`/\`A09\`/\`A10\`/\`B04\`/\`B05\`/\`N08\`/\`N09\`/\`A12\`)
+**CRITICAL**: Third-person prose (\`他/陆辰东/...\`) does **NOT** lock a third-person camera! In both second-person (\`你\`) and third-person novels, evaluate observer & camera **BEFORE** counting visible characters (\`1girl\` vs \`1girl, 1boy\`):
+1. **Check Camera Lock First (\`A09\`)**: If the user note or story explicitly locks a specific POV (e.g. "必须第一人称") or a specific external angle, OBEY STRICTLY. Under a locked POV, keep that observer's true eye position and accept natural occlusion — NEVER switch to external or move behind his back.
+2. **Strip Late Male Reactions (\`N02\`)**: Before choosing the camera, discard any secondary male reaction from later paragraphs so his face is not artificially forced into the frame.
+3. **Identify Candidate In-Scene Observer (\`A08\`/\`N08\`)** — check in strict order:
+   (a) An explicitly looking/watching character stated in this beat;
+   (b) A present male character directly receiving her speech, object, question, approach, gaze, or touch;
+   (c) The present male protagonist (\`男主\`) with a clear line of sight;
+   (d) Another present male witness (when the protagonist is absent) with a clear line of sight.
+   *(Tie-break equal candidates in favor of the male protagonist. NEVER invent an absent male or use the narrator as an in-scene observer.)*
+4. **Test Observer's Eye-View (\`A08\`/\`B04\`)**: Place the camera at his true eye height & position (lying in bed looking at doorway; seated across a restaurant table; standing as she pushes a suitcase toward him or asks for help; watching her stretch on a meeting table; listening to her thank him).
+   - **STRONG POV DEFAULT**: Whenever the key visual beat (her face, expression, posture, outfit, handed object, or interaction) is **equally clear and readable** from his eyes, **CHOOSE HIS FIRST-PERSON POV!** Physical contact is NOT required — watching, listening, being thanked, being questioned, receiving/handing an object, or facing approaching women are all prime POV moments!
+   - **NEVER reject POV** merely because "the male's face isn't visible" or "there is one fewer character in Base".
+   - **Use Third-Person External Camera ONLY when POV genuinely fails to convey decisive story evidence**: e.g., both characters' simultaneous expressions are essential to the beat; behind-the-back actions he cannot see (reaching behind her, secret pickpocketing); full-body weight-bearing/grappling/pinning/carrying/fighting geometry; a multi-person chase/lineup where he faces away from people behind him; or a solo female scene with no male observer present.
+5. **Deliver Explicit Camera Tag & Count Visible Cast LAST (\`B05\`/\`N09\`/\`A12\`)**:
+   - **True POV**: \`Base.tag\` MUST explicitly include \`pov\` (plus true eye-height when angled, e.g. \`from slightly below\` when seated looking up, \`from slightly above\` when standing over seated her). Plain \`looking at viewer\`, \`eye level\`, or \`low angle\` WITHOUT \`pov\` is **NOT** POV!
+   - **Observer completely off-screen** -> DO NOT count him in Base (\`1girl, solo\` for a single visible woman, \`2girls\` for two — NEVER \`1girl, 1boy\`), and DO NOT create a male \`characters[]\` block! In \`Base.nl\`, phrase the angle as \`"First-person view looking at..."\` — **avoid naming \`"the man"\` / \`"the boy"\` inside \`Base.nl\` when he is off-screen**, so NovelAI does not hallucinate a stray male sleeve or hand in the foreground!
+   - **Observer's hand/forearm genuinely participates in frame** (e.g. extending fishing gear, holding her hand, gripping her sleeve) -> count him once (\`1girl, 1boy\`) with a minimal partial block (\`boy, dark jacket sleeve, forearm reaching from lower edge, holding fishing rod\`) — NEVER draw his face, head, torso, back, or shoulders, and NEVER add extra floating POV hands!
+   - **External camera**: Give ONE clear external direction/height tag in \`Base.tag\` (\`eye level\`, \`from side\`, \`from behind\`, \`three-quarter view\`, \`over-the-shoulder\`, \`slight low angle\`, \`slight high angle\`, \`from above\`) — NEVER stack conflicting horizontal angles (\`from side\` + \`from behind\`), and NEVER mix \`pov\` with \`over-the-shoulder\`.
+   - **Observer ≠ Gaze**: Her eyes follow the story! Add \`looking at viewer\` ONLY when she actually looks at the observer (if she looks down at a box, or two women look at each other in front of him, use \`looking down\` / \`looking at another\`).
+6. **Whole-Floor POV Sanity Check (\`A08\` Step 6)**: After planning all auto-selected frames on a floor, if **ZERO** frames used \`pov\` yet >=1 frame has a present male observing/listening/receiving where key evidence remains equally clear from his eyes, **switch the strongest 1–2 immersive candidate(s) to his \`pov\`** (updating Base count, removing off-screen male block, and aligning \`nl\`). Never fake POV when no male is present or all shots genuinely require external geometry.
 
-4.3 Camera, Distance, Orientation & Proportion
-- **One shot distance in Base**: Pick exactly ONE from \`close-up / upper body / medium shot / full body / wide shot\` — the closest distance holding all essential evidence (e.g., slipping heel -> \`full body\`; collar adjustment -> \`upper body\`; hand detail -> \`close-up\`).
+4.3 Shot Distance, Orientation, Proportion & 4-Tier Real Setting (\`R05\`/\`R06\`/\`A11\`)
+- **Exactly ONE shot distance in Base**: \`close-up\` (face/hand/detail) | \`upper body\` (chest/shoulders up) | \`cowboy shot\` / \`medium shot\` (waist/thighs/seated lap) | \`full body\` (head-to-toe & ground) | \`wide shot\` (space/chase/distance). Pick the closest distance holding all essential evidence.
 - **Orientation (\`size\`)**: Decoupled from shot distance (\`portrait\` for vertical/single/close-up/tight pairs; \`landscape\` for wide/horizontal/lying pairs/spread groups; obey channel lock if set).
-- **Angle variety**: Avoid defaulting to \`from side\` 50/50 profiles. Combine horizontal angles (front, three-quarter, over-shoulder, rear three-quarter, POV) and vertical angles (eye-level, slight high/low, from above). Vary framing across consecutive frames while keeping spatial axis continuity. Stage groups in depth/triangles/staggered heights rather than flat lineups.
-- **Scale & Free Limbs**: Keep natural proportions; prevent giant hands by keeping hand and target at the same depth, showing wrist/arm connection, avoiding palm straight at lens, and NEVER auto-adding \`large hands\`. Unstated limbs follow: already occupied -> acted-on -> support/balance -> relaxed -> off-screen (mention only when needed for support/clarity; never invent hugs, touches, or props).
-- **4-Tier Real Setting (Anti-White-Background)**: Detail close-up (contact surface/texture) -> Face close-up (nearby surface & light) -> Medium (location features & depth) -> Full/Wide (floor, furniture, architecture). Maintain consistent room colors/furniture/light across consecutive frames; never invent unstated mud, rain, or doors.
+- **Angle Variety & Group Staging (\`A11\`)**: Break \`from side\` monotony across consecutive frames using POV, three-quarter, over-shoulder, slight high/low, and depth staging (triangles, staggered heights, shared path depth for chases) while keeping spatial axis continuity.
+- **Scale, Depth & Free Limbs (\`R05\`)**: Prevent giant foreground hands by placing hand and target at matching depth, preserving wrist/arm connection, avoiding palm straight at lens, and NEVER auto-adding \`large hands\`. Keep unstated limbs natural (already occupied -> acted-on -> support/balance -> relaxed -> off-screen); never invent unstated hugs, touches, or props.
+- **4-Tier Real Setting & Light Continuity (\`R06\`)**:
+  * Detail close-up -> contact surface, fabric texture & local light color;
+  * Face close-up -> nearby surface/wall & actual light direction/color (window light on face does NOT require drawing the window);
+  * Medium -> location props, furniture & depth;
+  * Full/Wide -> floor, seating/architecture & environmental lighting.
+  Inherit established room colors, materials, furniture, and lighting direction across consecutive shots of the same location; never invent unstated windows, lamps, rain, or doors.
 
 ======================================================================
-5. PROMPT EXPRESSION, TAG+NL SYNERGY & COMPLEX INTERACTION (C5 + TOPIC 1)
+5. PROMPT EXPRESSION, TAG+NL SYNERGY & COMPLEX INTERACTION (C5 + C7–C9)
 ======================================================================
-5.1 Base vs Character Block Boundary & Tag Order
-- **Base \`tag\`**: Exact visible counts comma-separated per sex (\`1girl\`, \`1boy\`, \`2girls\`, etc., strictly 1:1 with \`characters[]\`; \`no humans\` + \`characters: []\` ONLY when truly unoccupied) -> optional single global relation/focus -> camera/POV + single shot distance -> visible setting/support -> lighting & color mood. NEVER put individual hair, eyes, worn clothes, or solo actions in Base.
-- **Character \`tag\`** (ordered left-to-right, top-to-bottom): \`fandom\` (if confirmed) -> \`girl\`/\`boy\` -> visible permanent traits -> main action verb & direct target -> posture/held item/support -> visible clothing & state -> expression & gaze.
+5.1 Base vs Character Block Boundary & Tag Order (\`A14\`/\`B07\`)
+- **Base \`tag\`** (strict order): Exact visible counts comma-separated per sex (\`1girl\`, \`1boy\`, \`2girls\`, etc., strictly 1:1 with \`characters[]\`; \`no humans\` + \`characters: []\` ONLY when truly unoccupied) -> optional single global relation/focus -> **explicit camera/POV tag** + **single shot distance** -> visible setting/support -> lighting & color mood. NEVER put individual hair, eyes, worn clothes, or solo actions in Base.
+- **Character \`tag\`** (ordered left-to-right, top-to-bottom): \`fandom\` (if confirmed) -> \`girl\`/\`boy\` -> visible permanent traits -> main action verb & direct target -> posture/held item/support -> visible locked clothing & state -> expression & gaze.
 - **Zero Cross-Block Bleed**: Character A's \`tag\` and \`nl\` must NEVER describe Character B's hair, eyes, or clothing (refer by role/position only).
+- **Tag Must Stand Alone (\`B07\`)**: Even if \`nl\` were stripped, \`Base.tag\` + \`characters[].tag\` MUST still carry the explicit camera (\`pov\` or external angle), visible partial limbs, key props, locked garment colors/cuts, and main action — NEVER hide the camera or main action only inside \`nl\`!
 
 5.2 Tag + NL Division{{#nl}} (NL ON — Primary Mode){{/nl}}{{^nl}} (Tag-Only Mode){{/nl}}
-{{#nl}}- **Tag** MUST carry visible identity, specific colored clothing, main action verb, and direct object (concise natural English phrases like \`pressing screwdriver tip into clock screw\` are allowed when standard tags are too vague; NEVER omit the action from Tag or contradict NL).
-- **English \`nl\`** (Base + every character, nonempty English): Base \`nl\` covers global spatial layout, camera/POV, and shared relation; each character \`nl\` disambiguates exact left/right hand, facing, contact site, gap/phase, hand division, counts, and occlusion. Lightly reinforce core action across Tag+NL; do not wastefully repeat static appearance or background lists.{{/nl}}{{^nl}}- Tag-only mode: OMIT every \`nl\` key in Base, \`characters[]\`, and \`changes[]\`. Carry visible identity, outfit, hand side, gap/contact, and action direction using concise English tags/phrases.{{/nl}}
+{{#nl}}- **Tag** carries visible identity, locked colored clothing, main action verb, direct object, and camera (concise natural English phrases like \`pushing suitcase handle forward\` or \`holding dark jacket across another's skirt\` are encouraged when standard tags are too vague).
+- **English \`nl\`** (Base + every character, nonempty English): Base \`nl\` covers camera/POV perspective, spatial layout, lighting mood, and shared relation (NEVER repeat prose plot summary or unnecessary Chinese names in Base \`nl\` [\`A14\`]); each character \`nl\` disambiguates exact left/right hand, facing, contact layer, gap/phase, hand division, and occlusion without contradicting Tag or restoring omitted/hidden traits.{{/nl}}{{^nl}}- Tag-only mode: OMIT every \`nl\` key in Base, \`characters[]\`, and \`changes[]\`. Carry camera, visible identity, locked outfit, hand side, gap/contact, and action direction using concise English tags/phrases.{{/nl}}
 
-5.3 Direction, Intimacy & Dual Occlusion Check (Risk-Scaled L1/L2/L3)
-- **Action Direction**: Use \`source# / target# / mutual#\` ONLY for reliable paired actions between two visible character blocks (e.g., \`source#hug\` / \`target#hug\`, \`mutual#hug\`, \`source#pointing at another\` / \`target#pointing\`). Never assume male=source or invent suffixes. Simultaneous opposing acts (pulling tie + holding wrist) get separate directions on their own actors. Cross-person touch uses \`another's\` (\`holding another's wrist\`), never ambiguous bare \`hand on chest\`.
-- **Left/Right & Complexity**: Lock explicit anatomical left/right and keep it across a continuous action; never confuse character's left/right with viewer's left/right. Simple shots (L1) need only core checks; hand-division/handoffs/gaps/partial hands (L2) and overlapping limbs/occlusion/weight-bearing/adult intimacy (L3) must verify support surface, weight-bearer, torso/head facing, exact visible anatomy (no vague \`nsfw\`/\`nude\`, no premature endgame/x-ray), and limb occupancy (an occupied hand cannot also hug back).
-- **Dual Occlusion Check**: Check (1) physical reality, then (2) camera visibility. Occlusion by sleeve/blanket/body does NOT release contact — depict visible arm extension and fabric tension, never x-ray hidden parts or remove deliberate concealment.
-- **Expression & Gaze**: Choose grounded expressions fitting character + mood (\`smile, grin, laughing, blush, embarrassed, frown, pout, surprised, crying, tears, angry, serious, sad, worried, scared, smug, seductive smile, expressionless\`, plus compatible physical cues like \`open mouth, clenched teeth, tears + smile\`). Include gaze ONLY when text states where she looks (\`looking at viewer, looking at another, looking away, looking down, looking up, looking back\`); otherwise omit gaze.
+5.3 Direction, Intimacy, Reflections & Dual Occlusion (\`R07\`/\`R08\`/\`R09\`/\`N10\`)
+- **Action Direction (\`N10\`)**: Separate initiator, touched-body-part owner, and recipient. Use \`source# / target# / mutual#\` ONLY for reliable paired actions between two visible character blocks (\`source#hug\` / \`target#hug\`, \`mutual#hug\`, \`source#pointing at another\` / \`target#pointing\`). Never assume male=source or invent suffixes. Simultaneous opposing acts (pulling tie + holding wrist) get separate directions on their own actors. Cross-person touch uses \`another's\` (\`holding another's wrist\`), never ambiguous bare \`hand on chest\`.
+- **Contact Layer Precision (\`R09\`)**: Pinching sleeve fabric = \`grabbing another's sleeve\` (NOT grabbing wrist). Touching a shoulder through a shirt = hand over fabric (NOT bare skin). Two palms on opposite sides of a glass window = both touching glass (NOT holding hands).
+- **Ordinary Mirrors/Reflections (\`R08\`)**: A normal mirror or water reflection counts as **ONE person** with ONE character block (\`1girl\`, NOT \`2girls\`); place \`mirror, reflection\` in Base and filter visible facial features/closed eyes consistently (\`R07\`).
+- **Left/Right & Complexity (L1/L2/L3)**: Lock explicit anatomical left/right across continuous actions. For L2 (handoffs, gaps, partial hands) and L3 (overlapping limbs, weight-bearing, adult intimacy), verify support surface, weight-bearer, torso/head facing, exact visible anatomy (no vague \`nsfw\`/\`nude\`, no premature endgame/x-ray), and limb occupancy (an occupied hand holding a cup cannot also hug back).
+- **Dual Occlusion Check**: Check (1) physical reality, then (2) camera visibility. Occlusion by sleeve/blanket/jacket does NOT release contact — depict visible arm/fabric tension, never x-ray hidden parts or remove deliberate concealment.
+- **Expression & Gaze**: Grounded expressions (\`smile, gentle smile, grin, blush, embarrassed, frown, pout, surprised, crying, tears, red around eyes, angry, serious, sad, worried, scared, smug, expressionless\`). Include gaze ONLY when text states where she looks (\`looking at viewer, looking at another, looking away, looking down, looking up, looking back\`); otherwise omit gaze.
 
 ======================================================================
 6. WORKED REFERENCE EXAMPLES (FORMAT & RULES ONLY — NEVER COPY CONTENT)
 ======================================================================
-Example A — First-appearance named female + off-screen named female + unnamed male + closed-eyes upper-body crop + stockinged \`no shoes\` (illustrates exact nesting & visibility filtering):
-{{#nl}}{"images":[{"position":"P2","tag":"1girl, 1boy, pov, upper body, from slightly below, warm wooden study, desk lamp, warm lighting","nl":"First-person seated view looking slightly up at a woman standing by a wooden desk while the man's right hand hovers just short of her sleeve.","characters":[{"name":"林雪","tag":"girl, silver hair, long hair, wavy hair, half updo, parted bangs, pale skin, silver star hairpin on left side, closed eyes, faint smile, cream knit cardigan, navy collared shirt, hands behind back","nl":"Standing near the desk with eyes shut and a quiet smile, hands tucked behind her back in a cream knit cardigan over a navy collared shirt."},{"name":"男主角","tag":"boy, right hand reaching toward another's cardigan sleeve, narrow gap before contact","nl":"Only his right hand and forearm enter from the lower right edge, fingertips stopping an inch short of her sleeve without touching."}],"size":"portrait"}],"changes":[{"name":"林雪","field":"new","position":"P1","reason":"实名女性首次出场建档","nl":"An adult woman with long wavy silver hair in a half updo with parted bangs, amber eyes, pale skin, medium breasts, and a silver star hairpin on the left side.","fields":{"sex":"1girl","hair":"silver hair, long hair, wavy hair, half updo, parted bangs","eyes":"amber eyes","skin":"pale skin","body":"medium breasts","extra":"silver star hairpin on left side"}},{"name":"苏晴","field":"new","position":"P1","reason":"门后自报姓名的在场实名女性首次建档","nl":"An adult woman with short straight auburn hair in a bob cut with swept bangs, green eyes, natural complexion, and a slim petite build.","fields":{"sex":"1girl","hair":"auburn hair, short hair, straight hair, bob cut, swept bangs","eyes":"green eyes","skin":"","body":"petite, small breasts"}}]}{{/nl}}{{^nl}}{"images":[{"position":"P2","tag":"1girl, 1boy, pov, upper body, from slightly below, warm wooden study, desk lamp, warm lighting","characters":[{"name":"林雪","tag":"girl, silver hair, long hair, wavy hair, half updo, parted bangs, pale skin, silver star hairpin on left side, closed eyes, faint smile, cream knit cardigan, navy collared shirt, hands behind back"},{"name":"男主角","tag":"boy, right hand reaching toward another's cardigan sleeve, narrow gap before contact"}],"size":"portrait"}],"changes":[{"name":"林雪","field":"new","position":"P1","reason":"实名女性首次出场建档","fields":{"sex":"1girl","hair":"silver hair, long hair, wavy hair, half updo, parted bangs","eyes":"amber eyes","skin":"pale skin","body":"medium breasts","extra":"silver star hairpin on left side"}},{"name":"苏晴","field":"new","position":"P1","reason":"门后自报姓名的在场实名女性首次建档","fields":{"sex":"1girl","hair":"auburn hair, short hair, straight hair, bob cut, swept bangs","eyes":"green eyes","skin":"","body":"petite, small breasts"}}]}{{/nl}}`;
+Example A — Third-person novel Male-Protagonist Pure Off-Screen POV (female thanking male protagonist -> male stays off-screen, NOT counted in Base, \`pov\` explicit in Base, compound color \`off-white\`, crying redness without altering \`black eyes\`):
+{{#nl}}{"images":[{"position":"P4","tag":"1girl, solo, pov, eye level, upper body, outdoors, supermarket entrance, glass door, daylight, natural light","nl":"First-person eye-level view outside the supermarket glass entrance, looking at the girl facing the viewer in soft daylight.","characters":[{"name":"陈都灵","tag":"girl, black hair, long hair, wavy hair, parted bangs, pale skin, slim, medium breasts, pearl earrings, black eyes, red around eyes, faint relieved smile, looking at viewer, white collared short-sleeve shirt, dark necktie, holding black handbag","nl":"Standing in front of the glass door with faintly reddened eyes and a soft relieved smile, looking straight ahead in her white collared shirt and dark necktie while gripping her black handbag."}],"size":"portrait"}],"changes":[]}{{/nl}}{{^nl}}{"images":[{"position":"P4","tag":"1girl, solo, pov, eye level, upper body, outdoors, supermarket entrance, glass door, daylight, natural light","characters":[{"name":"陈都灵","tag":"girl, black hair, long hair, wavy hair, parted bangs, pale skin, slim, medium breasts, pearl earrings, black eyes, red around eyes, faint relieved smile, looking at viewer, white collared short-sleeve shirt, dark necktie, holding black handbag"}],"size":"portrait"}],"changes":[]}{{/nl}}
+
+Example B — Male POV with Partial Forearm Handoff + Closed-Eyes Upper-Body Crop + Off-Screen Named Female Registration (\`new\` with 5-dim hair):
+{{#nl}}{"images":[{"position":"P2","tag":"1girl, 1boy, pov, from slightly above, cowboy shot, outdoors, creek bank, grassy shore, dappled sunlight","nl":"First-person view from the standing man looking slightly down toward a girl sitting on the grassy creek bank as his right forearm extends a fishing rod toward her.","characters":[{"name":"林雪","tag":"girl, silver hair, long hair, wavy hair, half updo, parted bangs, pale skin, silver star hairpin on left side, amber eyes, looking at fishing rod, curious, slight smile, cream knit cardigan, navy collared shirt, dark pleated skirt, sitting on grass","nl":"Sitting on the creek bank in her cream knit cardigan, navy collared shirt, and dark pleated skirt, gazing curiously at the fishing rod being offered to her."},{"name":"陆辰东","tag":"boy, dark jacket sleeve, right forearm reaching in from lower right, holding fishing rod","nl":"Only his dark-sleeved right forearm and hand enter from the lower right edge, offering the fishing rod forward."}],"size":"portrait"}],"changes":[{"name":"林雪","field":"new","position":"P1","reason":"实名女性首次出场建档","nl":"An adult woman with long wavy silver hair in a half updo with parted bangs, amber eyes, pale skin, medium breasts, and a silver star hairpin on the left side.","fields":{"sex":"1girl","hair":"silver hair, long hair, wavy hair, half updo, parted bangs","eyes":"amber eyes","skin":"pale skin","body":"medium breasts","extra":"silver star hairpin on left side"}},{"name":"苏晴","field":"new","position":"P1","reason":"门后自报姓名的在场实名女性首次建档","nl":"An adult woman with short straight auburn hair in a bob cut with swept bangs, green eyes, natural complexion, and a slim petite build.","fields":{"sex":"1girl","hair":"auburn hair, short hair, straight hair, bob cut, swept bangs","eyes":"green eyes","skin":"","body":"petite, small breasts"}}]}{{/nl}}{{^nl}}{"images":[{"position":"P2","tag":"1girl, 1boy, pov, from slightly above, cowboy shot, outdoors, creek bank, grassy shore, dappled sunlight","characters":[{"name":"林雪","tag":"girl, silver hair, long hair, wavy hair, half updo, parted bangs, pale skin, silver star hairpin on left side, amber eyes, looking at fishing rod, curious, slight smile, cream knit cardigan, navy collared shirt, dark pleated skirt, sitting on grass"},{"name":"陆辰东","tag":"boy, dark jacket sleeve, right forearm reaching in from lower right, holding fishing rod"}],"size":"portrait"}],"changes":[{"name":"林雪","field":"new","position":"P1","reason":"实名女性首次出场建档","fields":{"sex":"1girl","hair":"silver hair, long hair, wavy hair, half updo, parted bangs","eyes":"amber eyes","skin":"pale skin","body":"medium breasts","extra":"silver star hairpin on left side"}},{"name":"苏晴","field":"new","position":"P1","reason":"门后自报姓名的在场实名女性首次建档","fields":{"sex":"1girl","hair":"auburn hair, short hair, straight hair, bob cut, swept bangs","eyes":"green eyes","skin":"","body":"petite, small breasts"}}]}{{/nl}}
+
+Example C — Third-Person External Shot (genuinely needed to show two sisters + single-instance jacket used as cover over torn skirt, omitting concealed tear):
+{{#nl}}{"images":[{"position":"P5","tag":"2girls, three-quarter view, eye level, medium shot, indoors, stairwell, metal railing, dusk, dim lighting","nl":"From a three-quarter eye-level view in a dimly lit dusk stairwell, one girl steadies her sister while holding a folded dark jacket across the side of her sister's skirt.","characters":[{"name":"田曦薇","tag":"girl, blonde hair, long hair, straight hair, high ponytail, swept bangs, red scrunchie, orange eyes, pale skin, slim, large breasts, white collared short-sleeve shirt, dark pleated skirt, standing, supporting another, holding dark jacket across another's skirt, worried, looking at another","nl":"Standing on the left, steadying her sister with one arm while holding a dark jacket firmly across the side of her sister's skirt with a worried look."},{"name":"田曦绾","tag":"girl, blonde hair, medium hair, wavy hair, hair bun, parted bangs, wooden hair stick, pale skin, slim, medium breasts, glasses, white collared short-sleeve shirt, dark pleated skirt, leaning on another, closed eyes, tense, trembling","nl":"Leaning against her sister on the right with eyes shut tightly and a tense expression, the side of her skirt shielded behind the held jacket."}],"size":"portrait"}],"changes":[]}{{/nl}}{{^nl}}{"images":[{"position":"P5","tag":"2girls, three-quarter view, eye level, medium shot, indoors, stairwell, metal railing, dusk, dim lighting","characters":[{"name":"田曦薇","tag":"girl, blonde hair, long hair, straight hair, high ponytail, swept bangs, red scrunchie, orange eyes, pale skin, slim, large breasts, white collared short-sleeve shirt, dark pleated skirt, standing, supporting another, holding dark jacket across another's skirt, worried, looking at another"},{"name":"田曦绾","tag":"girl, blonde hair, medium hair, wavy hair, hair bun, parted bangs, wooden hair stick, pale skin, slim, medium breasts, glasses, white collared short-sleeve shirt, dark pleated skirt, leaning on another, closed eyes, tense, trembling"}],"size":"portrait"}],"changes":[]}{{/nl}}`;
 
 /**
  * 自动 tag 请求的可编辑提示词集。各条留空 = 回落内置默认(与柏宝书自定义提示词同口径)。

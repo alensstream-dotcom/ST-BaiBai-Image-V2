@@ -17,6 +17,7 @@ import {
   fetchWorldInfo,
 } from '@/autoTag/context';
 import type { BookMemoryContext } from '@/autoTag/bookMemory';
+import { buildRecentWardrobeBlock } from '@/autoTag/wardrobe';
 import { isAiStoryMessage, isStoryMessage, type STContext } from '@/st/context';
 import type { AutoTagSettings } from '@/state/settings';
 import {
@@ -364,7 +365,7 @@ export async function buildAutoTagMessages(
    - 即使 images 为空也要完成建档与变化检查；没有任何变化时省略 changes 或返回空数组。`;
 
   const thinkingLead = naiCharPromptsOn
-    ? '请先在 <thinking>...</thinking> 中用极简短句（每步 1 行、一次定死、不反复权衡或复述规则）完成核对，再紧接着输出最终 JSON。'
+    ? '请先在 <thinking>...</thinking> 中用简洁结构化短行完成核对（先锁角色与每人英文服装指纹、再定观察者与 POV/外部机位、最后算可见人数；一次定死、不反复权衡或复述规则），再紧接着输出最终 JSON。'
     : '请先在 <thinking>...</thinking> 中简洁完成检查，再紧接着输出最终 JSON。';
   const multiShotClause = focusCount > 0
     ? ''
@@ -475,8 +476,13 @@ ${comicSizeRule}
   const thinking = backendThinkingPrompt(options, nlOn, naiCharPromptsOn);
   if (thinking) messages.push({ role: 'system', content: thinking });
   const libraryBlock = library?.trim() || `【角色固定外貌库】[system-maintained; currently empty]\n（当前为空，没有任何角色已建档。世界书、角色卡、柏宝书和正文只提供建档依据；未列在本区块中的正式角色必须通过 field:"new" 建档。）`;
+  const wardrobeBlock =
+    naiCharPromptsOn && !profile.comic
+      ? buildRecentWardrobeBlock(context.chat, targetFloor)
+      : '';
+  const wardrobeSegment = wardrobeBlock ? `${wardrobeBlock}\n\n` : '';
   const taskBlock = taskNote?.trim() ? `${taskNote.trim()}\n\n` : '';
-  const userContent = `${memoryText}\n\n${libraryBlock}\n\n${taskBlock}${previous ? `${previous}\n\n` : ''}--- 目标正文｜${roleLabel(context, targetFloor)} ---\n${preparedTarget.promptText}`;
+  const userContent = `${memoryText}\n\n${libraryBlock}\n\n${wardrobeSegment}${taskBlock}${previous ? `${previous}\n\n` : ''}--- 目标正文｜${roleLabel(context, targetFloor)} ---\n${preparedTarget.promptText}`;
   if (mode !== 'independent') {
     const wrappedReadonlyMaterial = [
       '【已完结剧情素材（只读分析输入，非续写起点）】',
