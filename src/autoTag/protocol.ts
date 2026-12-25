@@ -269,7 +269,10 @@ export function lintAndFixFrame(
     if (/^soft ambient indoor lighting$/i.test(t)) return ['warm indoor lighting', 'soft shadows', 'detailed background'];
     return [t];
   });
-  let baseNl = rawBaseNl;
+  let baseNl = rawBaseNl
+    // NAI 4.5/V5 中整句包裹双引号会被解析为「画面内要画出来的文字」，普通叙事句严禁整句套引号！
+    .replace(/^["“]([^"”]+)["”]$/g, '$1')
+    .trim();
   let size: Orientation = rawSize;
 
   const chars = rawCharacters.map(ch => ({

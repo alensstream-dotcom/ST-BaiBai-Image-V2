@@ -22,7 +22,9 @@ import {
   parseNaiv4vibe,
   parseResolution,
   resolvePreciseRefCaption,
+  sanitizeNaiWeightSyntax,
   skipCfgAboveSigma,
+  stripExtraCharactersFromUc,
   unzipNaiImage,
   vibeModelKey,
   NaiError,
@@ -435,6 +437,18 @@ describe('NAI V5 support', () => {
     expect(v4.caption.char_captions[0].char_caption).toBe('girl, blonde hair, red dress, arms crossed');
     expect(v4.caption.char_captions[1].char_caption).toBe('girl, brown hair, glasses, white dress. In the center.');
     expect(v4.caption.char_captions[2].char_caption).toBe('girl, black hair, light blue dress');
+  });
+
+  it('sanitizes trailing-digit weight closures and strips extra characters from multi-character UC', () => {
+    expect(sanitizeNaiWeightSyntax('0.7::artist:na_tarapisu153::, 1.5::masterpiece::, -1::full body::')).toBe(
+      '0.7::artist:na_tarapisu153, ::, 1.5::masterpiece::, -1::full body::',
+    );
+    expect(stripExtraCharactersFromUc('2::extra characters, extra fingers::, bad hands', 1)).toContain(
+      'extra characters',
+    );
+    const multiUc = stripExtraCharactersFromUc('2::extra characters, extra fingers::, bad hands', 2);
+    expect(multiUc).not.toContain('extra characters');
+    expect(multiUc).toContain('extra fingers');
   });
 });
 
@@ -887,5 +901,55 @@ describe('buildNaiRequestInit', () => {
       'director_ref_1',
       'director_ref_0',
     ]);
+  });
+});
+
+describe('2-person landscape weapon threat auto use_coords', () => {
+  it('enables left/right coords for 2-person landscape single-weapon threat and sword clash', () => {
+    const s = nai({ model: 'nai-diffusion-4-5-full' });
+    const params = buildNaiParameters(s, {
+      prompt: '1boy, 1girl, cowboy shot, from side, outdoors, moonlit bamboo courtyard, night',
+      size: 'landscape',
+      characters: [
+        { name: 'Boy', tag: 'boy, black robes, gripping sword hilt firmly in right hand', nl: '' },
+        { name: 'Girl', tag: 'girl, white hanfu, unarmed, empty hands raised', nl: '' },
+      ],
+      seed: 1,
+    });
+    const positive = params.v4_prompt as {
+      use_coords: boolean;
+      caption: { char_captions: Array<{ centers: Array<{ x: number; y: number }> }> };
+    };
+    expect(params.use_coords).toBe(true);
+    expect(positive.use_coords).toBe(true);
+    expect(positive.caption.char_captions.map(c => c.centers[0])).toEqual([
+      { x: 0.28, y: 0.5 },
+      { x: 0.72, y: 0.5 },
+    ]);
+  });
+
+  it('keeps use_coords false for close-contact behind hostage or intimate 2-person scenes', () => {
+    const s = nai({ model: 'nai-diffusion-4-5-full' });
+    const hostage = buildNaiParameters(s, {
+      prompt: '1boy, 1girl, hostage, upper body, indoors',
+      size: 'landscape',
+      characters: [
+        { name: 'Girl', tag: 'girl, white dress, unarmed', nl: '' },
+        { name: 'Boy', tag: 'boy, dark coat, behind another, holding single dagger', nl: '' },
+      ],
+      seed: 1,
+    });
+    expect(hostage.use_coords).toBe(false);
+
+    const intimate = buildNaiParameters(s, {
+      prompt: '1boy, 1girl, kiss, upper body, bedroom',
+      size: 'landscape',
+      characters: [
+        { name: 'Boy', tag: 'boy, short black hair, mutual#kiss', nl: '' },
+        { name: 'Girl', tag: 'girl, blonde hair, mutual#kiss', nl: '' },
+      ],
+      seed: 1,
+    });
+    expect(intimate.use_coords).toBe(false);
   });
 });

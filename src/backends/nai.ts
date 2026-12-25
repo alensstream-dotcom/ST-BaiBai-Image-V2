@@ -438,10 +438,36 @@ export function naiUndesiredContent(nai: NaiRunConfig): string {
  * 字段处各调一次,两处必须同源。拼装改动一律留在本函数内部——在某个调用点单独加料会让
  * NAI3(读 input)与 NAI4/4.5(读 v4_prompt)拿到不同的提示词,且只在 NAI3 上暴露。
  */
+/**
+ * 修复 NovelAI 权重语法里的「数字结尾紧跟 ::」炸图坑（v5-field-corrections §3）：
+ * 当画师名或 tag 以字母/下划线+数字结尾并紧跟 `::`（如 `0.7::artist:na_tarapisu153::`），
+ * NAI 解析器会把末尾数字 `153::` 误当成权重 153 导致整图碎成噪点！
+ * 在该闭合 `::` 前自动插入 `, `（`na_tarapisu153, ::`），而正常前导数字权重如 `1.5::tag::` / `-2::tag::` 原样保留。
+ */
+export function sanitizeNaiWeightSyntax(text: string): string {
+  return text.replace(/([A-Za-z_][A-Za-z0-9_]*\d)::/g, '$1, ::');
+}
+
+/**
+ * 多人图（>=2 人）UC 严禁保留 `extra characters`（会与 `2girls`/`3girls` 正向人数词打架导致缺人或融合）。
+ * 单人图原样保留；剥离时清理多余相邻逗号且不破坏同加权段其余项。
+ */
+export function stripExtraCharactersFromUc(uc: string, charCount: number): string {
+  if (charCount < 2 || !/\bextra characters\b/i.test(uc)) return uc;
+  return uc
+    .replace(/(^|[,:;]\s*)extra characters(?=\s*(?:[,:;]|$))/gi, '$1')
+    .replace(/,\s*,+/g, ', ')
+    .replace(/::\s*,\s*/g, ':: ')
+    .replace(/,\s*::/g, ' ::')
+    .replace(/^\s*,\s*|\s*,\s*$/g, '')
+    .trim();
+}
+
 export function fullPositivePrompt(nai: NaiRunConfig, prompt: string, nl = ''): string {
-  const artist = naiArtistPrompt(nai);
-  const quality = naiQualityTags(nai);
-  const tags = [artist, prompt.trim(), quality].filter(Boolean).join(', ');
+  const artist = sanitizeNaiWeightSyntax(naiArtistPrompt(nai));
+  const quality = sanitizeNaiWeightSyntax(naiQualityTags(nai));
+  const cleanPrompt = sanitizeNaiWeightSyntax(prompt.trim());
+  const tags = [artist, cleanPrompt, quality].filter(Boolean).join(', ');
   return naiSupportsCharacterPrompts(nai.model) && nl.trim() ? `${tags}. ${nl.trim()}` : tags;
 }
 
@@ -471,15 +497,38 @@ function characterCaption(
 }
 
 /**
- * 3 人及以上独立站位同框（非紧密叠抱/3P 贴合）自动沿水平轴分散中心点并开启 use_coords，
- * 避免多人挤在 (0.5, 0.5) 导致融合、缠手与画风稀释。1~2 人维持默认 use_coords: false。
+ * 自动空间坐标分散判定：
+ * 1. 3 人及以上独立站位同框（非紧密叠抱/3P 贴合）自动沿水平轴分散中心点并开启 use_coords，
+ *    避免多人挤在 (0.5, 0.5) 导致融合、缠手与画风稀释。
+ * 2. 2 人横屏非贴身持械胁迫/对剑交锋（如剑指喉、单方举枪、双剑相交），自动开启左右分离坐标
+ *    (0.28 / 0.72)，大幅降低武器倒插、双持武器与两剑融合概率；双人贴身亲密/背后挟持/POV 一律保持 false。
  */
-function shouldSpreadGroupCoords(basePrompt: string, charCount: number): boolean {
-  if (charCount < 3) return false;
-  return !/\b(threesome|group sex|gangbang|group hug|piggyback|pile)\b/i.test(basePrompt);
+const CLOSE_CONTACT_RE =
+  /\b(threesome|group sex|gangbang|group hug|piggyback|princess carry|pile|hug|kiss|sex|vaginal|oral|fellatio|paizuri|handjob|footjob|cunnilingus|straddling|sitting on lap|pinned|behind another|hostage|pov)\b/i;
+const RANGED_WEAPON_SCENE_RE =
+  /\b(sword fighting|crossed swords|(?:holding|gripping|pointing)\s+(?:single\s+|one\s+|a\s+|drawn\s+)?(?:[\w-]+\s+){0,2}(?:sword|katana|jian|blade|gun|handgun|pistol|revolver|rifle|knife|dagger))\b/i;
+
+function shouldSpreadGroupCoords(
+  basePrompt: string,
+  characters: ImageCharacterPrompt[],
+  orientation: Orientation,
+): boolean {
+  if (characters.length >= 3) {
+    return !/\b(threesome|group sex|gangbang|group hug|piggyback|pile)\b/i.test(basePrompt);
+  }
+  if (characters.length === 2 && orientation === 'landscape') {
+    const combined = `${basePrompt}, ${characters.map(c => c.tag).join(', ')}`;
+    if (CLOSE_CONTACT_RE.test(combined)) return false;
+    return RANGED_WEAPON_SCENE_RE.test(combined);
+  }
+  return false;
 }
 
 function groupCenters(index: number, total: number): [{ x: number; y: number }] {
+  if (total === 2) {
+    const xs = [0.28, 0.72];
+    return [{ x: xs[index] ?? 0.5, y: 0.5 }];
+  }
   if (total === 3) {
     const xs = [0.2, 0.5, 0.8];
     return [{ x: xs[index] ?? 0.5, y: 0.5 }];
@@ -506,7 +555,14 @@ export function buildNaiParameters(nai: NaiRunConfig, values: NaiGenerateValues)
   // 显式传入 > 面板固定种子 > 随机
   const seed = values.seed ?? (nai.seed > 0 ? nai.seed : naiRandomSeed());
   const prompt = fullPositivePrompt(nai, values.prompt, values.nl);
-  const negative = fullNegativePrompt(nai);
+  const effectiveCharCount = Math.max(
+    (values.characters ?? []).length,
+    /\b(?:[2-9]\d*(?:girls|boys|people)|multiple (?:girls|boys))\b/i.test(values.prompt)
+      || (/\b1boy\b/i.test(values.prompt) && /\b1girl\b/i.test(values.prompt))
+      ? 2
+      : 1,
+  );
+  const negative = stripExtraCharactersFromUc(fullNegativePrompt(nai), effectiveCharCount);
   const skipCfg = skipCfgAboveSigma(width, height, nai.model, nai.varietyBoost);
   const fixed = naiFixedSettings(nai.model);
   const sampler =
@@ -550,7 +606,7 @@ export function buildNaiParameters(nai: NaiRunConfig, values: NaiGenerateValues)
     // NAI4/4.5/V5: v4 caption structure; Vibe uses a model-specific cached encoding.
     params.reference_image_multiple_cached = [];
     const rawChars = naiSupportsCharacterPrompts(nai.model) ? (values.characters ?? []) : [];
-    const spreadCoords = shouldSpreadGroupCoords(values.prompt, rawChars.length);
+    const spreadCoords = shouldSpreadGroupCoords(values.prompt, rawChars, orientation);
     const omitVerboseNl = isNai45(nai.model) && rawChars.length >= 2;
     const charCaptions = rawChars.map((character, idx) => ({
       char_caption: characterCaption(character, { omitVerboseNl }),

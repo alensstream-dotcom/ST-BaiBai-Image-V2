@@ -18,6 +18,7 @@ import {
   type FocusSelection,
 } from '@/autoTag/focusPlan';
 import { applyGroundingFixes, buildGroundingVerifyMessages } from '@/autoTag/groundingVerifier';
+import { scanDirectorExemplars } from '@/autoTag/directorExemplarLibrary';
 import { resolveTagGenSelection } from '@/autoTag/presetMode';
 import { beginGeneration, clearGeneration, consumeGeneration } from '@/autoTag/generationGate';
 import { autoTagProfile, buildAutoTagMessages, buildPresetWorldInfoScanPrompts } from '@/autoTag/prompt';
@@ -557,6 +558,14 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         const verifyJailbreak = channel || !usePreset
           ? ((settings.autoTag.prompts?.jailbreak ?? '').trim() || DEFAULT_JAILBREAK_PROMPT)
           : '';
+        const directorExemplarsText =
+          settings.autoTag.builtinVisualLibrary !== false
+            ? scanDirectorExemplars({
+                targetStoryText: preparedTarget.segments.map(s => s.text).join('\n'),
+                nlOn: profile.nl,
+                lockedSize: profile.lockedSize,
+              }).text
+            : '';
         const verifyMessages = buildGroundingVerifyMessages({
           segments: preparedTarget.segments,
           images: plan.images,
@@ -565,6 +574,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           nlOn: profile.nl,
           lockedSize: profile.lockedSize,
           jailbreak: verifyJailbreak,
+          directorExemplarsText,
         });
         const verifySource = `剧情核验(第 ${floor} 楼)`;
         let rawVerify = '';

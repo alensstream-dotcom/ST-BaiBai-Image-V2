@@ -44,6 +44,8 @@ export interface GroundingVerifyBuildOptions {
   lockedSize: Orientation | null;
   /** 可选破限/虚构创作免责前置词（独立直连渠道时置顶，防止 NSFW 正戏楼层在二阶段核验被误拒）。 */
   jailbreak?: string;
+  /** 可选本楼命中的导演范例参考（与一阶段同源共享，防止 Pass-1/Pass-2 标准打架）。 */
+  directorExemplarsText?: string;
 }
 
 const VERIFIER_SYSTEM_PROMPT = `你是严谨的 NovelAI V4.5 剧情插画一致性核验员（Grounding & Anatomy Auditor）。
@@ -81,7 +83,7 @@ const VERIFIER_SYSTEM_PROMPT = `你是严谨的 NovelAI V4.5 剧情插画一致�
 - Base 只写人数/环境/构图/全局互动；角色外貌/服装/动作只写进对应 characters[] 项。`;
 
 export function buildGroundingVerifyMessages(options: GroundingVerifyBuildOptions): ChatMsg[] {
-  const { segments, images, wardrobeBlock, charLibraryText, nlOn, lockedSize, jailbreak } = options;
+  const { segments, images, wardrobeBlock, charLibraryText, nlOn, lockedSize, jailbreak, directorExemplarsText } = options;
   const nlNote = nlOn
     ? '每条 fix 提供 1 句简明英文 Base nl（12–28 词）；角色 nl 留空 "" 或 <=10 词极短方位锚点（绝不复读外貌/衣物长散文）。'
     : '当前已关闭自然语言，每条 fix 的 nl 字段留空字符串 "" 即可。';
@@ -120,6 +122,9 @@ export function buildGroundingVerifyMessages(options: GroundingVerifyBuildOption
   }
   if (wardrobeBlock?.trim()) {
     userParts.push(wardrobeBlock.trim());
+  }
+  if (directorExemplarsText?.trim()) {
+    userParts.push(directorExemplarsText.trim());
   }
   userParts.push(frameBlocks.join('\n\n'));
   userParts.push('请逐帧核对，仅对存在剧情不符、提前剧透、衣物/物件复制或高危几何问题的帧返回 JSON {"fixes":[...]}；全部正常则返回 {"fixes":[]}。');
