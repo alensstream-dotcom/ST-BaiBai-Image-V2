@@ -475,15 +475,11 @@ ${comicSizeRule}
   if (charCard) messages.push({ role: 'system', content: buildCharCardSystem(charCard) });
   if (persona) messages.push({ role: 'system', content: buildPersonaSystem(persona) });
   if (worldInfo) messages.push({ role: 'system', content: buildWorldInfoSystem(worldInfo) });
-  // 插件内置服装与场景光影词库（W6 + E4）：独立与预设模式均生效，只扫最近 2 层纯剧情（已剥离旧 <bbi_image>），
-  // 绝不污染主聊天剧情模型，且自动与外部酒馆世界书去重。
+  // 插件内置服装与场景光影词库（W6 + E4）：独立与预设模式均生效，仅扫当前目标楼纯剧情
+  // （严禁扫前楼历史，防止上一楼层的泳衣/清晨/旧场景词条跨楼污染当前帧，即 A05 隔离；
+  // 跨楼服装延续由 wardrobeBlock 独立维护），且自动与外部酒馆世界书去重。
   if (!profile.comic && options.builtinVisualLibrary !== false) {
-    const builtinScanFloors = recentFloors(context, targetFloor, Math.min(2, options.contextMessages));
-    const builtinScanTexts = builtinScanFloors.map(floor =>
-      floor === targetFloor
-        ? preparedTarget.segments.map(s => s.text).join('\n')
-        : cleanHistoryText(context.chat[floor].mes, settings.excludes.customStripTags),
-    );
+    const builtinScanTexts = [preparedTarget.segments.map(s => s.text).join('\n')];
     const builtinHit = scanBuiltinVisualLibrary(builtinScanTexts, worldInfo);
     if (builtinHit.text) {
       messages.push({ role: 'system', content: builtinHit.text });

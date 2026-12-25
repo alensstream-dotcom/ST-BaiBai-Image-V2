@@ -538,6 +538,8 @@ describe('lintAndFixFrame deterministic post-processing', () => {
     expect(pig.size).toBe('landscape');
     expect(pig.tag).toContain('from side');
     expect(pig.tag).not.toContain('from behind');
+    expect(pig.characters[1].tag).toContain('arms behind back');
+    expect(pig.characters[1].tag).toContain('hands under another\'s thighs');
 
     const footRaw = JSON.stringify({
       images: [{
@@ -554,7 +556,26 @@ describe('lintAndFixFrame deterministic post-processing', () => {
     const foot = parseImagePlan(footRaw, segments, 1).images[0];
     expect(foot.size).toBe('landscape');
     expect(foot.characters[0].tag).not.toContain('legs on another\'s shoulders');
+    expect(foot.characters[0].tag).toContain('one leg extended forward');
+    expect(foot.characters[0].tag).toContain('other leg flat on bed');
     expect(foot.characters[1].tag).toContain('licking another\'s toes');
+
+    const doggyRaw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        size: 'portrait',
+        tag: '1girl, 1boy, hetero, doggystyle, sex, vaginal, pov, from behind, high angle',
+        nl: 'POV doggy.',
+        characters: [
+          { name: '田曦薇', tag: 'girl, light brown hair, twintails, nude, all fours, target#sex', nl: '' },
+          { name: '陆辰东', tag: 'boy, head out of frame, right arm reaching from bottom edge, grabbing another\'s hair, source#sex', nl: '' },
+        ],
+      }],
+    });
+    const doggy = parseImagePlan(doggyRaw, segments, 1).images[0];
+    expect(doggy.characters[0].tag).toContain('high twintails');
+    expect(doggy.characters[1].tag).toContain('both hands reaching from bottom left and bottom right');
+    expect(doggy.characters[1].tag).toContain('grabbing another\'s twintails');
 
     const winRaw = JSON.stringify({
       images: [{

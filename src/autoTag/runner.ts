@@ -17,6 +17,7 @@ import {
   type FocusInjection,
   type FocusSelection,
 } from '@/autoTag/focusPlan';
+import { applyGroundingFixes, buildGroundingVerifyMessages } from '@/autoTag/groundingVerifier';
 import { resolveTagGenSelection } from '@/autoTag/presetMode';
 import { beginGeneration, clearGeneration, consumeGeneration } from '@/autoTag/generationGate';
 import { autoTagProfile, buildAutoTagMessages, buildPresetWorldInfoScanPrompts } from '@/autoTag/prompt';
@@ -24,6 +25,7 @@ import { rebaseImagePositions, type RebaseReport } from '@/autoTag/rebase';
 import { buildSlotTaskNote } from '@/autoTag/slotPlan';
 import {
   BBI_WARDROBE_EXTRA_KEY,
+  buildRecentWardrobeBlock,
   makeWardrobeFloorDelta,
   readWardrobeFloorDelta,
 } from '@/autoTag/wardrobe';
@@ -534,6 +536,71 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         '柏宝绘自动 tag 失败',
       );
       return;
+    }
+
+    // 二阶段「剧情一致性核验与纠偏」（Grounding Verifier）：
+    // 仅在 NAI 4.5/V5 整楼插画规划且用户未关闭时运行。只发送「截至锚点 P# 的局部原文窗口」
+    // （物理遮蔽 P# 之后段落防 A06 剧透）与候选帧 JSON，仅修补时间/服装/动作/单件复制/高危几何偏差；
+    // 任何网络、超时或解析异常静默降级，绝不中断一阶段已产出的 plan。
+    if (
+      settings.autoTag.groundingVerify !== false &&
+      !profile.comic &&
+      profile.naiCharPrompts &&
+      !slot &&
+      plan.images.length > 0 &&
+      !controller.signal.aborted
+    ) {
+      try {
+        const wardrobeBlock = buildRecentWardrobeBlock(context.chat, floor, context.chatMetadata);
+        const verifyMessages = buildGroundingVerifyMessages({
+          segments: preparedTarget.segments,
+          images: plan.images,
+          wardrobeBlock,
+          charLibraryText: anchors.text ?? '',
+          nlOn: profile.nl,
+          lockedSize: profile.lockedSize,
+        });
+        const verifySource = `剧情核验(第 ${floor} 楼)`;
+        let rawVerify = '';
+        if (channel) {
+          rawVerify = await requestCompletion(channel, verifyMessages, {
+            signal: controller.signal,
+            source: verifySource,
+          });
+        } else if (usePreset) {
+          rawVerify = await requestViaPreset(verifyMessages, {
+            signal: controller.signal,
+            source: verifySource,
+            presetName,
+          });
+        } else {
+          rawVerify = await requestViaMainApi(verifyMessages, {
+            signal: controller.signal,
+            source: verifySource,
+          });
+        }
+        if (!controller.signal.aborted && rawVerify) {
+          const fixReport = applyGroundingFixes(
+            plan.images,
+            rawVerify,
+            profile.nl,
+            profile.lockedSize,
+          );
+          if (fixReport.appliedCount > 0) {
+            diagnostic('runForFloor:groundingFixed', {
+              floor,
+              appliedCount: fixReport.appliedCount,
+              reasons: fixReport.reasons,
+            });
+          }
+        }
+      } catch (verifyError) {
+        if (controller.signal.aborted) {
+          processed.delete(identity);
+          return;
+        }
+        console.warn(`[柏宝绘] 第 ${floor} 楼二阶段剧情核验跳过（保留一阶段结果）`, verifyError);
+      }
     }
 
     // 单槽重写不落 changes:首次全量分析已为整楼建过档,这里再应用一次只会产生

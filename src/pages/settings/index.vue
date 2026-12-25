@@ -777,7 +777,13 @@ async function confirmUpdate() {
           <span class="bbi-field-label">内置服装与场景词库（W6 + E4）</span>
           <input v-model="settings.autoTag.builtinVisualLibrary" type="checkbox" class="bbi-checkbox" />
         </label>
-        <p class="bbi-field-hint">由插件内置自动扫描纯剧情并注入穿搭池与实景光影词条，无需在酒馆导入或挂载世界书，也不污染主对话上下文；更新插件自动同步新版。</p>
+        <p class="bbi-field-hint">由插件内置自动扫描当前目标楼纯剧情并注入穿搭池与实景光影词条（不扫前楼历史防串场），无需在酒馆导入或挂载世界书，也不污染主对话上下文；更新插件自动同步新版。</p>
+
+        <label class="bbi-switch-row">
+          <span class="bbi-field-label">二阶段剧情一致性核验（NAI 4.5）</span>
+          <input v-model="settings.autoTag.groundingVerify" type="checkbox" class="bbi-checkbox" />
+        </label>
+        <p class="bbi-field-hint">规划出候选画面后，自动按每张图截至锚点 P# 的局部原文窗口做一次轻量化复核与纠偏（物理隔绝后文剧透），修正时间/服装/单件衣物复制/人物关系与高危几何问题；核验异常时自动保留一阶段结果。</p>
 
         <label class="bbi-num-row">
           <span class="bbi-field-label">携带最近 AI 楼数</span>

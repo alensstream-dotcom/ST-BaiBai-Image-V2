@@ -114,6 +114,19 @@ describe('builtin visual library (W6 + E4)', () => {
 
       const disabledMsgs = await buildAutoTagMessages(ctx, 1, { ...baseOpts, builtinVisualLibrary: false }, null);
       expect(disabledMsgs.some(m => m.content.includes('【内置服装与场景光影参考（W6 + E4）】'))).toBe(false);
+
+      // A05 跨楼层防污染：上一楼层提到比基尼/海滩，当前目标楼层已切到夜晚书房，绝不从前楼触发旧服装/旧场景词条
+      const multiFloorCtx = makeContext('深夜的书房里，他安静地翻着一页笔记。');
+      multiFloorCtx.chat.splice(1, 0, {
+        name: 'Char',
+        is_user: false,
+        is_system: false,
+        mes: '午后海滩上阳光刺眼，她穿着鲜艳的比基尼在沙滩上奔跑。',
+      });
+      const isolatedMsgs = await buildAutoTagMessages(multiFloorCtx, 2, baseOpts, null, undefined, null, undefined, undefined, 'independent');
+      const libMsg = isolatedMsgs.find(m => m.role === 'system' && m.content.includes('【内置服装与场景光影参考（W6 + E4）】'));
+      expect(libMsg?.content ?? '').not.toContain('bikini');
+      expect(libMsg?.content ?? '').not.toContain('泳装');
     } finally {
       settings.defaultBackend = oldBackend;
       activeNaiPlan().model = oldModel;

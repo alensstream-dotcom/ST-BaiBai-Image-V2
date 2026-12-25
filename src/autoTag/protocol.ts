@@ -243,7 +243,7 @@ export function parseImagePlan(
  * 5. 景别裁切: `upper body` 剔除下半身插入词(口交除外); `upper body`/`cowboy shot` 剔除画外脚部词
  * 6. A02 闭眼冲突 & 防畸形手: 独立 `closed eyes` 删虹膜色/视线/`ahegao`; `messy hands`/`oily hands` 清洗
  */
-function lintAndFixFrame(
+export function lintAndFixFrame(
   rawBaseTag: string,
   rawBaseNl: string,
   rawCharacters: ImageCharacterPrompt[],
@@ -382,6 +382,15 @@ function lintAndFixFrame(
     baseTags = baseTags.filter(t => !/^(from behind|three-quarter view|three-quarter rear view|cowboy shot|upper body)$/i.test(t));
     if (!baseTags.some(t => /^from side$/i.test(t))) baseTags.splice(2, 0, 'from side');
     if (!baseTags.some(t => /^full body$/i.test(t))) baseTags.splice(3, 0, 'full body');
+    // 背人必须显式写出背人者向后托住大腿的双手，防止男主双手被衣服吞掉或消失
+    for (const ch of chars) {
+      if (ch.tags.some(t => /^boy$/i.test(t))) {
+        if (!ch.tags.some(t => /arms behind back/i.test(t))) ch.tags.push('arms behind back');
+        if (!ch.tags.some(t => /hands (?:under|supporting) another's thighs|holding another's legs/i.test(t))) {
+          ch.tags.push('hands under another\'s thighs', 'holding another\'s legs');
+        }
+      }
+    }
   }
 
   const isFootLicking = baseTags.some(t => /^foot licking$/i.test(t))
@@ -390,8 +399,17 @@ function lintAndFixFrame(
     size = 'landscape';
     for (const ch of chars) {
       ch.tags = ch.tags
-        .filter(t => !/^legs on another's shoulders$/i.test(t))
+        .filter(t => !/^(legs on another's shoulders|legs up|both legs raised)$/i.test(t))
         .map(t => (/^sucking toes$/i.test(t) ? 'licking another\'s toes' : t));
+      // 锁定单腿连续伸出 + 另一条腿平放床上，杜绝双腿凌空纠缠产生“凭空多出一只断脚”
+      if (ch.tags.some(t => /^girl$/i.test(t))) {
+        if (!ch.tags.some(t => /one leg extended|one leg raised/i.test(t))) {
+          ch.tags.push('one leg extended forward');
+        }
+        if (!ch.tags.some(t => /other leg flat/i.test(t))) {
+          ch.tags.push('other leg flat on bed');
+        }
+      }
     }
   }
 
@@ -407,9 +425,12 @@ function lintAndFixFrame(
 
   const isPovDoggyTwintails = stillPov
     && baseTags.some(t => /^doggystyle$/i.test(t))
-    && chars.some(ch => ch.tags.some(t => /^twintails$/i.test(t)));
+    && chars.some(ch => ch.tags.some(t => /^(?:high )?twintails$/i.test(t)));
   if (isPovDoggyTwintails) {
     for (const ch of chars) {
+      if (ch.tags.some(t => /^girl$/i.test(t))) {
+        ch.tags = ch.tags.map(t => (/^twintails$/i.test(t) ? 'high twintails' : t));
+      }
       if (ch.tags.some(t => /^boy$/i.test(t))
         && ch.tags.some(t => /right (?:arm|hand) reaching/i.test(t))
         && !ch.tags.some(t => /left (?:arm|hand)/i.test(t))) {
