@@ -253,6 +253,22 @@ function lintAndFixFrame(
     baseTags = baseTags.filter(t => !/^solo$/i.test(t));
   }
 
+  // 防第一人称被自己后脑勺挡死: 男主块出现 back of head / profile 时自动移除 Base 的 pov
+  const hasMaleHeadVisible = (rawCharacters ?? []).some(ch => {
+    const cTags = splitTags(ch.tag);
+    const isMale = cTags.some(t => /^boy$/i.test(t));
+    return isMale && cTags.some(t => /^(back of head|profile)$/i.test(t));
+  });
+  if (hasMaleHeadVisible) {
+    baseTags = baseTags.filter(t => !/^pov$/i.test(t));
+  }
+
+  // 单女/无男主块时严禁出现 pov crotch / pov penis(Danbooru 中指观察者自己的胯部)
+  const hasMaleBlock = (rawCharacters ?? []).some(ch => splitTags(ch.tag).some(t => /^boy$/i.test(t)));
+  if (!hasMaleBlock || baseTags.some(t => /^solo$/i.test(t))) {
+    baseTags = baseTags.filter(t => !/^(pov crotch|pov penis)$/i.test(t));
+  }
+
   const isUpperBody = baseTags.some(t => /^upper body$/i.test(t));
   const isCowboy = baseTags.some(t => /^cowboy shot$/i.test(t));
   const hasLowerFocus = baseTags.some(t => /^(foot focus|lower body|full body|pov crotch)$/i.test(t));
