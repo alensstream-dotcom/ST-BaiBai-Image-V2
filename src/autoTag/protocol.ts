@@ -263,7 +263,12 @@ export function lintAndFixFrame(
     return out;
   };
 
-  let baseTags = splitTags(rawBaseTag).map(t => (/^side view$/i.test(t) ? 'from side' : t));
+  let baseTags = splitTags(rawBaseTag).flatMap(t => {
+    if (/^side view$/i.test(t)) return ['from side'];
+    // 防 NAI 4.5 画风退化成平涂简笔画：空洞的 soft ambient indoor lighting 升级为有明暗层次的室内光
+    if (/^soft ambient indoor lighting$/i.test(t)) return ['warm indoor lighting', 'soft shadows', 'detailed background'];
+    return [t];
+  });
   let baseNl = rawBaseNl;
   let size: Orientation = rawSize;
 
