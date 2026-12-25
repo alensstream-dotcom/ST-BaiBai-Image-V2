@@ -214,8 +214,8 @@ export function parseImagePlan(
     const characters = sanitizeCharacters(entry.characters, index);
     // 兼容模型按习惯返回 orientation / aspect 键
     const size = normalizeOrientation(entry.size ?? entry.orientation ?? entry.aspect);
-    const fixed = lintAndFixFrame(tag, nl, characters);
-    images.push({ position, sourceLine, tag: fixed.tag, nl: fixed.nl, negative, characters: fixed.characters, size });
+    const fixed = lintAndFixFrame(tag, nl, characters, size);
+    images.push({ position, sourceLine, tag: fixed.tag, nl: fixed.nl, negative, characters: fixed.characters, size: fixed.size });
   }
 
   const limitedImages = images.slice(0, normalizedMax);
@@ -247,7 +247,8 @@ function lintAndFixFrame(
   rawBaseTag: string,
   rawBaseNl: string,
   rawCharacters: ImageCharacterPrompt[],
-): { tag: string; nl: string; characters: ImageCharacterPrompt[] } {
+  rawSize: Orientation,
+): { tag: string; nl: string; characters: ImageCharacterPrompt[]; size: Orientation } {
   const splitTags = (s: string) => s.split(',').map(t => t.trim()).filter(Boolean);
   const dedup = (arr: string[]) => {
     const seen = new Set<string>();
@@ -264,6 +265,7 @@ function lintAndFixFrame(
 
   let baseTags = splitTags(rawBaseTag).map(t => (/^side view$/i.test(t) ? 'from side' : t));
   let baseNl = rawBaseNl;
+  let size: Orientation = rawSize;
 
   const chars = rawCharacters.map(ch => ({
     ...ch,
@@ -368,7 +370,59 @@ function lintAndFixFrame(
     syncPair(b, a);
   }
 
-  // 7. 景别裁切 + 闭眼清洗 + POV 男块去全身词 + 防畸形手
+  // 7. 高危几何兜底:
+  //    (a) piggyback 强制 landscape + from side, full body(禁 from behind 防双头四腿融合)
+  //    (b) foot licking(非纯 POV 足特写)强制 landscape 并删 legs on another's shoulders(防多器官粘连)
+  //    (c) 非镜面场景(Base 无 mirror)禁 looking at reflection(防落地窗外克隆人)
+  //    (d) POV 后入抓双马尾单写 right arm 自动规范为对称双手(防同侧两只右手)
+  const isPiggyback = baseTags.some(t => /^piggyback$/i.test(t))
+    || chars.some(ch => ch.tags.some(t => /^(piggyback|carrying another on back)$/i.test(t)));
+  if (isPiggyback) {
+    size = 'landscape';
+    baseTags = baseTags.filter(t => !/^(from behind|three-quarter view|three-quarter rear view|cowboy shot|upper body)$/i.test(t));
+    if (!baseTags.some(t => /^from side$/i.test(t))) baseTags.splice(2, 0, 'from side');
+    if (!baseTags.some(t => /^full body$/i.test(t))) baseTags.splice(3, 0, 'full body');
+  }
+
+  const isFootLicking = baseTags.some(t => /^foot licking$/i.test(t))
+    || chars.some(ch => ch.tags.some(t => /^(?:source|target)#foot licking$/i.test(t)));
+  if (isFootLicking && !stillPov) {
+    size = 'landscape';
+    for (const ch of chars) {
+      ch.tags = ch.tags
+        .filter(t => !/^legs on another's shoulders$/i.test(t))
+        .map(t => (/^sucking toes$/i.test(t) ? 'licking another\'s toes' : t));
+    }
+  }
+
+  const hasMirror = baseTags.some(t => /^mirror$/i.test(t));
+  if (!hasMirror) {
+    for (const ch of chars) {
+      ch.tags = ch.tags.filter(t => !/^looking at reflection$/i.test(t));
+      if (ch.nl) {
+        ch.nl = ch.nl.replace(/\bas she catches her own reflection\b/gi, 'looking slightly to the side');
+      }
+    }
+  }
+
+  const isPovDoggyTwintails = stillPov
+    && baseTags.some(t => /^doggystyle$/i.test(t))
+    && chars.some(ch => ch.tags.some(t => /^twintails$/i.test(t)));
+  if (isPovDoggyTwintails) {
+    for (const ch of chars) {
+      if (ch.tags.some(t => /^boy$/i.test(t))
+        && ch.tags.some(t => /right (?:arm|hand) reaching/i.test(t))
+        && !ch.tags.some(t => /left (?:arm|hand)/i.test(t))) {
+        ch.tags = ch.tags.flatMap(t => {
+          if (/right (?:arm|hand) reaching/i.test(t)) return ['both hands reaching from bottom left and bottom right'];
+          if (/^grabbing another's hair$/i.test(t)) return ['grabbing another\'s twintails'];
+          return [t];
+        });
+      }
+    }
+  }
+
+  // 8. 景别裁切 + 闭眼清洗 + POV 男块去全身词 + 防畸形手
   const isUpperBody = baseTags.some(t => /^upper body$/i.test(t));
   const isCowboy = baseTags.some(t => /^cowboy shot$/i.test(t));
   const isFellatio = baseTags.some(t => /^fellatio$/i.test(t));
@@ -406,7 +460,7 @@ function lintAndFixFrame(
     return { name: ch.name, tag: dedup(cTags).join(', '), nl: cleanedNl };
   });
 
-  return { tag: dedup(baseTags).join(', '), nl: baseNl, characters: fixedChars };
+  return { tag: dedup(baseTags).join(', '), nl: baseNl, characters: fixedChars, size };
 }
 
 function parseWardrobe(raw: unknown): Record<string, string> | undefined {

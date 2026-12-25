@@ -520,4 +520,56 @@ describe('lintAndFixFrame deterministic post-processing', () => {
     expect(img.characters[1].tag).not.toContain('messy hands');
     expect(img.characters[1].nl).toContain('raised hands');
   });
+
+  it('forces landscape side full-body for piggyback, landscape without shoulders for foot licking, and strips window reflection clone triggers', () => {
+    const pigRaw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        size: 'portrait',
+        tag: '1girl, 1boy, three-quarter view, from behind, full body, street',
+        nl: 'Rear piggyback.',
+        characters: [
+          { name: '田曦薇', tag: 'girl, piggyback, arms around another\'s neck', nl: '' },
+          { name: '陆辰东', tag: 'boy, carrying another on back', nl: '' },
+        ],
+      }],
+    });
+    const pig = parseImagePlan(pigRaw, segments, 1).images[0];
+    expect(pig.size).toBe('landscape');
+    expect(pig.tag).toContain('from side');
+    expect(pig.tag).not.toContain('from behind');
+
+    const footRaw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        size: 'portrait',
+        tag: '1girl, 1boy, hetero, foot licking, from side, medium shot',
+        nl: 'Foot licking.',
+        characters: [
+          { name: '田曦薇', tag: 'girl, nude, legs on another\'s shoulders, target#foot licking', nl: '' },
+          { name: '陆辰东', tag: 'boy, profile, sucking toes, source#foot licking', nl: '' },
+        ],
+      }],
+    });
+    const foot = parseImagePlan(footRaw, segments, 1).images[0];
+    expect(foot.size).toBe('landscape');
+    expect(foot.characters[0].tag).not.toContain('legs on another\'s shoulders');
+    expect(foot.characters[1].tag).toContain('licking another\'s toes');
+
+    const winRaw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        size: 'landscape',
+        tag: '1girl, 1boy, hetero, sex, vaginal, floor-to-ceiling window',
+        nl: 'Window sex.',
+        characters: [
+          { name: '田曦薇', tag: 'girl, nude, looking at reflection, target#sex', nl: 'Blushing as she catches her own reflection.' },
+          { name: '陆辰东', tag: 'boy, profile, source#sex', nl: '' },
+        ],
+      }],
+    });
+    const win = parseImagePlan(winRaw, segments, 1).images[0];
+    expect(win.characters[0].tag).not.toContain('looking at reflection');
+    expect(win.characters[0].nl).not.toContain('reflection');
+  });
 });
