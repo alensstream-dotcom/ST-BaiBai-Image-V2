@@ -214,7 +214,8 @@ export function parseImagePlan(
     const characters = sanitizeCharacters(entry.characters, index);
     // 兼容模型按习惯返回 orientation / aspect 键
     const size = normalizeOrientation(entry.size ?? entry.orientation ?? entry.aspect);
-    images.push({ position, sourceLine, tag, nl, negative, characters, size });
+    const fixed = lintAndFixFrame(tag, characters);
+    images.push({ position, sourceLine, tag: fixed.tag, nl, negative, characters: fixed.characters, size });
   }
 
   const limitedImages = images.slice(0, normalizedMax);
@@ -230,6 +231,57 @@ export function parseImagePlan(
     changes: parseChanges(parsed.changes, positions),
     ...(wardrobe ? { wardrobe } : {}),
   };
+}
+
+/**
+ * 代码级确定性后处理(兜底修掉提示词偶发违规,零副作用):
+ * 1. Base 规范化: `side view` -> `from side`; 多人帧去掉误写的 `solo`
+ * 2. 景别裁切: `upper body` 剔除下半身插入词; `upper body`/`cowboy shot` 剔除画外脚部词
+ * 3. A02 闭眼冲突: 角色块含 `closed eyes` 时自动删除虹膜色、视线词与 `ahegao`
+ */
+function lintAndFixFrame(
+  rawBaseTag: string,
+  rawCharacters: CharacterPrompt[] | undefined,
+): { tag: string; characters: CharacterPrompt[] | undefined } {
+  const splitTags = (s: string) => s.split(',').map(t => t.trim()).filter(Boolean);
+  let baseTags = splitTags(rawBaseTag).map(t => (/^side view$/i.test(t) ? 'from side' : t));
+
+  const hasMulti = baseTags.some(t => /^([2-9]\d*(?:girls|boys)|1boy|[2-9]\d*boys)$/i.test(t))
+    && baseTags.some(t => /^([1-9]\d*girls?)$/i.test(t))
+    || baseTags.some(t => /^[2-9]\d*(?:girls|boys)$/i.test(t));
+  if (hasMulti) {
+    baseTags = baseTags.filter(t => !/^solo$/i.test(t));
+  }
+
+  const isUpperBody = baseTags.some(t => /^upper body$/i.test(t));
+  const isCowboy = baseTags.some(t => /^cowboy shot$/i.test(t));
+  const hasLowerFocus = baseTags.some(t => /^(foot focus|lower body|full body|pov crotch)$/i.test(t));
+
+  const lowerBodyActRe = /^(missionary|doggystyle|sex|vaginal|anal|(?:source|target)#(?:sex|vaginal|anal))$/i;
+  const offFrameFootRe = /^(curled toes|barefoot|no shoes|toes)$/i;
+  const irisRe = /^(?:red|orange|yellow|amber|green|aqua|blue|purple|pink|grey|gray|brown|black|golden|silver)\s+eyes$/i;
+  const gazeRe = /^looking\s+(?:at|away|down|up|back|to the side|over shoulder)/i;
+
+  if (isUpperBody && !hasLowerFocus) {
+    baseTags = baseTags.filter(t => !lowerBodyActRe.test(t));
+  }
+
+  const characters = rawCharacters?.map(ch => {
+    let cTags = splitTags(ch.tag);
+    const hasClosedEyes = cTags.some(t => /^closed eyes$/i.test(t));
+    if (hasClosedEyes) {
+      cTags = cTags.filter(t => !irisRe.test(t) && !gazeRe.test(t) && !/^ahegao$/i.test(t));
+    }
+    if (isUpperBody && !hasLowerFocus) {
+      cTags = cTags.filter(t => !lowerBodyActRe.test(t));
+    }
+    if ((isUpperBody || isCowboy) && !hasLowerFocus) {
+      cTags = cTags.filter(t => !offFrameFootRe.test(t));
+    }
+    return { ...ch, tag: cTags.join(', ') };
+  });
+
+  return { tag: baseTags.join(', '), characters };
 }
 
 function parseWardrobe(raw: unknown): Record<string, string> | undefined {
