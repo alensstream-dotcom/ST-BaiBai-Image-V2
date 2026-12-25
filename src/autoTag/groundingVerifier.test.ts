@@ -117,13 +117,15 @@ describe('groundingVerifier', () => {
     const report = applyGroundingFixes(images, raw, true, null);
     expect(report.appliedCount).toBe(1);
     expect(report.reasons[0].position).toBe('P4');
-    // 经 lintAndFixFrame 二次兜底：piggyback 自动锁定 landscape + from side + 补托大腿双手
-    expect(images[0].size).toBe('landscape');
-    expect(images[0].tag).toContain('from side');
+    // 经 lintAndFixFrame 二次兜底：piggyback 自动锁定 portrait + cowboy shot + three-quarter view + source#/target#piggyback
+    expect(images[0].size).toBe('portrait');
+    expect(images[0].tag).toContain('cowboy shot');
+    expect(images[0].tag).toContain('three-quarter view');
+    expect(images[0].tag).toContain('-1::full body::');
     expect(images[0].tag).toContain('night');
     expect(images[0].tag).not.toContain('from behind');
-    expect(images[0].characters[1].tag).toContain('arms behind back');
-    expect(images[0].characters[1].tag).toContain('hands under another\'s thighs');
+    expect(images[0].characters[0].tag).toContain('target#piggyback');
+    expect(images[0].characters[1].tag).toContain('source#piggyback');
     // 未在 fixes 中的第 1 帧原封不动
     expect(images[1].nl).toBe('Untouched accurate frame.');
   });

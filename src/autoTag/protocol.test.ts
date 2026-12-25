@@ -521,27 +521,84 @@ describe('lintAndFixFrame deterministic post-processing', () => {
     expect(img.characters[1].nl).toContain('raised hands');
   });
 
-  it('forces landscape side full-body for piggyback, landscape without shoulders for foot licking, and strips window reflection clone triggers', () => {
+  it('forces portrait cowboy-shot piggyback, open side missionary/cunnilingus, landscape foot licking, and strips window reflection clone triggers', () => {
     const pigRaw = JSON.stringify({
       images: [{
         position: 'P1',
-        size: 'portrait',
-        tag: '1girl, 1boy, three-quarter view, from behind, full body, street',
+        size: 'landscape',
+        tag: '1girl, 1boy, three-quarter rear view, from behind, full body, street',
         nl: 'Rear piggyback.',
         characters: [
           { name: '田曦薇', tag: 'girl, piggyback, arms around another\'s neck', nl: '' },
-          { name: '陆辰东', tag: 'boy, carrying another on back', nl: '' },
+          { name: '陆辰东', tag: 'boy, carrying another on back, hands cupping another\'s buttocks', nl: '' },
         ],
       }],
     });
     const pig = parseImagePlan(pigRaw, segments, 1).images[0];
-    expect(pig.size).toBe('landscape');
+    expect(pig.size).toBe('portrait');
     expect(pig.tag).toContain('piggyback');
-    expect(pig.tag).toContain('from side');
+    expect(pig.tag).toContain('carrying');
+    expect(pig.tag).toContain('cowboy shot');
+    expect(pig.tag).toContain('three-quarter view');
+    expect(pig.tag).toContain('-1::full body::');
     expect(pig.tag).not.toContain('from behind');
-    expect(pig.characters[1].tag).toContain('arms behind back');
-    expect(pig.characters[1].tag).toContain('hands cupping another\'s buttocks');
-    expect(pig.characters[1].tag).toContain('hands under another\'s thighs');
+    expect(pig.characters[0].tag).toContain('target#piggyback');
+    expect(pig.characters[0].tag).toContain('arms around another\'s neck');
+    expect(pig.characters[1].tag).toContain('source#piggyback');
+    expect(pig.characters[1].tag).not.toContain('hands cupping another\'s buttocks');
+
+    // 外部非 POV 传教士禁用正上方 from above（防男主光背挡死画面），自动转 landscape + from side
+    const missRaw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        size: 'portrait',
+        tag: '1girl, 1boy, hetero, missionary, sex, vaginal, from above, bedroom',
+        nl: 'Missionary.',
+        characters: [
+          { name: '田曦薇', tag: 'girl, nude, lying on back, target#sex', nl: '' },
+          { name: '陆辰东', tag: 'boy, shirtless, on top, source#sex', nl: '' },
+        ],
+      }],
+    });
+    const miss = parseImagePlan(missRaw, segments, 1).images[0];
+    expect(miss.size).toBe('landscape');
+    expect(miss.tag).toContain('from side');
+    expect(miss.tag).not.toContain('from above');
+
+    // 外部舔私处自动 landscape + from side，并剔除男块 tongue out 防止串词到女角嘴边
+    const cunniRaw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        size: 'portrait',
+        tag: '1girl, 1boy, cunnilingus, from above, bed',
+        nl: 'Cunnilingus.',
+        characters: [
+          { name: '陈都灵', tag: 'girl, lying on back, spread legs, target#cunnilingus', nl: '' },
+          { name: '陆辰东', tag: 'boy, back of head, tongue out, source#cunnilingus', nl: '' },
+        ],
+      }],
+    });
+    const cunni = parseImagePlan(cunniRaw, segments, 1).images[0];
+    expect(cunni.size).toBe('landscape');
+    expect(cunni.tag).toContain('from side');
+    expect(cunni.characters[1].tag).not.toContain('tongue out');
+    expect(cunni.characters[1].tag).not.toContain('back of head');
+
+    // 揪衣领（非壁咚）剔除冲突的 against wall（防头顶墙上长出壁咚拳头）
+    const collarRaw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        size: 'landscape',
+        tag: '1girl, 1boy, clothes pull, grabbing another\'s collar, upper body, from side',
+        nl: 'Collar grab.',
+        characters: [
+          { name: '田曦薇', tag: 'girl, angry, source#grabbing another\'s collar', nl: '' },
+          { name: '陆辰东', tag: 'boy, against wall, surprised, target#grabbing another\'s collar', nl: '' },
+        ],
+      }],
+    });
+    const collar = parseImagePlan(collarRaw, segments, 1).images[0];
+    expect(collar.characters[1].tag).not.toContain('against wall');
 
     // medium shot 剔除画外高跟鞋防 3人同框退化成简笔画；barefoot 同块剔除 sneaker/sock 防词污染
     const medium3Raw = JSON.stringify({

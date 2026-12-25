@@ -410,6 +410,32 @@ describe('NAI V5 support', () => {
       expect([model, caption.base_caption.includes('Two girls in a classroom.')]).toEqual([model, false]);
     }
   });
+
+  it('spreads 3+ independent characters horizontally with use_coords and omits verbose prose char.nl on NAI 4.5', () => {
+    const verboseNl = 'Standing on the left side of the hotel corridor wearing a long red sleeveless evening dress with wavy golden brown hair and amber eyes while crossing her arms annoyed.';
+    const params = buildNaiParameters(nai({ model: 'nai-diffusion-4-5-full' }), {
+      prompt: '3girls, medium shot, hotel corridor',
+      nl: 'Three girls stand in a dimly lit hotel corridor.',
+      characters: [
+        { name: 'A', tag: 'girl, blonde hair, red dress, arms crossed', nl: verboseNl },
+        { name: 'B', tag: 'girl, brown hair, glasses, white dress', nl: 'In the center.' },
+        { name: 'C', tag: 'girl, black hair, light blue dress', nl: '' },
+      ],
+      size: 'landscape',
+      seed: 7,
+    });
+    const v4 = params.v4_prompt as {
+      use_coords: boolean;
+      caption: { char_captions: Array<{ char_caption: string; centers: Array<{ x: number; y: number }> }> };
+    };
+    expect(params.use_coords).toBe(true);
+    expect(v4.use_coords).toBe(true);
+    expect(v4.caption.char_captions.map(c => c.centers[0].x)).toEqual([0.2, 0.5, 0.8]);
+    // 冗长复读散文（>90字符）被省略防稀释画师串，短方位锚点（<=90字符）保留
+    expect(v4.caption.char_captions[0].char_caption).toBe('girl, blonde hair, red dress, arms crossed');
+    expect(v4.caption.char_captions[1].char_caption).toBe('girl, brown hair, glasses, white dress. In the center.');
+    expect(v4.caption.char_captions[2].char_caption).toBe('girl, black hair, light blue dress');
+  });
 });
 
 describe('buildNaiParameters', () => {

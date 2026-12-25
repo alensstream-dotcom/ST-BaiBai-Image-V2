@@ -379,30 +379,67 @@ export function lintAndFixFrame(
     syncPair(b, a);
   }
 
-  // 7. 高危几何兜底:
-  //    (a) piggyback 强制 landscape + from side, full body(禁 from behind 防双头四腿融合)
-  //    (b) foot licking(非纯 POV 足特写)强制 landscape 并删 legs on another's shoulders(防多器官粘连)
-  //    (c) 非镜面场景(Base 无 mirror)禁 looking at reflection(防落地窗外克隆人)
-  //    (d) POV 后入抓双马尾单写 right arm 自动规范为对称双手(防同侧两只右手)
+  // 7. 高危几何兜底(基于 159 张 NAI V4.5 社区高赞作品 + 实图验证):
+  //    (a) piggyback 冠军配方：portrait + cowboy shot + three-quarter view + piggyback, carrying, -1::full body::
+  //        配合原生 source#piggyback / target#piggyback（淘汰 full body 避免 4 条腿重叠长出第 3 只鞋，淘汰冗长自造手部微操词！）
+  //    (b) missionary 非 POV 外部视角禁止 from above 拍男主大后背挡死画面，自动转开放侧角 from side + landscape
+  //    (c) cunnilingus 非 POV 外部视角确保 from side + landscape，并剔除男块容易串词到女角嘴边的 tongue out
+  //    (d) grabbing another's collar / clothes pull（非 kabedon）剔除冲突的 against wall（防头顶墙上长出壁咚拳头）
+  //    (e) foot licking（非纯 POV）强制 landscape 并删 legs on another's shoulders 与重叠 sex/vaginal
+  //    (f) 非镜面场景（Base 无 mirror）禁 looking at reflection（防落地窗外克隆人）
+  //    (g) POV 后入抓双马尾单写 right arm 自动规范为对称双手（防同侧两只右手）
   const isPiggyback = baseTags.some(t => /^piggyback$/i.test(t))
-    || chars.some(ch => ch.tags.some(t => /^(piggyback|carrying another on back|carrying another piggyback)$/i.test(t)));
+    || chars.some(ch => ch.tags.some(t => /^(?:(?:source|target)#)?piggyback|carrying another on back|carrying another piggyback$/i.test(t)));
   if (isPiggyback) {
-    size = 'landscape';
-    baseTags = baseTags.filter(t => !/^(from behind|three-quarter view|three-quarter rear view|cowboy shot|upper body)$/i.test(t));
+    size = 'portrait';
+    baseTags = baseTags.filter(t => !/^(from behind|three-quarter rear view|full body|from side|upper body|medium shot)$/i.test(t));
     if (!baseTags.some(t => /^piggyback$/i.test(t))) baseTags.splice(2, 0, 'piggyback');
-    if (!baseTags.some(t => /^from side$/i.test(t))) baseTags.splice(3, 0, 'from side');
-    if (!baseTags.some(t => /^full body$/i.test(t))) baseTags.splice(4, 0, 'full body');
-    // 背人必须显式写出背人者向后从下方托住臀部与大腿弯的双手，防止男主双手消失或反手抓小腿
+    if (!baseTags.some(t => /^carrying$/i.test(t))) baseTags.splice(3, 0, 'carrying');
+    if (!baseTags.some(t => /^cowboy shot$/i.test(t))) baseTags.splice(4, 0, 'cowboy shot');
+    if (!baseTags.some(t => /^three-quarter view$/i.test(t))) baseTags.splice(5, 0, 'three-quarter view');
+    if (!baseTags.some(t => /^-1::full body::$/i.test(t))) baseTags.push('-1::full body::');
+    const verbosePiggyHandRe = /^(?:arms behind back|hands cupping another's buttocks|hands under another's thighs|cradling another's knees from underneath|carrying another on back|carrying another piggyback|riding on another's back)$/i;
+    for (const ch of chars) {
+      ch.tags = ch.tags.filter(t => !verbosePiggyHandRe.test(t));
+      if (ch.tags.some(t => /^boy$/i.test(t))) {
+        if (!ch.tags.some(t => /^source#piggyback$/i.test(t))) ch.tags.push('source#piggyback');
+      } else if (ch.tags.some(t => /^girl$/i.test(t))) {
+        ch.tags = ch.tags.filter(t => !/^piggyback$/i.test(t));
+        if (!ch.tags.some(t => /^target#piggyback$/i.test(t))) ch.tags.push('target#piggyback');
+        if (!ch.tags.some(t => /^arms around another's neck$/i.test(t))) ch.tags.push('arms around another\'s neck');
+      }
+    }
+  }
+
+  // (b) 外部第三人称传教士防男主正后背挡死画面：非 POV 时禁用正上方 from above，改为开放侧角 from side + landscape
+  const isMissionary = baseTags.some(t => /^missionary$/i.test(t));
+  if (isMissionary && !stillPov && baseTags.some(t => /^(?:from above|high angle)$/i.test(t))) {
+    size = 'landscape';
+    baseTags = baseTags.map(t => (/^(?:from above|high angle)$/i.test(t) ? 'from side' : t));
+  }
+
+  // (c) 外部舔私处防后脑勺遮挡 & 防男方 tongue out 串词到女角嘴边
+  const isCunnilingus = baseTags.some(t => /^cunnilingus$/i.test(t))
+    || chars.some(ch => ch.tags.some(t => /^(?:source|target)#cunnilingus$/i.test(t)));
+  if (isCunnilingus && !stillPov) {
+    size = 'landscape';
+    baseTags = baseTags.filter(t => !/^(?:from above|from front|high angle)$/i.test(t));
+    if (!baseTags.some(t => /^from side$/i.test(t))) baseTags.push('from side');
     for (const ch of chars) {
       if (ch.tags.some(t => /^boy$/i.test(t))) {
-        if (!ch.tags.some(t => /arms behind back/i.test(t))) ch.tags.push('arms behind back');
-        if (!ch.tags.some(t => /hands cupping another's buttocks/i.test(t))) {
-          ch.tags.push('hands cupping another\'s buttocks');
-        }
-        if (!ch.tags.some(t => /hands (?:under|supporting) another's thighs|cradling another's knees/i.test(t))) {
-          ch.tags.push('hands under another\'s thighs');
-        }
+        ch.tags = ch.tags.filter(t => !/^(?:tongue out|back of head)$/i.test(t));
       }
+    }
+  }
+
+  // (d) 揪衣领（非壁咚）剔除冲突的 against wall，防在头顶墙上长出多余壁咚拳头
+  const isCollarGrab = baseTags.some(t => /^grabbing another's collar$/i.test(t))
+    || chars.some(ch => ch.tags.some(t => /^(?:(?:source|target)#)?grabbing another's collar$/i.test(t)));
+  const isKabedon = baseTags.some(t => /^kabedon$/i.test(t))
+    || chars.some(ch => ch.tags.some(t => /^(?:(?:source|target)#)?kabedon$/i.test(t)));
+  if (isCollarGrab && !isKabedon) {
+    for (const ch of chars) {
+      ch.tags = ch.tags.filter(t => !/^against wall$/i.test(t));
     }
   }
 

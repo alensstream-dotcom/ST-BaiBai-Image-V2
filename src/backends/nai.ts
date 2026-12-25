@@ -445,7 +445,10 @@ export function fullPositivePrompt(nai: NaiRunConfig, prompt: string, nl = ''): 
   return naiSupportsCharacterPrompts(nai.model) && nl.trim() ? `${tags}. ${nl.trim()}` : tags;
 }
 
-function characterCaption(character: ImageCharacterPrompt): string {
+function characterCaption(
+  character: ImageCharacterPrompt,
+  options?: { omitVerboseNl?: boolean },
+): string {
   // Character Prompts identify one subject: library count tags (1girl/1boy) become girl/boy here.
   const tag = character.tag
     .split(',')
@@ -457,7 +460,32 @@ function characterCaption(character: ImageCharacterPrompt): string {
     })
     .filter(Boolean)
     .join(', ');
-  return character.nl.trim() ? `${tag}. ${character.nl.trim()}` : tag;
+  const nl = character.nl.trim();
+  // NAI 4.5 实测（159 张社区高赞作品 + 多人实图验证）：多人同框时把冗长英文散文塞进每个 char_caption
+  // 会严重稀释 Base 的画师画风串（导致 3 人图画风崩塌成扁平卡通）并引发跨角色注意力肢体打架。
+  // 短方位锚点（<=90 字符，如 "On the left, waving."）正常保留；冗长复读散文在多人 V4.5 帧自动省略。
+  if (nl && !(options?.omitVerboseNl && nl.length > 90)) {
+    return `${tag}. ${nl}`;
+  }
+  return tag;
+}
+
+/**
+ * 3 人及以上独立站位同框（非紧密叠抱/3P 贴合）自动沿水平轴分散中心点并开启 use_coords，
+ * 避免多人挤在 (0.5, 0.5) 导致融合、缠手与画风稀释。1~2 人维持默认 use_coords: false。
+ */
+function shouldSpreadGroupCoords(basePrompt: string, charCount: number): boolean {
+  if (charCount < 3) return false;
+  return !/\b(threesome|group sex|gangbang|group hug|piggyback|pile)\b/i.test(basePrompt);
+}
+
+function groupCenters(index: number, total: number): [{ x: number; y: number }] {
+  if (total === 3) {
+    const xs = [0.2, 0.5, 0.8];
+    return [{ x: xs[index] ?? 0.5, y: 0.5 }];
+  }
+  const step = 0.7 / Math.max(1, total - 1);
+  return [{ x: Number((0.15 + step * index).toFixed(2)), y: 0.5 }];
 }
 
 /**
@@ -521,22 +549,24 @@ export function buildNaiParameters(nai: NaiRunConfig, values: NaiGenerateValues)
   } else {
     // NAI4/4.5/V5: v4 caption structure; Vibe uses a model-specific cached encoding.
     params.reference_image_multiple_cached = [];
-    const charCaptions = naiSupportsCharacterPrompts(nai.model)
-      ? (values.characters ?? []).map(character => ({
-          char_caption: characterCaption(character),
-          centers: [{ x: 0.5, y: 0.5 }],
-        }))
-      : [];
+    const rawChars = naiSupportsCharacterPrompts(nai.model) ? (values.characters ?? []) : [];
+    const spreadCoords = shouldSpreadGroupCoords(values.prompt, rawChars.length);
+    const omitVerboseNl = isNai45(nai.model) && rawChars.length >= 2;
+    const charCaptions = rawChars.map((character, idx) => ({
+      char_caption: characterCaption(character, { omitVerboseNl }),
+      centers: spreadCoords ? groupCenters(idx, rawChars.length) : [{ x: 0.5, y: 0.5 }],
+    }));
+    params.use_coords = spreadCoords;
     params.characterPrompts = [];
     params.v4_prompt = {
       caption: { base_caption: prompt, char_captions: charCaptions },
-      use_coords: false,
+      use_coords: spreadCoords,
       use_order: true,
     };
     params.v4_negative_prompt = {
       caption: {
         base_caption: negative,
-        char_captions: charCaptions.map(() => ({ char_caption: '', centers: [{ x: 0.5, y: 0.5 }] })),
+        char_captions: charCaptions.map(c => ({ char_caption: '', centers: c.centers })),
       },
       legacy_uc: false,
     };

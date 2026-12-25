@@ -62,13 +62,13 @@ const VERIFIER_SYSTEM_PROMPT = `你是严谨的 NovelAI V4.5 剧情插画一致�
    - 你看到的窗口严格截至 P#。如果候选图里出现了窗口原文尚未提及的后续动作、后续道具、后续表情（例如后面段落才发生的推眼镜、起身离开、掏出某物等），说明发生了提前剧透，必须删除该元素并改回 P# 当下正在发生的真实瞬间。
 5. **物理常识、全肢体落位与人体连贯性核验（即使原文未明写手/腿怎么放也必须补全常识！）**：
    - **可见人物双手/双腿必有合理落位（全员逐一检查！）**：凡是上半身或全身入镜的**每一位角色（包括站立/旁观的配角，绝不可只补主角漏配角！）**，哪怕原文没写“手放哪”，也绝不允许省略其双手/双臂去向（留白会导致手消失，或手臂从胸口/腰侧等反常识部位伸出！）。必须按物理常识逐人补出自然落位（如 hands at sides / hands in pockets / arms crossed / hands gripping sheets / hands resting on table / leaning back on elbows），并确保肩→臂→手、胯→腿→脚连接清晰，绝不让手臂从错误躯干部位凭空伸出；
-   - **背人（piggyback）**：Base 必须保留 piggyback + landscape + from side, full body（禁 from behind）；背人者（男方）双臂必须从肩下自然向后弯曲，双手**从下方托住女方屁股与大腿弯/膝窝下**（arms behind back, hands cupping another's buttocks, hands under another's thighs, cradling another's knees from underneath），绝不可从大腿上方绕去反抓小腿，也绝不可吞掉双手；
-   - **舔脚/吻脚（foot licking，非纯 POV）**：必须 landscape + from side, medium shot；女方必须明确 leaning back on elbows, one leg extended forward, other leg flat on bed（只伸出一条从胯部完整连贯延伸出的腿进男方手/嘴，另一条腿平放床上），严禁 legs on another's shoulders 或双腿凌空纠缠导致断脚/多器官；男方统一写 licking another's toes（不用 sucking toes，避免足趾形变）；**严禁同帧把 foot licking 与 sex/vaginal 叠在一起**（NAI 4.5 双重重几何会肢体打架，该帧只保留 foot licking）；**光脚防鞋袜词污染**：只要焦点在光脚（barefoot/bare foot），同角色块内严禁再写另一只脚的 sneaker/shoe/sock（NAI 会把鞋画到光脚上！）；
+   - **背人（piggyback）**：**必须 portrait + cowboy shot, three-quarter view, piggyback, carrying, -1::full body::**（严禁 full body 与 from behind，full body 四腿重叠必长第 3 只鞋！），配合精炼原生配对 source#piggyback（背人者）与 target#piggyback, arms around another's neck（被背者），删除自造冗长手部解剖微操词；
+   - **传教士（missionary）与舔阴（cunnilingus）防遮挡**：外部非 POV 传教士严禁用正上方 from above 拍男主大后背挡死画面，改为 landscape + from side, cowboy shot 开放侧角（或改真 pov, from above）；外部舔阴必须 landscape + from side，且**男块严禁写 tongue out**（防串词到女主嘴边吐舌！）；
+   - **揪衣领（grabbing another's collar）与复杂互动**：揪衣领（非壁咚）严禁混写 against wall（防头顶墙上长出壁咚拳头）；壁咚写 source#kabedon, hand on wall <-> target#kabedon, against wall；压腕推倒写 pinned, source#/target#holding another's wrist；背后揉胸女主锁 arms at sides 防胸前多手；
+   - **舔脚/揉光脚（foot licking / barefoot，非纯 POV）**：必须 landscape + from side, medium shot；严禁 legs on another's shoulders 或与 sex/vaginal 同帧叠放；只要焦点在光脚（barefoot/bare foot），同角色块内严禁再写 sneaker/shoe/sock（防把鞋画到光脚上！）；
    - **POV 局部男块防露头**：凡 Base 含 pov 且男方仅以手/前臂/下半身入镜，男方 tag 必须显式包含 head out of frame；
-   - **后入抓双马尾（doggystyle + twintails）**：明确 high twintails, twin ... scrunchies 对称扎在后脑两侧；**严格分视角**：
-     * POV 视角拉双马尾：必须居中对称构图（女主 head centered, head tilted back，勿大幅扭头把马尾甩向同一侧！），写 pov, pov hands, from behind, high angle 与 left hand pulling left twintail, right hand pulling right twintail（左手只抓左马尾、右手只抓右马尾，像拉缰绳一样左右分开，绝不单手攥两根！）；
-     * 外部视角后入拉马尾：改用 three-quarter rear view（斜后方）+ 一手抓一根马尾一手扶腰，**严禁用纯 from side 侧面视角拉双马尾**（侧面双马尾重叠会拉成僵硬怪线）；纯 from side 侧面后入直接双手扶腰/抓髋（both hands on another's hips）；
-   - **3人同框与复杂抱持防崩画风/防多手**：medium shot（尤其 3+ 人同框）严禁塞画外鞋款词（heels/sneakers/boots）或过长散文（会冲垮画师串退化成卡通简笔画），3人并排优先各自独立手位防缠手；公主抱（princess carry）严禁给女主叠写两个冲突跨人手动作（易长出第3只手），只留单一清晰手位（如 hands on another's chest 或 arms around another's neck）；背后抱揉胸时女主双臂放松垂在身侧/水下（arms at sides）防胸前多手；
+   - **后入抓双马尾（doggystyle + twintails）**：明确 high twintails, twin ... scrunchies 对称扎在后脑两侧；POV 拉双马尾居中对称写 pov, pov hands, from behind, high angle 与 left hand pulling left twintail, right hand pulling right twintail；外部拉双马尾改用 three-quarter rear view（纯 from side 改双手扶腰）；
+   - **NAI V4.5 精炼角色块防画风崩塌（重要！）**：medium shot（尤其 3+ 人同框）严禁塞画外鞋款词（heels/sneakers/boots），且**每个 characters[].nl 保持空串 "" 或 <=10 词极短方位锚点（严禁复读外貌/衣服长散文稀释画师串导致画风退化成扁平卡通！）**，把空间/动作说明集中在 1 句精炼 Base.nl（12–28 词）中；公主抱女主只留单一干净手位（arms around another's neck 或 hands on another's chest）；
    - **下半身/私密处特写（pussy focus / crotch focus + close-up）**：严禁 pov / from below / from above / high angle / lying on back / lower body，必须使用正立正面特写 straight-on, front view, crotch focus, pussy focus, close-up + sitting on bed, leaning back, navel, stomach；
    - **非镜子玻璃窗场景**：Base 无 mirror 时严禁 looking at reflection（会画出窗外裸体克隆人）。
 6. **固定外貌保真**：修补时必须保留角色原有的固定发色、瞳色、体型、标志发饰与中文 name，禁止篡改或删丢；只修正出错的场景、服装、动作、关系或视角部分。
@@ -83,11 +83,11 @@ const VERIFIER_SYSTEM_PROMPT = `你是严谨的 NovelAI V4.5 剧情插画一致�
 export function buildGroundingVerifyMessages(options: GroundingVerifyBuildOptions): ChatMsg[] {
   const { segments, images, wardrobeBlock, charLibraryText, nlOn, lockedSize, jailbreak } = options;
   const nlNote = nlOn
-    ? '每条 fix 必须同时提供英文 Base nl 与每个角色的英文 nl。'
+    ? '每条 fix 提供 1 句简明英文 Base nl（12–28 词）；角色 nl 留空 "" 或 <=10 词极短方位锚点（绝不复读外貌/衣物长散文）。'
     : '当前已关闭自然语言，每条 fix 的 nl 字段留空字符串 "" 即可。';
   const sizeNote = lockedSize
     ? `当前画幅已锁定为 "${lockedSize}"，所有 fix 的 size 必须保持 "${lockedSize}"。`
-    : 'size 仅可填 "portrait" 或 "landscape"（piggyback 与非 POV foot licking 必须用 "landscape"）。';
+    : 'size 仅可填 "portrait" 或 "landscape"（piggyback 用 "portrait"+cowboy shot，非 POV foot licking / 外部侧角 missionary / cunnilingus 用 "landscape"）。';
 
   const frameBlocks = images.map((img, index) => {
     const windowText = buildGroundingWindow(segments, img.position);
