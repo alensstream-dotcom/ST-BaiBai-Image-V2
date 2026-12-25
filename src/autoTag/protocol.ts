@@ -214,8 +214,8 @@ export function parseImagePlan(
     const characters = sanitizeCharacters(entry.characters, index);
     // 兼容模型按习惯返回 orientation / aspect 键
     const size = normalizeOrientation(entry.size ?? entry.orientation ?? entry.aspect);
-    const fixed = lintAndFixFrame(tag, characters);
-    images.push({ position, sourceLine, tag: fixed.tag, nl, negative, characters: fixed.characters, size });
+    const fixed = lintAndFixFrame(tag, nl, characters);
+    images.push({ position, sourceLine, tag: fixed.tag, nl: fixed.nl, negative, characters: fixed.characters, size });
   }
 
   const limitedImages = images.slice(0, normalizedMax);
@@ -235,69 +235,178 @@ export function parseImagePlan(
 
 /**
  * 代码级确定性后处理(兜底修掉提示词偶发违规,零副作用):
- * 1. Base 规范化: `side view` -> `from side`; 多人帧去掉误写的 `solo`
- * 2. 景别裁切: `upper body` 剔除下半身插入词; `upper body`/`cowboy shot` 剔除画外脚部词
- * 3. A02 闭眼冲突: 角色块含 `closed eyes` 时自动删除虹膜色、视线词与 `ahegao`
+ * 1. Base 规范化: `side view` -> `from side`; 多人帧去掉误写的 `solo`; 1M1F NSFW 自动补 `hetero`
+ * 2. 旁观禁 POV + POV 防遮挡: >=2 完整人物互看时自动去 `pov`; 男主显头(`back of head`/`profile`)去 `pov`;
+ *    保留 `pov` 时剔除冲突外部角(`three-quarter view`/`from side`/`over-the-shoulder`)并剥离 POV 局部男块的全身/头部词
+ * 3. 下体特写防倒立: `pussy focus`/`crotch focus` + `close-up` 自动移除 `pov`/`from above`/`high angle` 并补 `straight-on, from below`
+ * 4. 人物关系闭环: 2 人帧中单边落单的 `source#X`/`target#X` 自动给另一方补齐配对
+ * 5. 景别裁切: `upper body` 剔除下半身插入词(口交除外); `upper body`/`cowboy shot` 剔除画外脚部词
+ * 6. A02 闭眼冲突 & 防畸形手: 独立 `closed eyes` 删虹膜色/视线/`ahegao`; `messy hands`/`oily hands` 清洗
  */
 function lintAndFixFrame(
   rawBaseTag: string,
-  rawCharacters: CharacterPrompt[] | undefined,
-): { tag: string; characters: CharacterPrompt[] | undefined } {
+  rawBaseNl: string,
+  rawCharacters: ImageCharacterPrompt[],
+): { tag: string; nl: string; characters: ImageCharacterPrompt[] } {
   const splitTags = (s: string) => s.split(',').map(t => t.trim()).filter(Boolean);
-  let baseTags = splitTags(rawBaseTag).map(t => (/^side view$/i.test(t) ? 'from side' : t));
+  const dedup = (arr: string[]) => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of arr) {
+      const key = item.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(item);
+      }
+    }
+    return out;
+  };
 
-  const hasMulti = baseTags.some(t => /^([2-9]\d*(?:girls|boys)|1boy|[2-9]\d*boys)$/i.test(t))
-    && baseTags.some(t => /^([1-9]\d*girls?)$/i.test(t))
+  let baseTags = splitTags(rawBaseTag).map(t => (/^side view$/i.test(t) ? 'from side' : t));
+  let baseNl = rawBaseNl;
+
+  const chars = rawCharacters.map(ch => ({
+    ...ch,
+    tags: splitTags(ch.tag),
+  }));
+
+  const isPartialObserverBlock = (tags: string[]) =>
+    tags.some(t =>
+      /^(head out of frame|pov crotch|pov penis|pov hands|pov hand)$/i.test(t)
+      || /(?:forearm|hand|arm)\s+reaching|neck visible at lower edge/i.test(t),
+    );
+
+  const hasMulti = (baseTags.some(t => /^([2-9]\d*(?:girls|boys)|1boy|[2-9]\d*boys)$/i.test(t))
+    && baseTags.some(t => /^([1-9]\d*girls?)$/i.test(t)))
     || baseTags.some(t => /^[2-9]\d*(?:girls|boys)$/i.test(t));
   if (hasMulti) {
     baseTags = baseTags.filter(t => !/^solo$/i.test(t));
   }
 
-  // 防第一人称被自己后脑勺挡死: 男主块出现 back of head / profile 时自动移除 Base 的 pov
-  const hasMaleHeadVisible = (rawCharacters ?? []).some(ch => {
-    const cTags = splitTags(ch.tag);
-    const isMale = cTags.some(t => /^boy$/i.test(t));
-    return isMale && cTags.some(t => /^(back of head|profile)$/i.test(t));
+  // 1. 下体特写防倒立 & 防分屏(NAI 4.5 实测验证):
+  //    pussy focus / crotch focus + close-up 禁用 pov / from above / from below / high angle / lower body,
+  //    统一为 straight-on, front view, 并把女角块里的 lying on back 换为 sitting on bed, leaning back 锚定正放方向
+  const isLowerCloseUp = baseTags.some(t => /^(pussy focus|crotch focus)$/i.test(t))
+    && baseTags.some(t => /^close-up$/i.test(t));
+  if (isLowerCloseUp) {
+    baseTags = baseTags.filter(t => !/^(pov|from above|from below|high angle|from slightly above|lower body)$/i.test(t));
+    if (!baseTags.some(t => /^straight-on$/i.test(t))) {
+      const idx = baseTags.findIndex(t => /^close-up$/i.test(t));
+      baseTags.splice(idx >= 0 ? idx : baseTags.length, 0, 'straight-on', 'front view');
+    } else if (!baseTags.some(t => /^front view$/i.test(t))) {
+      const idx = baseTags.findIndex(t => /^straight-on$/i.test(t));
+      baseTags.splice(idx + 1, 0, 'front view');
+    }
+    for (const ch of chars) {
+      if (ch.tags.some(t => /^girl$/i.test(t))) {
+        ch.tags = ch.tags.flatMap(t => (/^lying on back$/i.test(t) ? ['sitting on bed', 'leaning back'] : [t]));
+        if (!ch.tags.some(t => /^navel$/i.test(t))) ch.tags.push('navel', 'stomach');
+      }
+    }
+    if (baseNl) {
+      baseNl = baseNl
+        .replace(/First-person close-up view looking down at/gi, 'Upright front-facing close-up view centered on')
+        .replace(/\blooking down at\b/gi, 'looking straight at');
+    }
+  }
+
+  // 2. 旁观他人互动禁 POV + 男主显头禁 POV
+  const fullCharCount = chars.filter(ch => !isPartialObserverBlock(ch.tags)).length;
+  const hasMaleHeadVisible = chars.some(ch => {
+    const isMale = ch.tags.some(t => /^boy$/i.test(t));
+    return isMale && ch.tags.some(t => /^(back of head|profile)$/i.test(t));
   });
-  if (hasMaleHeadVisible) {
+  if (hasMaleHeadVisible || fullCharCount >= 2) {
     baseTags = baseTags.filter(t => !/^pov$/i.test(t));
   }
 
-  // 单女/无男主块时严禁出现 pov crotch / pov penis(Danbooru 中指观察者自己的胯部)
-  const hasMaleBlock = (rawCharacters ?? []).some(ch => splitTags(ch.tag).some(t => /^boy$/i.test(t)));
+  // 3. 保留 POV 时移除冲突外部视角词,并清理局部男块的全身/头部泄漏词
+  const stillPov = baseTags.some(t => /^pov$/i.test(t));
+  if (stillPov) {
+    const conflictExtRe = /^(three-quarter(?: side| front)? view|from side|over-the-shoulder)$/i;
+    baseTags = baseTags.filter(t => !conflictExtRe.test(t));
+  }
+
+  // 4. 单女/无男主块时严禁出现 pov crotch / pov penis
+  const hasMaleBlock = chars.some(ch => ch.tags.some(t => /^boy$/i.test(t)));
   if (!hasMaleBlock || baseTags.some(t => /^solo$/i.test(t))) {
     baseTags = baseTags.filter(t => !/^(pov crotch|pov penis)$/i.test(t));
   }
 
+  // 5. 1M1F NSFW 自动补 hetero
+  const hasFemaleBlock = chars.some(ch => ch.tags.some(t => /^girl$/i.test(t)));
+  const nsfwAnchorRe = /^(sex|vaginal|anal|missionary|doggystyle|cowgirl position|fellatio|handjob|footjob|paizuri|cunnilingus|foot licking|breast sucking|breast grab|squirting|thighjob|fingering)$/i;
+  const isNsfwScene = baseTags.some(t => nsfwAnchorRe.test(t))
+    || chars.some(ch => ch.tags.some(t => /^(?:source|target)#(?:sex|vaginal|anal|fellatio|handjob|footjob|paizuri|cunnilingus|foot licking|breast sucking|breast grab|thighjob)$/i.test(t)));
+  if (hasFemaleBlock && hasMaleBlock && isNsfwScene && !baseTags.some(t => /^hetero$/i.test(t))) {
+    const countIdx = baseTags.findIndex(t => /^\d+(?:girls?|boys?)$/i.test(t));
+    let insertAt = countIdx >= 0 ? countIdx + 1 : 0;
+    while (insertAt < baseTags.length && /^\d+(?:girls?|boys?)$/i.test(baseTags[insertAt])) insertAt += 1;
+    baseTags.splice(insertAt, 0, 'hetero');
+  }
+
+  // 6. 2 人帧单边 source#/target# 自动补配对
+  if (chars.length === 2) {
+    const [a, b] = chars;
+    const syncPair = (from: typeof a, to: typeof b) => {
+      for (const t of from.tags) {
+        const ms = t.match(/^source#(.+)$/i);
+        if (ms) {
+          const act = ms[1].trim();
+          const want = `target#${act}`;
+          if (!to.tags.some(x => x.toLowerCase() === want.toLowerCase())) to.tags.push(want);
+        }
+        const mt = t.match(/^target#(.+)$/i);
+        if (mt) {
+          const act = mt[1].trim();
+          const want = `source#${act}`;
+          if (!to.tags.some(x => x.toLowerCase() === want.toLowerCase())) to.tags.push(want);
+        }
+      }
+    };
+    syncPair(a, b);
+    syncPair(b, a);
+  }
+
+  // 7. 景别裁切 + 闭眼清洗 + POV 男块去全身词 + 防畸形手
   const isUpperBody = baseTags.some(t => /^upper body$/i.test(t));
   const isCowboy = baseTags.some(t => /^cowboy shot$/i.test(t));
-  const hasLowerFocus = baseTags.some(t => /^(foot focus|lower body|full body|pov crotch)$/i.test(t));
+  const isFellatio = baseTags.some(t => /^fellatio$/i.test(t));
+  const hasLowerFocus = baseTags.some(t => /^(foot focus|lower body|full body|pov crotch|pussy focus|crotch focus)$/i.test(t));
 
   const lowerBodyActRe = /^(missionary|doggystyle|sex|vaginal|anal|(?:source|target)#(?:sex|vaginal|anal))$/i;
   const offFrameFootRe = /^(curled toes|barefoot|no shoes|toes)$/i;
   const irisRe = /^(?:red|orange|yellow|amber|green|aqua|blue|purple|pink|grey|gray|brown|black|golden|silver)\s+eyes$/i;
   const gazeRe = /^looking\s+(?:at|away|down|up|back|to the side|over shoulder)/i;
+  const povMaleLeakRe = /^(standing|sitting|sitting on bed|sitting on bathtub edge|sitting on chair|short\s+\w+\s+hair|layered hair|forehead|profile|back of head)$/i;
 
-  if (isUpperBody && !hasLowerFocus) {
+  if (isUpperBody && !hasLowerFocus && !isFellatio) {
     baseTags = baseTags.filter(t => !lowerBodyActRe.test(t));
   }
 
-  const characters = rawCharacters?.map(ch => {
-    let cTags = splitTags(ch.tag);
+  const fixedChars: ImageCharacterPrompt[] = chars.map(ch => {
+    let cTags = ch.tags.map(t => (/^(messy hands|oily hands|dirty hands)$/i.test(t) ? 'hands raised' : t));
+    const isMale = cTags.some(t => /^boy$/i.test(t));
     const hasClosedEyes = cTags.some(t => /^closed eyes$/i.test(t));
     if (hasClosedEyes) {
       cTags = cTags.filter(t => !irisRe.test(t) && !gazeRe.test(t) && !/^ahegao$/i.test(t));
     }
-    if (isUpperBody && !hasLowerFocus) {
+    if (stillPov && isMale && isPartialObserverBlock(cTags)) {
+      cTags = cTags.filter(t => !povMaleLeakRe.test(t));
+    }
+    if (isUpperBody && !hasLowerFocus && !isFellatio) {
       cTags = cTags.filter(t => !lowerBodyActRe.test(t));
     }
     if ((isUpperBody || isCowboy) && !hasLowerFocus) {
       cTags = cTags.filter(t => !offFrameFootRe.test(t));
     }
-    return { ...ch, tag: cTags.join(', ') };
+    const cleanedNl = ch.nl
+      ? ch.nl.replace(/\b(messy|oily|greasy)\s+hands\b/gi, 'raised hands')
+      : ch.nl;
+    return { name: ch.name, tag: dedup(cTags).join(', '), nl: cleanedNl };
   });
 
-  return { tag: baseTags.join(', '), characters };
+  return { tag: dedup(baseTags).join(', '), nl: baseNl, characters: fixedChars };
 }
 
 function parseWardrobe(raw: unknown): Record<string, string> | undefined {

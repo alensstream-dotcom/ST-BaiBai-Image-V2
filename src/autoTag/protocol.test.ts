@@ -423,3 +423,101 @@ describe('comic plan parsing', () => {
     expect(parseImageTagContent(tags[0]).layout).toEqual(plan.images[0].layout);
   });
 });
+
+describe('lintAndFixFrame deterministic post-processing', () => {
+  it('strips bystander pov when 2+ full characters interact with each other', () => {
+    const raw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        tag: '1girl, 1boy, pov, eye level, upper body, indoors',
+        nl: 'Watching two people talk.',
+        characters: [
+          { name: '刘亦菲', tag: 'girl, blonde hair, purple eyes, touching another\'s hair', nl: '' },
+          { name: '吴亦凡', tag: 'boy, short black hair, smile, standing', nl: '' },
+        ],
+      }],
+    });
+    const img = parseImagePlan(raw, segments, 1).images[0];
+    expect(img.tag).not.toMatch(/\bpov\b/i);
+  });
+
+  it('fixes upside-down lower-body close-ups by removing pov/from above/from below/lower body and locking upright front view', () => {
+    const raw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        tag: '1girl, solo, pov, pov crotch, from above, lower body, pussy focus, close-up, bed',
+        nl: 'First-person close-up view looking down at the girl.',
+        characters: [{ name: '陈都灵', tag: 'girl, nude, lying on back, spread legs, pussy', nl: '' }],
+      }],
+    });
+    const img = parseImagePlan(raw, segments, 1).images[0];
+    expect(img.tag).not.toMatch(/\bpov\b/i);
+    expect(img.tag).not.toMatch(/\bpov crotch\b/i);
+    expect(img.tag).not.toMatch(/\bfrom above\b/i);
+    expect(img.tag).not.toMatch(/\blower body\b/i);
+    expect(img.tag).toMatch(/\bstraight-on\b/i);
+    expect(img.tag).toMatch(/\bfront view\b/i);
+    expect(img.characters[0].tag).toContain('sitting on bed');
+    expect(img.characters[0].tag).toContain('navel');
+    expect(img.nl).toContain('Upright front-facing close-up view centered on');
+  });
+
+  it('auto-pairs orphaned source#/target# tags and injects hetero on 1M1F NSFW', () => {
+    const raw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        tag: '1girl, 1boy, foot licking, side view, medium shot',
+        nl: 'Side view.',
+        characters: [
+          { name: '田曦薇', tag: 'girl, nude, lying on back', nl: '' },
+          { name: '陆辰东', tag: 'boy, profile, source#foot licking', nl: '' },
+        ],
+      }],
+    });
+    const img = parseImagePlan(raw, segments, 1).images[0];
+    expect(img.tag).toContain('hetero');
+    expect(img.tag).toContain('from side');
+    expect(img.tag).not.toContain('side view');
+    expect(img.characters[0].tag).toContain('target#foot licking');
+  });
+
+  it('cleans POV male partial block body/hair leaks and conflicting external angles', () => {
+    const raw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        tag: '1girl, 1boy, hetero, fellatio, pov, three-quarter view, high angle, upper body',
+        nl: 'POV.',
+        characters: [
+          { name: '田曦薇', tag: 'girl, kneeling, source#fellatio', nl: '' },
+          { name: '陆辰东', tag: 'boy, head out of frame, short black hair, standing, pov crotch, penis, target#fellatio', nl: '' },
+        ],
+      }],
+    });
+    const img = parseImagePlan(raw, segments, 1).images[0];
+    expect(img.tag).toContain('pov');
+    expect(img.tag).not.toContain('three-quarter view');
+    expect(img.characters[1].tag).not.toContain('short black hair');
+    expect(img.characters[1].tag).not.toContain('standing');
+  });
+
+  it('cleans closed-eyes conflicts without breaking half-closed eyes, and strips off-frame toes in cowboy shot', () => {
+    const raw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        tag: '1girl, 1boy, hetero, missionary, sex, vaginal, cowboy shot',
+        nl: 'Scene.',
+        characters: [
+          { name: '陈都灵', tag: 'girl, brown eyes, closed eyes, looking at viewer, ahegao, curled toes, target#sex', nl: '' },
+          { name: '陆辰东', tag: 'boy, back of head, messy hands, source#sex', nl: 'Holding his messy hands away.' },
+        ],
+      }],
+    });
+    const img = parseImagePlan(raw, segments, 1).images[0];
+    expect(img.characters[0].tag).not.toContain('brown eyes');
+    expect(img.characters[0].tag).not.toContain('looking at viewer');
+    expect(img.characters[0].tag).not.toContain('ahegao');
+    expect(img.characters[0].tag).not.toContain('curled toes');
+    expect(img.characters[1].tag).not.toContain('messy hands');
+    expect(img.characters[1].nl).toContain('raised hands');
+  });
+});
