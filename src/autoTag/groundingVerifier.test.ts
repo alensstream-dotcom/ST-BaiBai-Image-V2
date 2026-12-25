@@ -56,6 +56,16 @@ describe('groundingVerifier', () => {
     expect(msgs[1].content).toContain('深夜十一点');
     expect(msgs[1].content).not.toContain('黑框眼镜');
     expect(msgs[1].content).toContain('pink pajamas');
+
+    const msgsWithJb = buildGroundingVerifyMessages({
+      segments: storySegments,
+      images,
+      nlOn: true,
+      lockedSize: null,
+      jailbreak: 'CUSTOM_JB_HEADER',
+    });
+    expect(msgsWithJb).toHaveLength(3);
+    expect(msgsWithJb[0]).toEqual({ role: 'system', content: 'CUSTOM_JB_HEADER' });
   });
 
   it('applies valid grounding patches and re-runs deterministic lintAndFixFrame', () => {

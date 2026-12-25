@@ -69,7 +69,7 @@ import {
   serializeImageTag,
   stripImageTags,
 } from '@/st/imageTagRegex';
-import { getTagGenChannel, isCurrentChatExcluded, settings } from '@/state/settings';
+import { DEFAULT_JAILBREAK_PROMPT, getTagGenChannel, isCurrentChatExcluded, settings } from '@/state/settings';
 
 const processed = new Set<string>();
 const running = new Map<string, AbortController>();
@@ -552,6 +552,11 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     ) {
       try {
         const wardrobeBlock = buildRecentWardrobeBlock(context.chat, floor, context.chatMetadata);
+        // 独立直连（含副 API 渠道直连）时置顶破限词，防止 NSFW 正戏楼层在二阶段核验被模型误拒；
+        // 仅走 ST 预设且无直连渠道时，由 ST 预设本身提供破限前缀。
+        const verifyJailbreak = channel || !usePreset
+          ? ((settings.autoTag.prompts?.jailbreak ?? '').trim() || DEFAULT_JAILBREAK_PROMPT)
+          : '';
         const verifyMessages = buildGroundingVerifyMessages({
           segments: preparedTarget.segments,
           images: plan.images,
@@ -559,6 +564,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           charLibraryText: anchors.text ?? '',
           nlOn: profile.nl,
           lockedSize: profile.lockedSize,
+          jailbreak: verifyJailbreak,
         });
         const verifySource = `剧情核验(第 ${floor} 楼)`;
         let rawVerify = '';

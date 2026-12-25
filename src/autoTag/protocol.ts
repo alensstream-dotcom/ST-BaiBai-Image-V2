@@ -275,7 +275,7 @@ export function lintAndFixFrame(
   const isPartialObserverBlock = (tags: string[]) =>
     tags.some(t =>
       /^(head out of frame|pov crotch|pov penis|pov hands|pov hand)$/i.test(t)
-      || /(?:forearm|hand|arm)\s+reaching|neck visible at lower edge/i.test(t),
+      || /(?:forearms?|hands?|arms?)\s+reaching|neck visible at lower edge/i.test(t),
     );
 
   const hasMulti = (baseTags.some(t => /^([2-9]\d*(?:girls|boys)|1boy|[2-9]\d*boys)$/i.test(t))
@@ -347,7 +347,11 @@ export function lintAndFixFrame(
     baseTags.splice(insertAt, 0, 'hetero');
   }
 
-  // 6. 2 人帧单边 source#/target# 自动补配对
+  // 6. 2 人帧单边 source#/target# 自动补配对（先过滤掉镜头词/非互动词如 target#pussy focus）
+  const invalidActionTargetRe = /^(?:source|target)#(?:pussy focus|crotch focus|foot focus|girl focus|undressing|looking at another|close-up)$/i;
+  for (const ch of chars) {
+    ch.tags = ch.tags.filter(t => !invalidActionTargetRe.test(t));
+  }
   if (chars.length === 2) {
     const [a, b] = chars;
     const syncPair = (from: typeof a, to: typeof b) => {
@@ -376,12 +380,13 @@ export function lintAndFixFrame(
   //    (c) 非镜面场景(Base 无 mirror)禁 looking at reflection(防落地窗外克隆人)
   //    (d) POV 后入抓双马尾单写 right arm 自动规范为对称双手(防同侧两只右手)
   const isPiggyback = baseTags.some(t => /^piggyback$/i.test(t))
-    || chars.some(ch => ch.tags.some(t => /^(piggyback|carrying another on back)$/i.test(t)));
+    || chars.some(ch => ch.tags.some(t => /^(piggyback|carrying another on back|carrying another piggyback)$/i.test(t)));
   if (isPiggyback) {
     size = 'landscape';
     baseTags = baseTags.filter(t => !/^(from behind|three-quarter view|three-quarter rear view|cowboy shot|upper body)$/i.test(t));
-    if (!baseTags.some(t => /^from side$/i.test(t))) baseTags.splice(2, 0, 'from side');
-    if (!baseTags.some(t => /^full body$/i.test(t))) baseTags.splice(3, 0, 'full body');
+    if (!baseTags.some(t => /^piggyback$/i.test(t))) baseTags.splice(2, 0, 'piggyback');
+    if (!baseTags.some(t => /^from side$/i.test(t))) baseTags.splice(3, 0, 'from side');
+    if (!baseTags.some(t => /^full body$/i.test(t))) baseTags.splice(4, 0, 'full body');
     // 背人必须显式写出背人者向后托住大腿的双手，防止男主双手被衣服吞掉或消失
     for (const ch of chars) {
       if (ch.tags.some(t => /^boy$/i.test(t))) {
@@ -397,9 +402,11 @@ export function lintAndFixFrame(
     || chars.some(ch => ch.tags.some(t => /^(?:source|target)#foot licking$/i.test(t)));
   if (isFootLicking && !stillPov) {
     size = 'landscape';
+    // 单帧单重几何：foot licking 严禁与 sex/vaginal 叠放（NAI 4.5 会导致肢体扭曲与多余器官）
+    baseTags = baseTags.filter(t => !/^(sex|vaginal|missionary|doggystyle)$/i.test(t));
     for (const ch of chars) {
       ch.tags = ch.tags
-        .filter(t => !/^(legs on another's shoulders|legs up|both legs raised)$/i.test(t))
+        .filter(t => !/^(legs on another's shoulders|legs up|both legs raised|sex|vaginal|(?:source|target)#(?:sex|vaginal))$/i.test(t))
         .map(t => (/^sucking toes$/i.test(t) ? 'licking another\'s toes' : t));
       // 锁定单腿连续伸出 + 另一条腿平放床上，杜绝双腿凌空纠缠产生“凭空多出一只断脚”
       if (ch.tags.some(t => /^girl$/i.test(t))) {
@@ -468,6 +475,14 @@ export function lintAndFixFrame(
     }
     if (stillPov && isMale && isPartialObserverBlock(cTags)) {
       cTags = cTags.filter(t => !povMaleLeakRe.test(t));
+      if (!cTags.some(t => /^head out of frame$/i.test(t))) {
+        const boyIdx = cTags.findIndex(t => /^boy$/i.test(t));
+        cTags.splice(boyIdx >= 0 ? boyIdx + 1 : 0, 0, 'head out of frame');
+      }
+    }
+    // 非 POV 外部视角下，全身/半身入镜角色严禁混入 POV 画外伸手词（防画面底角凭空长出多余鬼手）
+    if (!stillPov) {
+      cTags = cTags.filter(t => !/^(?:both hands|single (?:left|right) hand|(?:left|right) (?:hand|arm)|forearms?)\s+reaching from (?:bottom|lower)/i.test(t));
     }
     if (isUpperBody && !hasLowerFocus && !isFellatio) {
       cTags = cTags.filter(t => !lowerBodyActRe.test(t));
@@ -475,9 +490,12 @@ export function lintAndFixFrame(
     if ((isUpperBody || isCowboy) && !hasLowerFocus) {
       cTags = cTags.filter(t => !offFrameFootRe.test(t));
     }
-    const cleanedNl = ch.nl
+    let cleanedNl = ch.nl
       ? ch.nl.replace(/\b(messy|oily|greasy)\s+hands\b/gi, 'raised hands')
       : ch.nl;
+    if (!stillPov && cleanedNl) {
+      cleanedNl = cleanedNl.replace(/\breaching(?:\s+symmetrically)?\s+from\s+(?:the\s+)?(?:bottom|lower)\s+left\s+and\s+(?:bottom|lower)\s+right\b/gi, 'reaching forward symmetrically');
+    }
     return { name: ch.name, tag: dedup(cTags).join(', '), nl: cleanedNl };
   });
 

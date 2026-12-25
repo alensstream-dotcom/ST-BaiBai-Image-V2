@@ -536,29 +536,65 @@ describe('lintAndFixFrame deterministic post-processing', () => {
     });
     const pig = parseImagePlan(pigRaw, segments, 1).images[0];
     expect(pig.size).toBe('landscape');
+    expect(pig.tag).toContain('piggyback');
     expect(pig.tag).toContain('from side');
     expect(pig.tag).not.toContain('from behind');
     expect(pig.characters[1].tag).toContain('arms behind back');
     expect(pig.characters[1].tag).toContain('hands under another\'s thighs');
 
+    const povHandRaw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        size: 'landscape',
+        tag: '1girl, 1boy, pov, from slightly above, medium shot, outdoors, night',
+        nl: 'POV ankle massage.',
+        characters: [
+          { name: '田曦薇', tag: 'girl, sitting on ground, bare foot', nl: '' },
+          { name: '陆辰东', tag: 'boy, black t-shirt sleeve, forearms reaching from lower edge, both hands cradling another\'s ankle', nl: '' },
+        ],
+      }],
+    });
+    const povHand = parseImagePlan(povHandRaw, segments, 1).images[0];
+    expect(povHand.tag).toContain('pov');
+    expect(povHand.characters[1].tag).toContain('head out of frame');
+
     const footRaw = JSON.stringify({
       images: [{
         position: 'P1',
         size: 'portrait',
-        tag: '1girl, 1boy, hetero, foot licking, from side, medium shot',
+        tag: '1girl, 1boy, hetero, sex, vaginal, foot licking, from side, medium shot',
         nl: 'Foot licking.',
         characters: [
-          { name: '田曦薇', tag: 'girl, nude, legs on another\'s shoulders, target#foot licking', nl: '' },
-          { name: '陆辰东', tag: 'boy, profile, sucking toes, source#foot licking', nl: '' },
+          { name: '田曦薇', tag: 'girl, nude, legs on another\'s shoulders, target#sex, target#foot licking', nl: '' },
+          { name: '陆辰东', tag: 'boy, profile, sucking toes, source#sex, source#foot licking', nl: '' },
         ],
       }],
     });
     const foot = parseImagePlan(footRaw, segments, 1).images[0];
     expect(foot.size).toBe('landscape');
+    expect(foot.tag).not.toMatch(/\b(sex|vaginal)\b/i);
     expect(foot.characters[0].tag).not.toContain('legs on another\'s shoulders');
+    expect(foot.characters[0].tag).not.toContain('target#sex');
     expect(foot.characters[0].tag).toContain('one leg extended forward');
     expect(foot.characters[0].tag).toContain('other leg flat on bed');
     expect(foot.characters[1].tag).toContain('licking another\'s toes');
+    expect(foot.characters[1].tag).not.toContain('source#sex');
+
+    const extDoggyRaw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        size: 'landscape',
+        tag: '1girl, 1boy, hetero, doggystyle, sex, vaginal, from side, medium shot',
+        nl: 'External side doggy.',
+        characters: [
+          { name: '田曦薇', tag: 'girl, high twintails, nude, all fours, target#sex', nl: '' },
+          { name: '陆辰东', tag: 'boy, kneeling behind, both hands reaching from bottom left and bottom right, grabbing another\'s twintails, source#sex', nl: 'His hands reaching symmetrically from bottom left and bottom right to grip her twintails.' },
+        ],
+      }],
+    });
+    const extDoggy = parseImagePlan(extDoggyRaw, segments, 1).images[0];
+    expect(extDoggy.characters[1].tag).not.toContain('reaching from bottom left');
+    expect(extDoggy.characters[1].nl).not.toContain('bottom left');
 
     const doggyRaw = JSON.stringify({
       images: [{

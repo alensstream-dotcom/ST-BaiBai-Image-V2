@@ -42,6 +42,8 @@ export interface GroundingVerifyBuildOptions {
   nlOn: boolean;
   /** 渠道锁定的画幅方向；null 表示允许按规则自选。 */
   lockedSize: Orientation | null;
+  /** 可选破限/虚构创作免责前置词（独立直连渠道时置顶，防止 NSFW 正戏楼层在二阶段核验被误拒）。 */
+  jailbreak?: string;
 }
 
 const VERIFIER_SYSTEM_PROMPT = `你是严谨的 NovelAI V4.5 剧情插画一致性核验员（Grounding & Anatomy Auditor）。
@@ -59,10 +61,11 @@ const VERIFIER_SYSTEM_PROMPT = `你是严谨的 NovelAI V4.5 剧情插画一致�
 4. **0.1秒瞬时动作 & 物理拦截 A06 提前剧透**：
    - 你看到的窗口严格截至 P#。如果候选图里出现了窗口原文尚未提及的后续动作、后续道具、后续表情（例如后面段落才发生的推眼镜、起身离开、掏出某物等），说明发生了提前剧透，必须删除该元素并改回 P# 当下正在发生的真实瞬间。
 5. **物理常识、全肢体落位与人体连贯性核验（即使原文未明写手/腿怎么放也必须补全常识！）**：
-   - **可见人物双手/双腿必有合理落位**：凡是上半身或全身入镜的角色（男/女均适用），哪怕原文没写“手放哪”，也绝不允许省略其双手/双臂去向（留白会导致手消失，或手臂从胸口/腰侧等反常识部位伸出！）。必须按物理常识补出自然落位（如 hands at sides / hands in pockets / hands gripping sheets / hands resting on table / leaning back on elbows），并确保肩→臂→手、胯→腿→脚连接清晰，绝不让手臂从错误躯干部位凭空伸出；
-   - **背人（piggyback）**：必须 landscape + from side, full body（禁 from behind）；背人者（男方）必须明确写出 arms behind back, hands under another's thighs, holding another's legs 并在 nl 中强调双臂自然从肩后向后伸展、双手清晰托住对方大腿后侧，避免同色衣物吞掉手部；
-   - **舔脚/吻脚（foot licking，非纯 POV）**：必须 landscape + from side, medium shot；女方必须明确 leaning back on elbows, one leg extended forward, other leg flat on bed（只伸出一条从胯部完整连贯延伸出的腿进男方手/嘴，另一条腿平放床上），严禁 legs on another's shoulders 或双腿凌空纠缠导致断脚/多器官；
-   - **POV 后入抓双马尾（doggystyle + twintails）**：若双马尾被拉扯，必须用对称双手（both hands reaching from bottom left and bottom right）并明确 high twintails, twin ... scrunchies 对称扎在后脑两侧，左右手分别抓紧对应发圈直接垂下的发束，防同侧两只右手或空中悬浮断发；
+   - **可见人物双手/双腿必有合理落位（全员逐一检查！）**：凡是上半身或全身入镜的**每一位角色（包括站立/旁观的配角，绝不可只补主角漏配角！）**，哪怕原文没写“手放哪”，也绝不允许省略其双手/双臂去向（留白会导致手消失，或手臂从胸口/腰侧等反常识部位伸出！）。必须按物理常识逐人补出自然落位（如 hands at sides / hands in pockets / arms crossed / hands gripping sheets / hands resting on table / leaning back on elbows），并确保肩→臂→手、胯→腿→脚连接清晰，绝不让手臂从错误躯干部位凭空伸出；
+   - **背人（piggyback）**：Base 必须保留 piggyback + landscape + from side, full body（禁 from behind）；背人者（男方）必须明确写出 arms behind back, hands under another's thighs, holding another's legs 并在 nl 中强调双臂自然从肩后向后伸展、双手清晰托住对方大腿后侧，避免同色衣物吞掉手部；
+   - **舔脚/吻脚（foot licking，非纯 POV）**：必须 landscape + from side, medium shot；女方必须明确 leaning back on elbows, one leg extended forward, other leg flat on bed（只伸出一条从胯部完整连贯延伸出的腿进男方手/嘴，另一条腿平放床上），严禁 legs on another's shoulders 或双腿凌空纠缠导致断脚/多器官；男方统一写 licking another's toes（不用 sucking toes，避免足趾形变）；**严禁同帧把 foot licking 与 sex/vaginal 叠在一起**（NAI 4.5 双重重几何会肢体打架，该帧只保留 foot licking）；
+   - **POV 局部男块防露头**：凡 Base 含 pov 且男方仅以手/前臂/下半身入镜，男方 tag 必须显式包含 head out of frame；
+   - **后入抓双马尾（doggystyle + twintails）**：明确 high twintails, twin ... scrunchies 对称扎在后脑两侧，左右手分别抓紧对应发圈直接垂下的发束，防同侧两只右手或空中悬浮断发；**严格区分视角**：仅在 Base 含 pov 时写 both hands reaching from bottom left and bottom right；外部视角（from side / three-quarter view）男方全身在场，严禁写 reaching from bottom left/right（否则会从画面底角凭空长出第三第四只手！），改写为 both hands gripping another's twintails；
    - **下半身/私密处特写（pussy focus / crotch focus + close-up）**：严禁 pov / from below / from above / high angle / lying on back / lower body，必须使用正立正面特写 straight-on, front view, crotch focus, pussy focus, close-up + sitting on bed, leaning back, navel, stomach；
    - **非镜子玻璃窗场景**：Base 无 mirror 时严禁 looking at reflection（会画出窗外裸体克隆人）。
 6. **固定外貌保真**：修补时必须保留角色原有的固定发色、瞳色、体型、标志发饰与中文 name，禁止篡改或删丢；只修正出错的场景、服装、动作、关系或视角部分。
@@ -75,7 +78,7 @@ const VERIFIER_SYSTEM_PROMPT = `你是严谨的 NovelAI V4.5 剧情插画一致�
 - Base 只写人数/环境/构图/全局互动；角色外貌/服装/动作只写进对应 characters[] 项。`;
 
 export function buildGroundingVerifyMessages(options: GroundingVerifyBuildOptions): ChatMsg[] {
-  const { segments, images, wardrobeBlock, charLibraryText, nlOn, lockedSize } = options;
+  const { segments, images, wardrobeBlock, charLibraryText, nlOn, lockedSize, jailbreak } = options;
   const nlNote = nlOn
     ? '每条 fix 必须同时提供英文 Base nl 与每个角色的英文 nl。'
     : '当前已关闭自然语言，每条 fix 的 nl 字段留空字符串 "" 即可。';
@@ -118,10 +121,15 @@ export function buildGroundingVerifyMessages(options: GroundingVerifyBuildOption
   userParts.push(frameBlocks.join('\n\n'));
   userParts.push('请逐帧核对，仅对存在剧情不符、提前剧透、衣物/物件复制或高危几何问题的帧返回 JSON {"fixes":[...]}；全部正常则返回 {"fixes":[]}。');
 
-  return [
+  const messages: ChatMsg[] = [];
+  if (jailbreak?.trim()) {
+    messages.push({ role: 'system', content: jailbreak.trim() });
+  }
+  messages.push(
     { role: 'system', content: VERIFIER_SYSTEM_PROMPT },
     { role: 'user', content: userParts.join('\n\n') },
-  ];
+  );
+  return messages;
 }
 
 function extractVerifierJson(raw: string): unknown {
