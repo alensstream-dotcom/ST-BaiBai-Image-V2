@@ -540,7 +540,29 @@ describe('lintAndFixFrame deterministic post-processing', () => {
     expect(pig.tag).toContain('from side');
     expect(pig.tag).not.toContain('from behind');
     expect(pig.characters[1].tag).toContain('arms behind back');
+    expect(pig.characters[1].tag).toContain('hands cupping another\'s buttocks');
     expect(pig.characters[1].tag).toContain('hands under another\'s thighs');
+
+    // medium shot 剔除画外高跟鞋防 3人同框退化成简笔画；barefoot 同块剔除 sneaker/sock 防词污染
+    const medium3Raw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        size: 'landscape',
+        tag: '3girls, three-quarter view, medium shot, hotel corridor, soft ambient indoor lighting',
+        nl: 'Three girls.',
+        characters: [
+          { name: '田曦薇', tag: 'girl, red dress, black ankle strap heels, arms crossed', nl: '' },
+          { name: '田曦绾', tag: 'girl, white dress, low heels, hands clasped in front', nl: '' },
+          { name: '陈都灵', tag: 'girl, blue dress, barefoot, single white ankle sock, single running shoe', nl: '' },
+        ],
+      }],
+    });
+    const m3 = parseImagePlan(medium3Raw, segments, 1).images[0];
+    expect(m3.tag).toContain('warm indoor lighting');
+    expect(m3.characters[0].tag).not.toContain('heels');
+    expect(m3.characters[1].tag).not.toContain('heels');
+    expect(m3.characters[2].tag).not.toContain('sock');
+    expect(m3.characters[2].tag).not.toContain('shoe');
 
     const povHandRaw = JSON.stringify({
       images: [{

@@ -392,12 +392,15 @@ export function lintAndFixFrame(
     if (!baseTags.some(t => /^piggyback$/i.test(t))) baseTags.splice(2, 0, 'piggyback');
     if (!baseTags.some(t => /^from side$/i.test(t))) baseTags.splice(3, 0, 'from side');
     if (!baseTags.some(t => /^full body$/i.test(t))) baseTags.splice(4, 0, 'full body');
-    // 背人必须显式写出背人者向后托住大腿的双手，防止男主双手被衣服吞掉或消失
+    // 背人必须显式写出背人者向后从下方托住臀部与大腿弯的双手，防止男主双手消失或反手抓小腿
     for (const ch of chars) {
       if (ch.tags.some(t => /^boy$/i.test(t))) {
         if (!ch.tags.some(t => /arms behind back/i.test(t))) ch.tags.push('arms behind back');
-        if (!ch.tags.some(t => /hands (?:under|supporting) another's thighs|holding another's legs/i.test(t))) {
-          ch.tags.push('hands under another\'s thighs', 'holding another\'s legs');
+        if (!ch.tags.some(t => /hands cupping another's buttocks/i.test(t))) {
+          ch.tags.push('hands cupping another\'s buttocks');
+        }
+        if (!ch.tags.some(t => /hands (?:under|supporting) another's thighs|cradling another's knees/i.test(t))) {
+          ch.tags.push('hands under another\'s thighs');
         }
       }
     }
@@ -455,14 +458,16 @@ export function lintAndFixFrame(
     }
   }
 
-  // 8. 景别裁切 + 闭眼清洗 + POV 男块去全身词 + 防畸形手
+  // 8. 景别裁切 + 闭眼清洗 + POV 男块去全身词 + 防畸形手 + 光脚防鞋袜词污染
   const isUpperBody = baseTags.some(t => /^upper body$/i.test(t));
   const isCowboy = baseTags.some(t => /^cowboy shot$/i.test(t));
+  const isMediumShot = baseTags.some(t => /^medium shot$/i.test(t));
   const isFellatio = baseTags.some(t => /^fellatio$/i.test(t));
   const hasLowerFocus = baseTags.some(t => /^(foot focus|lower body|full body|pov crotch|pussy focus|crotch focus)$/i.test(t));
 
   const lowerBodyActRe = /^(missionary|doggystyle|sex|vaginal|anal|(?:source|target)#(?:sex|vaginal|anal))$/i;
   const offFrameFootRe = /^(curled toes|barefoot|no shoes|toes)$/i;
+  const offFrameShoeRe = /(?:ankle strap heels|high heels|low heels|heels|loafers|sneakers|running shoes?|shoes|boots)$/i;
   const irisRe = /^(?:red|orange|yellow|amber|green|aqua|blue|purple|pink|grey|gray|brown|black|golden|silver)\s+eyes$/i;
   const gazeRe = /^looking\s+(?:at|away|down|up|back|to the side|over shoulder)/i;
   const povMaleLeakRe = /^(standing|sitting|sitting on bed|sitting on bathtub edge|sitting on chair|short\s+\w+\s+hair|layered hair|forehead|profile|back of head)$/i;
@@ -494,6 +499,14 @@ export function lintAndFixFrame(
     }
     if ((isUpperBody || isCowboy) && !hasLowerFocus) {
       cTags = cTags.filter(t => !offFrameFootRe.test(t));
+    }
+    // medium shot / cowboy shot / upper body（无 full body/foot focus 时）剔除画外鞋款词，防止 3人同框被强拉成全身小人并冲垮画师串画风！
+    if ((isUpperBody || isCowboy || isMediumShot) && !hasLowerFocus && !isFootLicking) {
+      cTags = cTags.filter(t => !offFrameShoeRe.test(t));
+    }
+    // 单脚光脚防词污染：当角色块明确写 barefoot/bare foot 时，严禁同块混写 single shoe/sock/sneaker（NAI 会把鞋画到光脚上！）
+    if (cTags.some(t => /^(?:barefoot|bare foot|barefoot on one foot)$/i.test(t))) {
+      cTags = cTags.filter(t => !/^(?:single\s+)?(?:white\s+|black\s+)?(?:ankle\s+)?(?:socks?|running shoes?|sneakers?|shoes?)$/i.test(t));
     }
     let cleanedNl = ch.nl
       ? ch.nl.replace(/\b(messy|oily|greasy)\s+hands\b/gi, 'raised hands')
