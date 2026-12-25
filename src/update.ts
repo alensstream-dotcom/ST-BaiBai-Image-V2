@@ -8,7 +8,7 @@ import { PLUGIN_VERSION } from '@/version';
 import { reactive } from 'vue';
 
 const CURRENT_VERSION = PLUGIN_VERSION;
-const REMOTE_MANIFEST_URL = 'https://raw.githubusercontent.com/baibai-git/ST-BaiBai-Image/main/manifest.json';
+const REMOTE_MANIFEST_URL = 'https://raw.githubusercontent.com/alensstream-dotcom/ST-BaiBai-Image-V2/main/manifest.json';
 
 export const updateState = reactive({
   current: CURRENT_VERSION,
@@ -82,7 +82,7 @@ function extensionFolderName(): string {
   } catch {
     // 解析失败时回退固定目录名。
   }
-  return 'ST-BaiBai-Image';
+  return 'ST-BaiBai-Image-V2';
 }
 
 async function discoverExtensionType(folder: string): Promise<'global' | 'local' | 'system' | null> {

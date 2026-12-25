@@ -23,6 +23,11 @@ import { autoTagProfile, buildAutoTagMessages, buildPresetWorldInfoScanPrompts }
 import { rebaseImagePositions, type RebaseReport } from '@/autoTag/rebase';
 import { buildSlotTaskNote } from '@/autoTag/slotPlan';
 import {
+  BBI_WARDROBE_EXTRA_KEY,
+  makeWardrobeFloorDelta,
+  readWardrobeFloorDelta,
+} from '@/autoTag/wardrobe';
+import {
   BBI_CHAR_EXTRA_KEY,
   CHAR_TAG_FIELDS,
   charTagsBeforeFloor,
@@ -541,6 +546,10 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       : planOps;
     const floorOps = effectiveOps.map(item => item.op);
     const previousDelta = readCharTagFloorDelta(message);
+    const previousWardrobeDelta = readWardrobeFloorDelta(message);
+    const nextWardrobeDelta = slot
+      ? null
+      : makeWardrobeFloorDelta(plan.wardrobe, swipeId ?? 0);
 
     // @占位符按正文位置替换：变化前图片用旧档，变化位置及之后用新档。
     const unknownNames = new Set<string>();
@@ -621,8 +630,14 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       toastr.info('模型没有给出新的提示词，本张保持原样', '柏宝绘');
       return;
     }
-    // 没有图片、没有角色变化、也没有旧楼层变化要清理时,保持原来的无写入早退。
-    if (!plan.images.length && !floorOps.length && !previousDelta) {
+    // 没有图片、没有角色变化、没有楼末衣着快照、也没有旧楼层增量要清理时,保持原来的无写入早退。
+    if (
+      !plan.images.length &&
+      !floorOps.length &&
+      !previousDelta &&
+      !nextWardrobeDelta &&
+      !previousWardrobeDelta
+    ) {
       if (opts.manual) toastr.info('模型认为本楼没有值得插图的画面', '柏宝绘');
       else console.debug(`[柏宝绘] 第 ${floor} 楼无需插图`);
       return;
@@ -654,6 +669,13 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       key: BBI_CHAR_EXTRA_KEY,
       value: makeCharTagFloorDelta(floorOps, swipeId ?? 0),
     };
+    const wardrobeDelta: MessageExtraUpdate | null =
+      nextWardrobeDelta || previousWardrobeDelta
+        ? { key: BBI_WARDROBE_EXTRA_KEY, value: nextWardrobeDelta ?? undefined }
+        : null;
+    const baseExtraUpdates: MessageExtraUpdate[] = wardrobeDelta
+      ? [charDelta, wardrobeDelta]
+      : [charDelta];
     const result = await applyMessageText(
       floor,
       currentText => {
@@ -715,7 +737,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         ? undefined
         : focusGroups
           ? currentMessage => {
-              const updates = [charDelta];
+              const updates = [...baseExtraUpdates];
               const store = readStore(currentMessage);
               const injection = focusState.injection;
               if (store && injection) {
@@ -724,7 +746,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
               }
               return updates;
             }
-          : charDelta,
+          : () => baseExtraUpdates,
     );
     if (result === 'saved') {
       if (slot) {

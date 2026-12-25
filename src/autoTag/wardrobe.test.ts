@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { buildRecentWardrobeBlock, extractRecentWardrobes } from '@/autoTag/wardrobe';
+import {
+  BBI_WARDROBE_EXTRA_KEY,
+  WARDROBE_META_OVERRIDE_KEY,
+  buildRecentWardrobeBlock,
+  extractRecentWardrobes,
+  makeWardrobeFloorDelta,
+  wardrobeStateBeforeFloor,
+} from '@/autoTag/wardrobe';
 import type { STMessage } from '@/st/context';
 
-function aiMsg(mes: string): STMessage {
-  return { name: 'Char', is_user: false, is_system: false, mes };
+function aiMsg(mes: string, extra?: Record<string, unknown>, swipe_id = 0): STMessage {
+  return { name: 'Char', is_user: false, is_system: false, mes, extra, swipe_id };
 }
 
 function userMsg(mes: string): STMessage {
@@ -14,8 +21,80 @@ function imgTag(base: string, characters: Array<{ name: string; tag: string; nl?
   return `<bbi_image>${base}<characters>${JSON.stringify(characters)}</characters><size>portrait</size></bbi_image>`;
 }
 
-describe('cross-floor wardrobe ledger', () => {
-  it('merges earlier full-body legwear/footwear with later upper-body shots without losing outfit fingerprint', () => {
+describe('per-floor wardrobe state store & legacy fallback', () => {
+  it('persists and replays floor-end wardrobe across imageless floors and respects swipe_id', () => {
+    const floor1Extra = {
+      [BBI_WARDROBE_EXTRA_KEY]: makeWardrobeFloorDelta(
+        {
+          陈都灵: 'white collared short-sleeve shirt, dark necktie, dark pleated skirt, black pantyhose, brown loafers',
+          陆辰东: 'short black hair, forehead scar; dark jacket, dark t-shirt, dark pants',
+        },
+        0,
+      ),
+    };
+    // Imageless floor 3: she removed shoes and changed into silk pajamas!
+    const floor3Extra = {
+      [BBI_WARDROBE_EXTRA_KEY]: makeWardrobeFloorDelta(
+        {
+          陈都灵: 'pale pink satin pajama shirt, matching pajama pants, barefoot [sleep/home]',
+        },
+        0,
+      ),
+    };
+    // Floor 5 has a stale delta from swipe 1 while active swipe is 0 -> must be ignored!
+    const floor5WrongSwipe = {
+      [BBI_WARDROBE_EXTRA_KEY]: makeWardrobeFloorDelta(
+        {
+          陈都灵: 'red evening gown',
+        },
+        1,
+      ),
+    };
+
+    const chat: STMessage[] = [
+      userMsg('开场'),
+      aiMsg('第1楼', floor1Extra, 0),
+      userMsg('继续'),
+      aiMsg('第3楼无图换睡衣', floor3Extra, 0),
+      userMsg('继续'),
+      aiMsg('第5楼滑楼', floor5WrongSwipe, 0),
+      userMsg('次日'),
+      aiMsg('第7楼目标'),
+    ];
+
+    const entries = wardrobeStateBeforeFloor(chat, 7);
+    const byName = Object.fromEntries(entries.map(e => [e.name, e]));
+    expect(byName['陈都灵']?.outfit).toBe('pale pink satin pajama shirt, matching pajama pants, barefoot [sleep/home]');
+    expect(byName['陈都灵']?.floor).toBe(3);
+    expect(byName['陈都灵']?.source).toBe('floor');
+    expect(byName['陆辰东']?.outfit).toContain('forehead scar');
+    expect(byName['陆辰东']?.floor).toBe(1);
+
+    const block = buildRecentWardrobeBlock(chat, 7);
+    expect(block).toContain('【角色当前衣着与状态库】');
+    expect(block).toContain('跨日或明显换场不兼容');
+    expect(block).toContain('陈都灵（第3楼楼末）：pale pink satin pajama shirt');
+    expect(block).toContain('陆辰东（第1楼楼末）：short black hair, forehead scar');
+  });
+
+  it('manual chatMetadata override supersedes floor state without modifying messages', () => {
+    const chat: STMessage[] = [
+      aiMsg('第0楼', {
+        [BBI_WARDROBE_EXTRA_KEY]: makeWardrobeFloorDelta({ 林雪: 'white bathrobe, barefoot' }, 0),
+      }),
+      aiMsg('目标楼'),
+    ];
+    const meta = {
+      [WARDROBE_META_OVERRIDE_KEY]: {
+        林雪: 'charcoal cropped blazer, ivory silk blouse, black pencil skirt, black pumps',
+      },
+    };
+    const entries = wardrobeStateBeforeFloor(chat, 1, meta);
+    expect(entries[0].source).toBe('manual');
+    expect(entries[0].outfit).toContain('charcoal cropped blazer');
+  });
+
+  it('falls back to extracting recent <bbi_image> layers for legacy chats without floor deltas', () => {
     const chat: STMessage[] = [
       userMsg('开场'),
       aiMsg(
@@ -27,8 +106,6 @@ describe('cross-floor wardrobe ledger', () => {
         ])}`,
       ),
       userMsg('继续'),
-      aiMsg('纯对话楼层，没有配图。'),
-      userMsg('继续'),
       aiMsg(
         `近景。\n${imgTag('1girl, pov, upper body, classroom', [
           {
@@ -37,72 +114,15 @@ describe('cross-floor wardrobe ledger', () => {
           },
         ])}`,
       ),
-      userMsg('下一楼'),
       aiMsg('目标楼层'),
     ];
 
-    const snaps = extractRecentWardrobes(chat, 7);
+    const snaps = extractRecentWardrobes(chat, 4);
     expect(snaps).toHaveLength(1);
-    const snap = snaps[0];
-    expect(snap.name).toBe('陈都灵');
-    expect(snap.lastFloor).toBe(5);
-    expect(snap.layers.top?.tags).toContain('white collared short-sleeve shirt');
-    expect(snap.layers.bottom?.floor).toBe(1);
-    expect(snap.layers.bottom?.tags).toContain('dark pleated skirt');
-    expect(snap.layers.legwear?.tags).toContain('black pantyhose');
-    expect(snap.layers.footwear?.tags).toContain('brown loafers');
-
-    const block = buildRecentWardrobeBlock(chat, 7);
-    expect(block).toContain('【近期已穿衣着参考】');
-    expect(block).toContain('陈都灵（最近可见第5楼）');
+    const block = buildRecentWardrobeBlock(chat, 4);
+    expect(block).toContain('陈都灵（第3楼旧图延续）');
     expect(block).toContain('white collared short-sleeve shirt');
-    expect(block).toContain('[第1楼未拍到部位延续]');
-    expect(block).toContain('dark pleated skirt');
-    expect(block).toContain('black pantyhose');
-    expect(block).toContain('brown loafers');
-    // Must not leak permanent hair/eyes or poses into garment block
+    expect(block).toContain('[第1楼未拍到部位延续] dark pleated skirt, black pantyhose, brown loafers');
     expect(block).not.toContain('black hair');
-    expect(block).not.toContain('closed eyes');
-    expect(block).not.toContain('standing');
-  });
-
-  it('tracks recurring male stable appearance traits and drops old separates when switching to a dress', () => {
-    const chat: STMessage[] = [
-      aiMsg(
-        imgTag('1girl, 1boy, full body', [
-          {
-            name: '陈都灵',
-            tag: 'girl, black hair, white collared shirt, dark pleated skirt',
-          },
-          {
-            name: '陆辰东',
-            tag: 'boy, short black hair, forehead scar, black eyes, dark jacket, dark pants, standing',
-          },
-        ]),
-      ),
-      aiMsg(
-        imgTag('1girl, pov, cowboy shot', [
-          {
-            name: '陈都灵',
-            tag: 'girl, black hair, off-white sleeveless dress, pearl earrings, looking at viewer',
-          },
-        ]),
-      ),
-      aiMsg('目标楼'),
-    ];
-
-    const block = buildRecentWardrobeBlock(chat, 2);
-    expect(block).toContain('off-white sleeveless dress');
-    // Switched to dress -> old shirt/skirt should be cleared
-    expect(block).not.toContain('dark pleated skirt');
-    expect(block).not.toContain('white collared shirt');
-    // Male recurring stable traits preserved
-    expect(block).toContain('陆辰东（男角稳定特征：short black hair, forehead scar；最近可见第0楼）');
-    expect(block).toContain('dark jacket, dark pants');
-  });
-
-  it('returns empty string when no prior image tags exist', () => {
-    const chat: STMessage[] = [userMsg('hi'), aiMsg('hello'), aiMsg('target')];
-    expect(buildRecentWardrobeBlock(chat, 2)).toBe('');
   });
 });

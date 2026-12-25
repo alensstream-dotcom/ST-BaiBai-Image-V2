@@ -38,6 +38,8 @@ export interface ImagePlan {
   images: ImageInsertion[];
   /** AI 报告的角色库变更(建档/字段更新);调用方负责落库。 */
   changes: CharChange[];
+  /** AI 报告的本楼末尾角色衣着与动态状态快照（按楼持久化，不污染永久外貌库）。 */
+  wardrobe?: Record<string, string>;
 }
 
 /** AI 输出的单条角色变更(宽松形状;解析后字段全部合法才保留)。 */
@@ -222,10 +224,28 @@ export function parseImagePlan(
     );
   }
 
+  const wardrobe = parseWardrobe(parsed.wardrobe);
   return {
     images: limitedImages,
     changes: parseChanges(parsed.changes, positions),
+    ...(wardrobe ? { wardrobe } : {}),
   };
+}
+
+function parseWardrobe(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const name = k.trim();
+    if (!name || typeof v !== 'string') continue;
+    const text = v.trim().replace(/[\r\n]+/g, ' ').slice(0, 320);
+    if (!text || FORBIDDEN_SUBTAG.test(text)) continue;
+    out[name] = text;
+    count += 1;
+    if (count >= 32) break;
+  }
+  return count > 0 ? out : undefined;
 }
 
 /**

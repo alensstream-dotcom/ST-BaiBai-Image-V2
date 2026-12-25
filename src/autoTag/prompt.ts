@@ -285,7 +285,13 @@ export async function buildAutoTagMessages(
   if (nlOn && !naiCharPromptsOn) sampleImage.nl = sampleNl;
   if (negativeOn) sampleImage.negative = 'extra people, duplicate character';
   sampleImage.size = profile.lockedSize ?? 'portrait';
-  const outputShape = JSON.stringify({ images: [sampleImage], changes: [] });
+  const outputShape = naiCharPromptsOn
+    ? JSON.stringify({
+        images: [sampleImage],
+        changes: [],
+        wardrobe: { 小雪: 'white collared dress' },
+      })
+    : JSON.stringify({ images: [sampleImage], changes: [] });
   // NAI 两种写法共用的尾段:角色块的取舍与 Base / 角色的分工不随自然语言开关变
   const naiCharacterRuleTail =
     'This includes visible characters who have no library profile: a one-off unnamed individual gets a Character Prompt too, keyed by the term the story uses for them. Anonymous crowds visible in the frame remain in Base. Character tag uses girl/boy without a numeric count and contains that character appearance, outfit, and action. Do not include quality tags, negative tags, or XML.';
@@ -493,7 +499,7 @@ ${comicSizeRule}
   const libraryBlock = library?.trim() || `【角色固定外貌库】[system-maintained; currently empty]\n（当前为空，没有任何角色已建档。世界书、角色卡、柏宝书和正文只提供建档依据；未列在本区块中的正式角色必须通过 field:"new" 建档。）`;
   const wardrobeBlock =
     naiCharPromptsOn && !profile.comic
-      ? buildRecentWardrobeBlock(context.chat, targetFloor)
+      ? buildRecentWardrobeBlock(context.chat, targetFloor, context.chatMetadata)
       : '';
   const wardrobeSegment = wardrobeBlock ? `${wardrobeBlock}\n\n` : '';
   const taskBlock = taskNote?.trim() ? `${taskNote.trim()}\n\n` : '';

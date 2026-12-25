@@ -1122,7 +1122,7 @@ describe('NAI「生成自然语言」开关与渠道画幅锁', () => {
       const contract = pick(await buildAutoTagMessages(context(), 1, options(), null), CONTRACT_MARK);
       expect(contract).toContain('锁定为横图，每张图都填 "landscape"');
       expect(contract).toContain('判据本次不适用');
-      expect(contract).toContain('"size":"landscape"}],"changes":[]}');
+      expect(contract).toContain('"size":"landscape"}],"changes":[]');
       expect(contract).not.toContain('拿不准就填 "portrait"');
     } finally {
       state.restore();

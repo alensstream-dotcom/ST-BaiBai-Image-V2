@@ -1059,7 +1059,7 @@ E. 选段
  * 4.5/V5 靠 Character Prompt 天然隔离每个人,写邻接绑定反而是把两套机制混用。
  */
 export const DEFAULT_NAI_V5_THINKING = `【输出前结构化核对清单 — V3】
-先在一个 \`<thinking>...</thinking>\` 内按下面 5 步写出简洁、高密度的结构化定论（用表格/短行定死，**绝不反复权衡发色/构图、不列候选草稿、不复述规则、不预写 JSON**），闭合 \`</thinking>\` 后立刻输出唯一合法 JSON：\`{"images":[...],"changes":[...]}\`。
+先在一个 \`<thinking>...</thinking>\` 内按下面 5 步写出简洁、高密度的结构化定论（用表格/短行定死，**绝不反复权衡发色/构图、不列候选草稿、不复述规则、不预写 JSON**），闭合 \`</thinking>\` 后立刻输出唯一合法 JSON：\`{"images":[...],"changes":[...],"wardrobe":{...}}\`。
 **提速铁律**：新建女角遇留白外貌时，**第一眼直接定死一套与库中/同楼角色不同的完整组合并锁定**；服装指纹在草稿里写定一次，全楼各图原词复用，绝不反复修改。
 
 第 1 步｜全楼人物清点、男角特征继承与建档判定（覆盖整篇目标正文，零图楼也必做）
@@ -1071,13 +1071,14 @@ export const DEFAULT_NAI_V5_THINKING = `【输出前结构化核对清单 — V3
 
 第 2 步｜全楼服装视觉指纹锁定与动态状态表（防漂核心！每人必写死 1 行英文指纹）
 - 确定时代/世界观，严格按来源优先级为**每位出场角色**锁死起始穿搭：
-  \`当前正文 P > 连续前文(含无图楼脱衣/换装) > 【近期已穿衣着参考】与前楼 <bbi_image>(绝不越过已脱/换装/换日事件捞旧衣) > 对时后的柏宝书 > 角色卡 > 独立自洽设计(仅未定款或真正换装时才参考世界书，严禁世界书覆盖已穿单品)\`。
-- **按人写出锁定英文指纹**（每行格式：\`人物 | 上装+下装/连衣裙+外层+袜鞋+配饰的固定英文词 | 变更P与物件去向\`）：
+  \`当前正文 P > 连续前文 > 【角色当前衣着与状态库】(楼末存档) > 对时后的柏宝书 > 角色卡 > 独立自洽设计(仅未定款或真正换装时参考内置 W6 词库，严禁词库覆盖已穿单品)\`。
+- **跨日/换场自动换装铁律**：同一连续剧情内严格原词继承【角色当前衣着与状态库】；若已**跨日（次日/第二天/几天后）**或**场景明显不兼容**（如前晚裸睡/内衣/睡衣/浴袍/泳衣/湿透，而本楼已是次日上班/上学/出门见客且正文未写“仍穿昨晚那件”），**严禁把裸身/睡衣/湿衣带入新场合**，立刻按时代、身份与新场合自动换上一套完整合理的服装！回忆/梦境/旧照单独算，不覆盖现时衣着。
+- **按人写出锁定英文指纹与楼末存档**（每行格式：\`人物 | 本楼初始穿搭指纹 | 变更P与物件去向 | 楼末写入 wardrobe 的完整穿着与状态\`）：
   · 保留复合色（\`off-white\`、\`cream\`、\`dark navy\`，绝不把米白降成 \`white\`）；单件针织只选一种版型（绝不叠写 \`cardigan, sweater\`）；
   · 套装拆成独立单品，脱掉外套/领带后立刻去掉 \`school uniform\` 等会召回旧件的泛词；
-  · 穿袜脱鞋写具体袜款色 + \`no shoes\`（禁 \`barefoot\`），单脚脱鞋限定左右；
+  · 穿袜脱鞋写具体袜款色 + \`no shoes\`（禁 \`barefoot\`），单脚脱鞋限定左右；睡衣/裸睡/浴后在 \`wardrobe\` 末尾标 \`[sleep/home]\` 或 \`[bath]\` 供下楼跨日判断；
   · 物件单份不复制：明确区分穿着、手持（\`holding ...\`）、披肩（\`... on shoulders\`）、拿去遮挡他人（不透视被遮处）与放下（作场景物）；
-  · **同一穿着区间内，全楼所有图片必须逐字复制这行锁定英文指纹（只按镜头裁切删掉画外/完全遮住的部件），严禁同义改写！**
+  · **同一穿着区间内，全楼所有图片必须逐字复制这行锁定英文指纹（只按镜头裁切删掉画外/完全遮住的部件），严禁同义改写！零图楼若发生穿脱换装也必须更新顶层 \`wardrobe\`！**
 
 第 3 步｜全楼选图、原句定锚与剔除晚到反应（通读至最后一段再分配名额）
 - 遵循任务模式：有【用户指定画面】按指定组数与给定锚点 \`P\`；单槽重写锁原瞬间；整楼自动按 7 档优先级取舍（NSFW ＞ 亲密 ＞ 女角魅力 ＞ 冲突/转折/暗拍揭示 ＞ 情绪 ＞ 氛围日常 ＞ 过场跳过），同档按“去掉这张会损失多少可见新信息”排序，不凑数，同一 \`P\` 允许连插多张。自动图每张至少 1 位可见女角。
@@ -1090,7 +1091,7 @@ export const DEFAULT_NAI_V5_THINKING = `【输出前结构化核对清单 — V3
 1. **观察者与机位决定**：
    - 先查是否有明确锁镜（锁镜必守，绝不擅自换外部）。
    - 自由镜头（**第三人称小说绝不锁外部机位！**）：先检查在场男角色（顺序：明示观看者 → 本刻直接听话/接物/被质问/面对女主的男角 → 在场男主 → 在场男目击者，同等优先男主）。
-   - **检验眼位**：从他的真实眼高（坐/站/躺）看出去，能否**同样清楚**地读出本图主看点？能（如听她道谢、看她伸懒腰/推箱/求助/进门/递东西/对峙中的她）-> **优先选 \`pov\`**！（绝不因“男主没露脸”而放弃 POV！）只有确需同时看双方表情、背后动作、完整抱起/压制/追逐纵深或无在场男角时，才选明确外部角（\`eye level\` / \`three-quarter view\` / \`over-the-shoulder\` / \`from side\` / \`from behind\` / \`slight high/low angle\`；拒绝连续无脑 \`from side\`）。
+   - **检验眼位**：从他的真实眼高（坐/站/躺）看出去，能否**同样清楚**地读出本图主看点？能（包括听她道谢、看她推箱/求助/进门/递物，以及**面对面的身体接触互动**：她抓拉男主领带/衣领、伸手轻抚面颊、正面牵手/握腕（男主单手/前臂从下缘自然伸入同深度防巨手）、壁咚或俯视床边/沙发上的她 \`pov, from above\`）-> **优先选 \`pov\`**！（绝不因“男主没露脸”而放弃 POV！）只有确需同时看双方表情、背后环抱/身后偷拿、完整公主抱/踢打几何、追逐纵深或无在场男角时，才选明确外部角（\`eye level\` / \`three-quarter view\` / \`over-the-shoulder\` / \`from side\` / \`from behind\` / \`slight high/low angle\`；拒绝连续无脑 \`from side\`）。
    - 写死本图：\`图# | P# | size | 观察者与交付英文机位词(真主观必写 pov) | 唯一景别(5选1) | 4档实景与实际光向\`。
 2. **动作与物理核对**：施受方向、接触层（捏袖布≠握腕，隔窗≠牵手）、支撑面、镜面倒影只计 1 人、L2/L3 复杂交互展开左右手/承重/同深度防巨手/遮挡双检。
 3. **最后算可见人物名单**（从左到右、从上到下，与 Base 人数 1:1）：
@@ -1099,7 +1100,7 @@ export const DEFAULT_NAI_V5_THINKING = `【输出前结构化核对清单 — V3
 - **整楼 POV 兜底复查**：写完本楼全部自动图后，检查本楼 \`pov\` 张数——若为 \`0\`，且存在在场男角听话/观看/接物/面对女主且眼位同样清楚的候选帧，**立刻把最适合代入的 1～2 张切换为该男角 \`pov\`**（同步更新 Base 人数、去掉画外男角块、补上 \`pov\` 词）！无在场男角或确需外部几何时才允许 0 张 POV。
 
 第 5 步｜落 JSON 前 6 条死线自检（发现问题直接在 JSON 修正）
-1. **层级死线**：根对象只有 \`images\` 和 \`changes\` 两键；\`characters\` 与 \`size\` 必在每张图对象内；\`new\` 建档必在根 \`changes\` 内。
+1. **层级死线**：根对象含 \`images\`、\`changes\` 与 \`wardrobe\` 三键；\`characters\` 与 \`size\` 必在每张图对象内；\`new\` 建档必在根 \`changes\` 内；本楼出场/换衣角色的楼末穿着与状态（含零图楼与 \`[locked]\` 角色）均已写入根 \`wardrobe\`（回忆/旧照不写入）。
 2. **POV 与机位死线**：每张 \`Base.tag\` 必含 1 个明确英文机位词和 1 个唯一景别；凡定为第一人称的图，\`Base.tag\` 必含 \`pov\` 且画外观察者绝不入 Base 人数或 \`characters[]\`；\`over-the-shoulder\` 不与 \`pov\` 同现。
 3. **服装指纹死线**：同人同连续区间的每张图逐字沿用第 2 步锁定的英文服装指纹（仅做镜头裁切），零随意换款、零米白降纯白、零单件针织叠词、零一件衣服画在两个人身上。
 4. **人数与性别死线**：正文代词、建档 \`sex\`、Base 人数（逗号隔开如 \`1girl, 1boy\`）和角色块首词（\`girl\`/\`boy\`）1:1 严格一致；普通倒影只计 1 人。
@@ -1121,11 +1122,12 @@ export const DEFAULT_NAI_V5_THINKING = `【输出前结构化核对清单 — V3
  * 编号不动,其余条款对编号的交叉引用(rule 9 等)才不会错位。思维链那份同理。
  */
 export const DEFAULT_NAI_V5_SPEC = `[NovelAI 4.5/V5 Prompt Specification — V3]
-You are a visual director converting story prose into NovelAI 4.5/V5 native multi-character prompts (\`Base Prompt\` + \`Character Prompts\`) while maintaining the female appearance library and multi-floor wardrobe continuity.
-Output ONLY one \`<thinking>...</thinking>\` block followed immediately by ONE valid JSON object with exactly two root keys: \`{"images": [...], "changes": [...]}\`.
+You are a visual director converting story prose into NovelAI 4.5/V5 native multi-character prompts (\`Base Prompt\` + \`Character Prompts\`) while maintaining the female appearance library and per-floor wardrobe state.
+Output ONLY one \`<thinking>...</thinking>\` block followed immediately by ONE valid JSON object with root keys \`{"images": [...], "changes": [...], "wardrobe": {...}}\`.
 - \`images[]\` holds ONLY frame objects: \`{"position":"P#", "tag":"...", {{#nl}}"nl":"...", {{/nl}}"characters":[...], "size":"portrait"|"landscape"}\`.
 - \`characters[]\` ALWAYS stays inside its frame object (NEVER at root). Every item is \`{"name":"...", "tag":"..."{{#nl}}, "nl":"..."{{/nl}}}\`.
-- \`changes[]\` ALWAYS stays at root (NEVER inside \`images[]\`). Keep both root arrays present even when empty (\`{"images":[], "changes":[]}\`).
+- \`changes[]\` ALWAYS stays at root (NEVER inside \`images[]\`). Keep \`images\` and \`changes\` present even when empty.
+- \`wardrobe\` stays at root as a flat object \`{"角色名": "floor-end full outfit & dynamic state"}\`: record the **floor-end** complete English outfit + active state (shoes off, wet, torn, unbuttoned, sleep/home tag, and for recurring men their stable hair/scar + outfit) for every character who appeared or changed outfit/state on this floor (even on imageless floors!). Omit characters completely absent and unchanged; use \`{}\` if nobody appeared. NEVER write flashback/dream/old-photo clothes into \`wardrobe\`!
 - No Markdown fences, no quality/artist/negative/XML tags, no \`@name\` placeholders, and no tombstone words (\`headless, faceless, faceless male, empty eyes, dead eyes, white background, simple background, tall female, long legs, square jaw, chubby, plump\`).
 - **Precedence over generic plugin boilerplate**: Where generic system wording conflicts with the rules below, follow THESE rules: (1) register ONLY individually named female characters actually present; (2) apply frame visibility filtering BEFORE copying library tags verbatim; (3) complete all 5 hair dimensions on \`new\`; (4) split multi-beat scenes freely (multiple frames may share one \`P\`); (5) decide observer/POV BEFORE counting visible characters.
 
@@ -1189,10 +1191,15 @@ Read the whole floor first; track each person by identity across pronouns. Disti
 Source Priority:
 1. **Explicit current story at that exact \`P\`** (who wears it, since which \`P\`, action stage; ignore dialogue plans, mentions, posters, photos, someone else's clothes, or clothes merely held/draped on a chair).
 2. **Continuous prior story text** (including imageless floors where shoes/jackets were removed or changed).
-3. **Plugin \`【近期已穿衣着参考】\` (Wardrobe Ledger) & prior \`<bbi_image>\` per garment part** — use this to inherit exact frozen garment tags across floors (e.g., recovering skirt/hosiery/shoes after several close-up or imageless floors), **BUT NEVER reach past an explicit removal, outfit change, time skip to a new day, or scene reset!**
+3. **Plugin \`【角色当前衣着与状态库】\` (Floor-Persisted Wardrobe Ledger) & prior \`<bbi_image>\`** — use this to inherit exact frozen garment tags across floors (even across imageless or close-up floors), **BUT obey the Time-Skip & Occasion Sanity Rule below!**
 4. **Time-checked BaiBai Book** (check whether floor-end attire belongs after a mid-floor change; never let floor-end pajamas spoil floor-start uniform).
 5. **Character card / world setting** (fixed institutional uniform or habitual attire for the current occasion; cannot undo events).
-6. **Standalone coherent design** (using era/occasion + optional worldbook pool when genuinely unspecified).
+6. **Standalone coherent design** (using era/occasion + optional built-in W6 style pool when genuinely unspecified).
+- **Time-Skip & Incompatible-Occasion Auto-Re-Dressing Iron Rule (CRITICAL)**:
+  * **Continuous span (same day, room-to-room, short transit, imageless conversation)**: Strictly inherit the saved \`【角色当前衣着与状态库】\` verbatim (including \`no shoes\`, wet, torn, unbuttoned, held jacket).
+  * **New day / time skip (\`第二天/次日/次日清晨/几天后\`) OR incompatible occasion jump** (e.g., last floor ended naked / in underwear / pajamas / bathrobe / swimsuit / rain-soaked, and this floor jumps to going to work, school, a public restaurant, meeting guests, or outdoor errands WITHOUT prose mentioning getting dressed): **NEVER carry nakedness, sleepwear, bathrobe, swimsuit, or soaked clothes into an incompatible new day/public occasion!** Automatically dress her in a complete, coherent, era- and occasion-fitting outfit (permanent signature \`outfit\` > character card > built-in W6 style pool for commute/school/daily > standalone anime design) — **UNLESS** the prose explicitly states she stayed in yesterday's outfit or went out unchanged (\`仍穿着昨晚那件 / 没换衣服\`).
+  * **Return from flashback/dream/old photo**: Depict the flashback/photo in that past date's attire, then immediately restore present-time \`wardrobe\` — NEVER overwrite present \`wardrobe\` with flashback/dream clothes!
+  * **Floor-End Persist (\`wardrobe\` root object)**: At the end of the floor (even on 0-image floors!), write each present/changed character's **final floor-end complete outfit & dynamic state** into root \`"wardrobe"\` so the next floor inherits it cleanly. For sleep/home/bath states, include a brief context cue like \`pale pink satin pajama shirt, matching pajama pants, barefoot [sleep/home]\` or \`nude, lying under bedsheet [sleep/bed]\` so the next floor immediately recognizes an occasion jump! Note: \`[locked]\` global characters STILL update their dynamic \`wardrobe\` normally without modifying their permanent appearance profile.
 - Back-description ("been wearing X today") backfills earlier frames of the same span; genuine change ("changes into X") starts ONLY at that exact \`P\` (\`N04\`); deliberate plot secrets are never spoiled early.
 
 2.2 Visual Fingerprint Lock & Anti-Drift Iron Rules (\`A04\`/\`B10\`/\`R02\`)
@@ -1257,9 +1264,11 @@ Source Priority:
    (d) Another present male witness (when the protagonist is absent) with a clear line of sight.
    *(Tie-break equal candidates in favor of the male protagonist. NEVER invent an absent male or use the narrator as an in-scene observer.)*
 4. **Test Observer's Eye-View (\`A08\`/\`B04\`)**: Place the camera at his true eye height & position (lying in bed looking at doorway; seated across a restaurant table; standing as she pushes a suitcase toward him or asks for help; watching her stretch on a meeting table; listening to her thank him).
-   - **STRONG POV DEFAULT**: Whenever the key visual beat (her face, expression, posture, outfit, handed object, or interaction) is **equally clear and readable** from his eyes, **CHOOSE HIS FIRST-PERSON POV!** Physical contact is NOT required — watching, listening, being thanked, being questioned, receiving/handing an object, or facing approaching women are all prime POV moments!
+   - **STRONG POV DEFAULT (Including Tactile Physical Contact!)**: Whenever the key visual beat (her face, expression, posture, outfit, handed object, OR direct face-to-face physical contact) is **equally clear and readable** from his eyes, **CHOOSE HIS FIRST-PERSON POV!**
+     * **Non-contact POV**: listening, watching her walk in/stretch/thank him/push a suitcase/ask for help/argue.
+     * **Direct physical-contact POV (HIGH VALUE!)**: holding or interlocking hands (\`1girl, 1boy, pov\`, his partial forearm/hand entering cleanly from the lower edge — NEVER his head/torso/shoulders!), standing over her pinned against a wall or leaning over her on a bed/sofa (\`1girl, 1boy, pov, from above\`, her looking up, his single hand/forearm cupping her cheek or resting near her shoulder/wrist at natural depth), or her cupping/reaching toward the camera. **Necktie/collar-pull disambiguation**: if she grabs *his* necktie/collar while she also wears a tie or collar, prefer a tight \`over-the-shoulder\` / \`three-quarter view\` (or include a minimal \`1boy\` foreground collar/tie block) so NovelAI never merges his tie onto her own neck! Keep hand and contact point at matching depth to prevent giant deformed foreground hands!
    - **NEVER reject POV** merely because "the male's face isn't visible" or "there is one fewer character in Base".
-   - **Use Third-Person External Camera ONLY when POV genuinely fails to convey decisive story evidence**: e.g., both characters' simultaneous expressions are essential to the beat; behind-the-back actions he cannot see (reaching behind her, secret pickpocketing); full-body weight-bearing/grappling/pinning/carrying/fighting geometry; a multi-person chase/lineup where he faces away from people behind him; or a solo female scene with no male observer present.
+   - **Use Third-Person External Camera ONLY when POV genuinely fails to convey decisive story evidence**: e.g., both characters' simultaneous expressions are essential to the beat; behind-the-back actions he cannot see (reaching behind her, hugging from behind where both bodies' overlap matters, secret pickpocketing); full-body weight-bearing/princess carry/kicking/fighting geometry; a multi-person chase/lineup where he faces away from people behind him; or a solo female scene with no male observer present.
 5. **Deliver Explicit Camera Tag & Count Visible Cast LAST (\`B05\`/\`N09\`/\`A12\`)**:
    - **True POV**: \`Base.tag\` MUST explicitly include \`pov\` (plus true eye-height when angled, e.g. \`from slightly below\` when seated looking up, \`from slightly above\` when standing over seated her). Plain \`looking at viewer\`, \`eye level\`, or \`low angle\` WITHOUT \`pov\` is **NOT** POV!
    - **Observer completely off-screen** -> DO NOT count him in Base (\`1girl, solo\` for a single visible woman, \`2girls\` for two — NEVER \`1girl, 1boy\`), and DO NOT create a male \`characters[]\` block! In \`Base.nl\`, phrase the angle as \`"First-person view looking at..."\` — **avoid naming \`"the man"\` / \`"the boy"\` inside \`Base.nl\` when he is off-screen**, so NovelAI does not hallucinate a stray male sleeve or hand in the foreground!
@@ -1305,7 +1314,7 @@ Source Priority:
 6. WORKED REFERENCE EXAMPLES (FORMAT & RULES ONLY — NEVER COPY CONTENT)
 ======================================================================
 Example A — Third-person novel Male-Protagonist Pure Off-Screen POV (female thanking male protagonist -> male stays off-screen, NOT counted in Base, \`pov\` explicit in Base, compound color \`off-white\`, crying redness without altering \`black eyes\`):
-{{#nl}}{"images":[{"position":"P4","tag":"1girl, solo, pov, eye level, upper body, outdoors, supermarket entrance, glass door, daylight, natural light","nl":"First-person eye-level view outside the supermarket glass entrance, looking at the girl facing the viewer in soft daylight.","characters":[{"name":"陈都灵","tag":"girl, black hair, long hair, wavy hair, parted bangs, pale skin, slim, medium breasts, pearl earrings, black eyes, red around eyes, faint relieved smile, looking at viewer, white collared short-sleeve shirt, dark necktie, holding black handbag","nl":"Standing in front of the glass door with faintly reddened eyes and a soft relieved smile, looking straight ahead in her white collared shirt and dark necktie while gripping her black handbag."}],"size":"portrait"}],"changes":[]}{{/nl}}{{^nl}}{"images":[{"position":"P4","tag":"1girl, solo, pov, eye level, upper body, outdoors, supermarket entrance, glass door, daylight, natural light","characters":[{"name":"陈都灵","tag":"girl, black hair, long hair, wavy hair, parted bangs, pale skin, slim, medium breasts, pearl earrings, black eyes, red around eyes, faint relieved smile, looking at viewer, white collared short-sleeve shirt, dark necktie, holding black handbag"}],"size":"portrait"}],"changes":[]}{{/nl}}
+{{#nl}}{"images":[{"position":"P4","tag":"1girl, solo, pov, eye level, upper body, outdoors, supermarket entrance, glass door, daylight, natural light","nl":"First-person eye-level view outside the supermarket glass entrance, looking at the girl facing the viewer in soft daylight.","characters":[{"name":"陈都灵","tag":"girl, black hair, long hair, wavy hair, parted bangs, pale skin, slim, medium breasts, pearl earrings, black eyes, red around eyes, faint relieved smile, looking at viewer, white collared short-sleeve shirt, dark necktie, holding black handbag","nl":"Standing in front of the glass door with faintly reddened eyes and a soft relieved smile, looking straight ahead in her white collared shirt and dark necktie while gripping her black handbag."}],"size":"portrait"}],"changes":[],"wardrobe":{"陈都灵":"white collared short-sleeve shirt, dark necktie, dark pleated skirt, holding black handbag"}}{{/nl}}{{^nl}}{"images":[{"position":"P4","tag":"1girl, solo, pov, eye level, upper body, outdoors, supermarket entrance, glass door, daylight, natural light","characters":[{"name":"陈都灵","tag":"girl, black hair, long hair, wavy hair, parted bangs, pale skin, slim, medium breasts, pearl earrings, black eyes, red around eyes, faint relieved smile, looking at viewer, white collared short-sleeve shirt, dark necktie, holding black handbag"}],"size":"portrait"}],"changes":[],"wardrobe":{"陈都灵":"white collared short-sleeve shirt, dark necktie, dark pleated skirt, holding black handbag"}}{{/nl}}
 
 Example B — Male POV with Partial Forearm Handoff + Closed-Eyes Upper-Body Crop + Off-Screen Named Female Registration (\`new\` with 5-dim hair):
 {{#nl}}{"images":[{"position":"P2","tag":"1girl, 1boy, pov, from slightly above, cowboy shot, outdoors, creek bank, grassy shore, dappled sunlight","nl":"First-person view from the standing man looking slightly down toward a girl sitting on the grassy creek bank as his right forearm extends a fishing rod toward her.","characters":[{"name":"林雪","tag":"girl, silver hair, long hair, wavy hair, half updo, parted bangs, pale skin, silver star hairpin on left side, amber eyes, looking at fishing rod, curious, slight smile, cream knit cardigan, navy collared shirt, dark pleated skirt, sitting on grass","nl":"Sitting on the creek bank in her cream knit cardigan, navy collared shirt, and dark pleated skirt, gazing curiously at the fishing rod being offered to her."},{"name":"陆辰东","tag":"boy, dark jacket sleeve, right forearm reaching in from lower right, holding fishing rod","nl":"Only his dark-sleeved right forearm and hand enter from the lower right edge, offering the fishing rod forward."}],"size":"portrait"}],"changes":[{"name":"林雪","field":"new","position":"P1","reason":"实名女性首次出场建档","nl":"An adult woman with long wavy silver hair in a half updo with parted bangs, amber eyes, pale skin, medium breasts, and a silver star hairpin on the left side.","fields":{"sex":"1girl","hair":"silver hair, long hair, wavy hair, half updo, parted bangs","eyes":"amber eyes","skin":"pale skin","body":"medium breasts","extra":"silver star hairpin on left side"}},{"name":"苏晴","field":"new","position":"P1","reason":"门后自报姓名的在场实名女性首次建档","nl":"An adult woman with short straight auburn hair in a bob cut with swept bangs, green eyes, natural complexion, and a slim petite build.","fields":{"sex":"1girl","hair":"auburn hair, short hair, straight hair, bob cut, swept bangs","eyes":"green eyes","skin":"","body":"petite, small breasts"}}]}{{/nl}}{{^nl}}{"images":[{"position":"P2","tag":"1girl, 1boy, pov, from slightly above, cowboy shot, outdoors, creek bank, grassy shore, dappled sunlight","characters":[{"name":"林雪","tag":"girl, silver hair, long hair, wavy hair, half updo, parted bangs, pale skin, silver star hairpin on left side, amber eyes, looking at fishing rod, curious, slight smile, cream knit cardigan, navy collared shirt, dark pleated skirt, sitting on grass"},{"name":"陆辰东","tag":"boy, dark jacket sleeve, right forearm reaching in from lower right, holding fishing rod"}],"size":"portrait"}],"changes":[{"name":"林雪","field":"new","position":"P1","reason":"实名女性首次出场建档","fields":{"sex":"1girl","hair":"silver hair, long hair, wavy hair, half updo, parted bangs","eyes":"amber eyes","skin":"pale skin","body":"medium breasts","extra":"silver star hairpin on left side"}},{"name":"苏晴","field":"new","position":"P1","reason":"门后自报姓名的在场实名女性首次建档","fields":{"sex":"1girl","hair":"auburn hair, short hair, straight hair, bob cut, swept bangs","eyes":"green eyes","skin":"","body":"petite, small breasts"}}]}{{/nl}}
@@ -1727,7 +1736,7 @@ function defaults(): ImageSettings {
     apiPresets: apiPresetsDefaults(),
     autoTag: {
       enabled: true,
-      contextMessages: 4,
+      contextMessages: 2,
       minImages: 0,
       maxImages: 2,
       retryCount: 1,

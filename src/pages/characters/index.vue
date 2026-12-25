@@ -7,6 +7,12 @@ import ModalMask from '@/components/ModalMask.vue';
 import NaiPreciseRefPanel, { type CardAvatarSlot } from '@/pages/backend/panels/NaiPreciseRefPanel.vue';
 import { generateCharTags } from '@/autoTag/charAnchors';
 import { readBookMemory } from '@/autoTag/bookMemory';
+import {
+  currentChatWardrobeEntries,
+  removeManualWardrobeOverride,
+  setManualWardrobeOverride,
+  type ActiveWardrobeEntry,
+} from '@/autoTag/wardrobe';
 import { naiPreciseRefCaps } from '@/backends/nai';
 import { cardAvatarUrl } from '@/backends/preciseRefStore';
 import {
@@ -415,6 +421,56 @@ function confirmRollback() {
 function sourceLabel(entry: CharTagEntry): string {
   return entry.source === 'book' ? '柏宝书' : entry.source === 'ai' ? 'AI 维护' : '手动';
 }
+
+/* —— 当前聊天各角色楼末衣着与动态状态（不污染永久外貌库） —— */
+const wardrobeTick = ref(0);
+const wardrobeEntries = computed<ActiveWardrobeEntry[]>(() => {
+  // 依赖 charTagLib.entries 与手动刷新计数器，自动响应聊天切换与楼层写回
+  void charTagLib.entries.length;
+  void wardrobeTick.value;
+  return currentChatWardrobeEntries();
+});
+const wardrobeOpen = ref(true);
+const wardrobeDraft = ref<{ name: string; outfit: string; isNew: boolean; isManual: boolean } | null>(null);
+
+function openWardrobeEdit(item?: ActiveWardrobeEntry) {
+  if (item) {
+    wardrobeDraft.value = {
+      name: item.name,
+      outfit: item.outfit,
+      isNew: false,
+      isManual: item.source === 'manual',
+    };
+  } else {
+    wardrobeDraft.value = { name: '', outfit: '', isNew: true, isManual: false };
+  }
+}
+
+function saveWardrobeEdit() {
+  const d = wardrobeDraft.value;
+  if (!d) return;
+  const name = d.name.trim();
+  const outfit = d.outfit.trim();
+  if (!name || !outfit) {
+    toastr.warning('请填写角色名与英文衣着描述', '柏宝绘');
+    return;
+  }
+  if (setManualWardrobeOverride(name, outfit)) {
+    wardrobeTick.value += 1;
+    wardrobeDraft.value = null;
+    toastr.success(`已更新「${name}」的当前穿着（不修改永久外貌库）`, '柏宝绘');
+  }
+}
+
+function resetWardrobeManual() {
+  const d = wardrobeDraft.value;
+  if (!d) return;
+  if (removeManualWardrobeOverride(d.name)) {
+    wardrobeTick.value += 1;
+    wardrobeDraft.value = null;
+    toastr.info(`已清除「${d.name}」的手动覆盖，恢复按楼自动追踪`, '柏宝绘');
+  }
+}
 </script>
 
 <template>
@@ -616,6 +672,93 @@ function sourceLabel(entry: CharTagEntry): string {
         </div>
       </div>
     </div>
+
+    <!-- ===== 当前聊天衣着与动态状态（按楼追踪，独立于永久外貌库） ===== -->
+    <div class="bbi-char-section">
+      <div class="bbi-char-section-head">
+        <button
+          class="bbi-fold-head"
+          type="button"
+          :aria-expanded="wardrobeOpen"
+          @click="wardrobeOpen = !wardrobeOpen"
+        >
+          <Icon name="chevron" class="bbi-fold-caret" :class="{ 'is-collapsed': !wardrobeOpen }" />
+          <span class="bbi-field-label">当前衣着与状态（按楼追踪）</span>
+          <span v-if="wardrobeEntries.length" class="bbi-count">{{ wardrobeEntries.length }}</span>
+        </button>
+        <button class="bbi-add-mini" type="button" title="手动设定角色当前穿着" @click="openWardrobeEdit()">
+          <Icon name="plus" />
+        </button>
+      </div>
+      <div class="bbi-fold-wrap" :class="{ 'is-collapsed': !wardrobeOpen }">
+        <div class="bbi-fold-inner">
+          <p class="bbi-field-hint">
+            每楼末尾自动记录各角色最新穿着与状态（含脱鞋、湿衣、睡衣等），下一楼直接读取；跨日或上班/出门等新场合会自动换装，不污染永久外貌库。点卡片可手动修正。
+          </p>
+          <ul v-if="wardrobeEntries.length" class="bbi-char-grid">
+            <li v-for="item in wardrobeEntries" :key="item.name" class="bbi-char-card">
+              <button class="bbi-char-card-btn" type="button" @click="openWardrobeEdit(item)">
+                <span class="bbi-char-card-head">
+                  <span class="bbi-char-name">{{ item.name }}</span>
+                  <span class="bbi-char-pills">
+                    <span class="bbi-char-pill" :class="{ 'is-ai': item.source === 'floor', 'is-override': item.source === 'manual' }">
+                      {{ item.source === 'manual' ? '手动覆盖' : item.source === 'floor' ? `第${item.floor}楼末` : `第${item.floor}楼兜底` }}
+                    </span>
+                  </span>
+                </span>
+                <span class="bbi-char-raw">{{ item.outfit }}</span>
+              </button>
+            </li>
+          </ul>
+          <p v-else class="bbi-char-empty">
+            暂无当前衣着记录。生成一楼插图后会自动保存各角色楼末穿着，也可点右上角「+」手动指定。
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== 当前衣着编辑弹窗 ===== -->
+    <ModalMask :open="!!wardrobeDraft" @close="wardrobeDraft = null">
+      <div v-if="wardrobeDraft" class="bbi-modal bbi-char-modal" role="dialog" aria-modal="true" aria-label="编辑当前穿着">
+        <header class="bbi-modal-head">
+          <span class="bbi-modal-title">
+            {{ wardrobeDraft.isNew ? '设定当前穿着' : `当前穿着 · ${wardrobeDraft.name}` }}
+          </span>
+          <button class="bbi-icon-btn" type="button" title="关闭" @click="wardrobeDraft = null">
+            <Icon name="close" />
+          </button>
+        </header>
+        <div class="bbi-modal-body">
+          <label v-if="wardrobeDraft.isNew" class="bbi-modal-field">
+            <span class="bbi-field-label">角色名</span>
+            <input v-model="wardrobeDraft.name" class="bbi-input" type="text" placeholder="与正文/角色库一致的角色名" />
+          </label>
+          <label class="bbi-modal-field">
+            <span class="bbi-field-label">当前穿着与状态（英文 tag）</span>
+            <BbiTextarea
+              v-model="wardrobeDraft.outfit"
+              :rows="3"
+              placeholder="如 white collared short-sleeve shirt, dark pleated skirt, black pantyhose, no shoes"
+            />
+          </label>
+          <p class="bbi-field-hint">
+            仅影响当前聊天的服装延续，不会改动角色永久外貌库。
+          </p>
+        </div>
+        <footer class="bbi-modal-foot">
+          <button
+            v-if="wardrobeDraft.isManual"
+            class="bbi-btn bbi-btn-ghost"
+            type="button"
+            @click="resetWardrobeManual"
+          >
+            恢复自动追踪
+          </button>
+          <button class="bbi-btn bbi-btn-ghost" type="button" @click="wardrobeDraft = null">取消</button>
+          <button class="bbi-btn bbi-btn-primary" type="button" @click="saveWardrobeEdit">保存</button>
+        </footer>
+      </div>
+    </ModalMask>
 
     <!-- ===== 角色编辑弹窗 ===== -->
     <ModalMask :open="!!draft" @close="closeEntry">
