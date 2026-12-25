@@ -952,4 +952,24 @@ describe('2-person landscape weapon threat auto use_coords', () => {
     });
     expect(intimate.use_coords).toBe(false);
   });
+
+  it('omits verbose (>90 chars) per-character NL on both V4.5 and V5 multi-character shots while preserving concise anchors', () => {
+    const longNl = 'This is an overly verbose character prose paragraph repeating hair color, dress folds, shoes, and full scene lighting that dilutes artist style.';
+    for (const model of ['nai-diffusion-4-5-full', 'nai-diffusion-5-full'] as const) {
+      const s = nai({ model });
+      const params = buildNaiParameters(s, {
+        prompt: '2girls, classroom',
+        characters: [
+          { name: 'A', tag: 'girl, black hair', nl: longNl },
+          { name: 'B', tag: 'girl, blonde hair', nl: 'On the right, smiling.' },
+        ],
+        seed: 1,
+      });
+      const positive = params.v4_prompt as {
+        caption: { char_captions: Array<{ char_caption: string }> };
+      };
+      expect(positive.caption.char_captions[0].char_caption).toBe('girl, black hair');
+      expect(positive.caption.char_captions[1].char_caption).toBe('girl, blonde hair. On the right, smiling.');
+    }
+  });
 });

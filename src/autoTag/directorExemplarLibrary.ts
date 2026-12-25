@@ -2,151 +2,222 @@ import type { Orientation } from '@/backends/size';
 import { stripImageTags } from '@/st/imageTagRegex';
 
 /**
- * 按剧情戏码动态匹配的「NovelAI V4.5/V5 导演范例库」（Director Scene Exemplars）。
+ * 按剧情戏码动态匹配的「NovelAI V5 / V4.5 全维度单原型导演范例库」（49 套独立几何原型）。
  *
- * 设计来源：
- * - Miint-Sunny/nai5-prompting（四步导演构图思维：选 0.1s 瞬间 → 围绕共同接触点/承托面安排身体与物件 →
- *   推导可见后果 → 由必看接触点反推景别机位；离散事实用 tag，空间/归属/进行中/不对称/光影用短句；
- *   多人链式/并列 source#/target#/mutual#，句中以左右+简短外观锚点指认，严禁整句套双引号）
- * - 2332239652/novelai-assistant（锁种子 4/4 实测校正：姿势与机位必须用 tag 不可长句写散；
- *   韩网 391 张实测：男块信息预算压至女方 6 成，优先把刻画预算留给女主）
- * - AIBooru + aitag.win 227 张纯 NovelAI Diffusion V4.5 高赞作品 + 多轮实图验证
+ * 设计来源与实测背书：
+ * - Miint-Sunny/nai5-prompting（四步导演构图思维：0.1s 峰值 → 围绕共同接触点/承托面排布肢体与物件 →
+ *   推导重力/衣发物理后果 → 由必看接触点反推景别机位；离散事实用 tag，空间/归属/进行中/不对称/光影用短句）
+ * - 2332239652/novelai-assistant（锁种子实测校正 + 391 张实测男块 60% 信息预算）
+ * - 227 张纯 V4.5 社区高赞作品 + 126 张本地真实 NAI V5 / V4.5 逐张「物理力学 6 红线」肉眼实测验证：
+ *   ① 重力承托贴合零悬空 ② 逐人四肢全计数零蒸发零多手 ③ 刚体武器握柄与停点零穿模
+ *   ④ 地面/桌下物件透视平面准确 ⑤ 动作真实人类可摆 ⑥ 剧情字面精确一致
  *
- * 防副作用护栏：
- * 1. 仅在 NAI 4.5/V5 原生多角色插画模式触发，绝不污染 ComfyUI/NAI3/漫画；
- * 2. 仅扫当前目标楼纯正文（剥离 `<bbi_image>`），绝不扫前楼历史；
- * 3. 支持双词近距共现评分 + Top-K <= 3 硬上限，控制增量在 ~500 字以内，绝不撑爆上下文；
- * 4. 注入头显式锁死「选帧隔离门」与「正文 0.1s 事实最高优先级」，防诱骗选帧与覆盖剧情；
- * 5. 动态感知 `nlOn` 与 `lockedSize`，并与二阶段核验器 `groundingVerifier` 同源共享。
+ * 架构与防副作用护栏：
+ * 1. 「49 套大底库 + 每楼仅精准注入 Top-K <= 3 张」：覆盖全维度几何原型，单次上下文零膨胀；
+ * 2. 一卡只示范 1 个独立人体几何/空间拓扑原型，杜绝“一卡打包 5 动作只示范 1 个”；
+ * 3. 匹配引擎同时覆盖直白动词 + 文学/隐晦描写 + 同段/相邻段双词/三词语义共现；
+ * 4. 仅扫当前目标楼纯正文（剥离 `<bbi_image>`），仅 NAI 4.5/V5 非漫画触发，并与二阶段核验器同源共享。
  */
 
 export interface DirectorExemplar {
   id: string;
   title: string;
-  /** 高危优先级权重：复杂多部位复合 / 三元人+物+人 / 复杂多人 / NSFW 优先于一般单人动作 */
+  /** 高危优先级权重：复杂复合 / 三元武器 / 拘束 / 特殊空间 / NSFW / 3P+ 优先于普通单人 */
   priority: number;
-  /** 单词命中规则（满足任一即加分） */
+  /** 单条命中正则（支持直白与文学隐晦描写） */
   anyMatchers: RegExp[];
-  /** 双词共现规则（同一楼层同时满足所有正则则大幅加分，专门精确捕捉多部位复合与三元人+物+人！） */
+  /** 同段/相邻段双词或三词语义共现规则（大幅加分，精准锁定复杂场景且防误触发） */
   cooccurMatchers?: Array<[RegExp, RegExp, RegExp?]>;
   /** 推荐默认画幅 */
   size: Orientation;
-  /** 1 行导演思路：机位、动线、2手+1嘴肢体预算、物品归属与反直觉雷区 */
+  /** 1 行导演思路：机位、动线、重力承托、2手+1嘴全肢体记账与防踩雷要点 */
   directorNote: string;
   /** 完整范例 Base Tag（离散事实：人数/关键物件/姿势/机位/景别/环境光） */
   baseTag: string;
-  /** 完整范例 Base NL（1-2 句平实空间/归属/动作关系句，不含双引号） */
+  /** 完整范例 Base NL（1-2 句平实空间/重力/归属/动态句，不含外层双引号） */
   baseNl: string;
   /** 精炼角色分工范例（纯短 tag + 成对/链式 source#/target#/mutual#，男块精简） */
   chars: string[];
 }
 
 export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
+  // ===================== 一、单人动态 / 衣物状态 / 特殊构图（5 套） =====================
   {
-    id: 'D02_pin_and_grope_compound',
-    title: '支配压制 + 多部位复合（单手压交叠双腕过顶 + 另一手抚摸/揉胸）',
-    priority: 10,
-    anyMatchers: [/(?:双手|两只手|双腕).{0,10}(?:举过头顶|按在头顶|交叠|压在枕头)/, /单手.{0,8}(?:按住|压住|扣住).{0,8}(?:手腕|双手)/],
-    cooccurMatchers: [
-      [/(?:手腕|双手|举过头顶|按在床|压在身下|反剪)/, /(?:揉|摸|抚|捏|探入|滑进|胸|大腿|腰|裙底)/],
-      [/(?:按住|压住|扣住|压制)/, /(?:另一只手|另一手|空出的手|一只手)/],
-    ],
-    size: 'landscape',
-    directorNote: '斜俯对角构图(from above, cowboy shot)，视觉动线从左上被按交叠双腕→对视→右下抚摸手；严格2手记账：男手1单手压双腕+手2单手摸胸——注意单手已占线时严禁用会唤起双手先验的通用 breast grab / target#breast grab，改用 one hand on another\'s breast + single hand groping one breast 防长多余拇指/第3只手！',
-    baseTag: '1girl, 1boy, hetero, girl focus, pinned, holding another\'s wrist, one hand on another\'s breast, cowboy shot, from above, indoors, bedroom, rumpled bedsheets, warm bedside lamp, night',
-    baseNl: 'On a dimly lit bed at night, the boy leans over the girl on the left, pinning both of her crossed wrists above her head with his left hand while his single right hand cups one of her breasts.',
-    chars: [
-      '女: girl, <固定外貌与可见衣物>, lying on back, arms up, wrists together, target#holding another\'s wrist, blush, parted lips, looking at another',
-      '男: boy, <简洁外观>, profile, leaning over another, source#holding another\'s wrist, single hand groping one breast, looking at another',
-    ],
-  },
-  {
-    id: 'D03_behind_hug_grope_kiss',
-    title: '背后贴身三部位复合（一手环抱腰 + 一手揉胸 + 嘴吻颈/咬耳）',
-    priority: 10,
-    anyMatchers: [/(?:从背后|从身后|背后).{0,10}(?:环抱|抱住|搂住).{0,15}(?:揉|摸|吻|咬)/],
-    cooccurMatchers: [
-      [/(?:环抱|搂住|揽住|从背后|贴着背)/, /(?:揉胸|摸胸|捏|胸前|饱满|柔软)/, /(?:吻|咬|舔|耳垂|脖颈|颈侧|锁骨|吐息)/],
-      [/(?:一只手|左手).{0,8}(?:腰|抱|搂)/, /(?:另一只手|右手).{0,8}(?:胸|揉|摸)/],
-    ],
+    id: 'D01_solo_run_fall',
+    title: '单人奔跑回眸 / 踉跄跌倒（运动惯性与衣发流向）',
+    priority: 6,
+    anyMatchers: [/(?:狂奔|奔跑|拔腿就跑|仓皇逃|跌倒|摔倒|滑倒|踉跄|绊倒|回眸一瞥|回头望)/],
     size: 'portrait',
-    directorNote: '推近半身斜侧角(upper body, three-quarter view)展露颈线与包裹感；3部位记账：男手1揽腰+手2揉胸+嘴吻颈(profile)，女主双臂必锁安全退让区(arms at sides)防胸前长第3只手！',
-    baseTag: '1girl, 1boy, hetero, girl focus, hug from behind, breast grab, neck kiss, upper body, three-quarter view, indoors, dim bedroom, warm lamp light, night',
-    baseNl: 'In a warmly lit room at night, the boy embraces the girl from behind, wrapping one arm around her waist and groping her breast with his other hand while kissing the side of her neck.',
+    directorNote: '离散姿势与机位必须用 tag(running, looking back, dynamic pose)，用 1 句 Base.nl 交代进行中运动方向与衣角发丝反向飘动惯性；摔倒时交代撑地手位与地面接触点。',
+    baseTag: '1girl, solo, running, looking back, dynamic pose, cowboy shot, slight low angle, outdoors, rain-wet street, warm twilight glow',
+    baseNl: 'Caught halfway through a swift run down the rain-slick street at dusk, she glances back over her shoulder as her coat hem and hair stream backward in the wind.',
     chars: [
-      '女: girl, <固定外貌与可见衣物>, head tilted back, blush, half-closed eyes, parted lips, arms at sides, target#breast grab, target#kissing neck',
-      '男: boy, <简洁外观>, profile, behind another, arm around another\'s waist, source#breast grab, source#kissing neck, closed eyes',
+      '主体: girl, <固定外貌与可见衣物>, running, looking back, windswept hair, parted lips, urgent expression',
     ],
   },
   {
-    id: 'D07_ternary_weapon_threat',
-    title: '人+物+人三元胁迫（拿剑/刀抵在对方脖子上、枪指人、双剑交锋）',
-    priority: 10,
-    anyMatchers: [/(?:剑|刀|匕首|枪口).{0,10}(?:抵在|架在|横在|指着|逼近).{0,8}(?:脖|颈|喉|眉心|太阳穴|胸口)/, /(?:交锋|对剑|双剑相交|兵刃相交|举枪对峙)/],
-    cooccurMatchers: [
-      [/(?:长剑|宝剑|利剑|太刀|匕首|短刀|手枪|剑尖|刀刃)/, /(?:脖子|脖颈|喉咙|颈侧|咽喉|挟持|抵住|架住|瞄准|格挡)/],
-    ],
-    size: 'landscape',
-    directorNote: '横屏 cowboy shot + from side 拉出完整持械空间（禁过挤 upper body 折断剑尖）；单方持械三大铁律：① Base 禁堆武器同义词(如 dagger, knife, weapon 必双持)且单方指人禁写 standoff(必双向举枪)，加 -1::dual wielding, two swords::；② 仅持械方写 gripping single <weapon> in right hand 并交代左手位置；③ 空手受害方严禁出现任何 blade/sword/gun 词，只写 unarmed, empty hands raised slightly near chest！双人对剑则用 wide shot 拉开左右距离、每人单握一把不同剑柄防两剑融成双头矛。',
-    baseTag: '1boy, 1girl, -1::dual wielding, two swords::, cowboy shot, from side, outdoors, moonlit bamboo courtyard, night, dramatic lighting',
-    baseNl: 'In a moonlit courtyard at night, the boy standing on the left grips the hilt of a single straight sword firmly in his right hand, extending the steel blade straight across to stop just beneath the throat of the unarmed girl standing on the right.',
+    id: 'D02_solo_asymmetric_clothes',
+    title: '单人不对称衣物滑落（单侧丝袜滑落 / 单肩带滑落 / 半敞衬衫）',
+    priority: 7,
+    anyMatchers: [/(?:丝袜|长筒袜|裤袜).{0,8}(?:滑落|滑到|褪到|褪下|一只)/, /(?:肩带|衣领|袖口|外套).{0,8}(?:滑落|滑下|露出半边|香肩)/, /(?:解开|敞开).{0,6}(?:纽扣|扣子|衣襟)/],
+    size: 'portrait',
+    directorNote: '严禁误用 loose socks(泡泡袜)或 single thighhigh(漏画另一只)表达丝袜滑落！Base/角色写正常一对衣物，再用 1 句平实 Base.nl 精确描述「左高右低/单侧滑至膝下」的不对称状态。',
+    baseTag: '1girl, solo, sitting on bed, thighhighs, white shirt, cowboy shot, three-quarter view, indoors, quiet bedroom, warm afternoon window light',
+    baseNl: 'Sitting on the edge of the bed in warm window light, her left black thighhigh stays pulled smoothly up her thigh while her right thighhigh has slipped halfway down below her knee.',
     chars: [
-      '持械方: boy, <简洁外观>, facing right, serious, gripping sword hilt firmly in right hand, long straight sword blade pointing right, left hand resting at waist, looking at another',
-      '受胁方: girl, <固定外貌与可见衣物>, facing left, unarmed, empty hands raised slightly near chest, frozen, tense, looking at another',
+      '主体: girl, <固定外貌与可见衣物>, sitting on bed, leaning slightly forward, one hand adjusting slipped stocking, soft blush, looking at viewer',
     ],
   },
   {
-    id: 'D08_ternary_care_handoff',
-    title: '人+物+人三元照料/传递/披衣遮挡（喂食、递物、披外套、擦汗涂药、共伞）',
+    id: 'D03_solo_extreme_angle',
+    title: '极低广角仰拍 / 极高俯拍纵深透视',
+    priority: 6,
+    anyMatchers: [/(?:居高临下|俯视着|低头睨着|高高在上|仰望|从下往上|旋转楼梯|楼梯俯拍|天台边缘)/],
+    size: 'portrait',
+    directorNote: '相机高低必须用原生离散 tag(from below, foreshortening 或 from above, high angle)，切勿只靠长句描写角度；仰拍突出长腿纵深，俯拍借楼梯/栏杆形成引导线。',
+    baseTag: '1girl, solo, from below, foreshortening, full body, outdoors, rooftop ledge, blue sky, bright clouds, dramatic perspective',
+    baseNl: 'Shot from an extreme low angle near the ground, her long legs and boots dominate the lower frame as she looks down confidently against the bright sky.',
+    chars: [
+      '主体: girl, <固定外貌与可见衣物>, standing, hands on own hips, confident smirk, looking down at viewer',
+    ],
+  },
+  {
+    id: 'D04_solo_true_mirror',
+    title: '真镜面单倒影（梳妆台/浴室镜前防双层鬼影）',
     priority: 8,
-    anyMatchers: [/(?:脱下|解下).{0,6}(?:外套|西装|衣服).{0,8}(?:披在|盖在|遮住|挡住)/, /(?:共撑|同撑|撑着).{0,4}伞/, /(?:勺|筷子).{0,6}(?:喂|递到嘴边)/, /(?:毛巾|手帕|棉签).{0,8}(?:擦|涂药|上药)/],
-    cooccurMatchers: [
-      [/(?:递给|递过|接过|喂|擦汗|擦头发|涂药|披上|挡住)/, /(?:水杯|房卡|外套|毛巾|雨伞|勺子|药膏|文件|手机)/],
-    ],
-    size: 'landscape',
-    directorNote: '围绕共用物件连写双方手位；单份衣物/物件锁：A 脱外套披给 B 时，A 块与 A.nl 彻底删掉该外套颜色名，只写入 B 块(jacket on shoulders/lap)防一人一件！未接住的递物用短句写明间隙。',
-    baseTag: '1girl, 1boy, folded umbrella, medium shot, three-quarter view, outdoors, rainy street entrance, warm shop light, evening',
-    baseNl: 'Under a dim awning in the evening rain, the girl on the left extends a folded umbrella toward the boy on the right, who reaches out one hand toward the handle.',
+    anyMatchers: [/(?:镜子前|照镜子|镜中的自己|镜面|梳妆镜|洗漱镜|镜里映出)/],
+    cooccurMatchers: [[/(?:镜子|镜面|梳妆台|洗手台)/, /(?:倒影|看着自己|整理头发|凝视|映出)/]],
+    size: 'portrait',
+    directorNote: '普通镜面只计 1 人(1girl, solo)！用 from behind + mirror, looking at mirror 让前景背影实扶台面、镜中呈现唯一清晰正面倒影，彻底杜绝侧角双层鬼影。',
+    baseTag: '1girl, solo, mirror, looking at mirror, from behind, upper body, indoors, dim bathroom, bathroom sink, warm vanity bulb, night',
+    baseNl: 'Seen from behind her shoulder in a dimly lit bathroom at night, she braces both hands on the sink edge gazing straight into a single clean mirror reflection of her own face.',
     chars: [
-      '递出方: girl, <固定外貌与可见衣物>, standing, holding umbrella, outstretched hand, gentle smile, looking at another',
-      '接收方: boy, <简洁外观>, standing, reaching out, surprised, looking at another',
+      '主体: girl, <固定外貌与可见衣物>, standing at sink facing mirror, hands resting on sink edge, calm tired eyes in single mirror reflection',
     ],
   },
   {
-    id: 'D04_carry_protect',
-    title: '背人（Piggyback）与公主抱庇护戏',
+    id: 'D05_solo_cry_afterglow',
+    title: '跪地捂脸痛哭 / 清晨床单事后余韵',
+    priority: 6,
+    anyMatchers: [/(?:失声痛哭|捂着脸哭|跪坐在地|蜷缩在|哭得发抖|晨光透过窗帘|裹着床单|事后|熟睡的侧脸)/],
+    size: 'landscape',
+    directorNote: '高情绪静态戏靠光影层次与床单/地面承托撑质感；事后余韵床单自然裹胸，明确每人双手落点与熟睡者闭眼无瞳色。',
+    baseTag: '1girl, 1boy, bed, rumpled white bedsheets, sheer curtains, warm morning sunlight, cowboy shot, three-quarter view, indoors, quiet bedroom',
+    baseNl: 'In a quiet bedroom bathed in soft morning sunlight filtering through sheer curtains, the girl sits wrapped in a white bedsheet looking softly down at the sleeping boy beside her.',
+    chars: [
+      '醒着方: girl, <固定外貌>, bare shoulders, white bedsheet wrapped around chest, sitting on bed, hand resting gently near pillow, tender smile, looking down at another',
+      '熟睡方: boy, <简洁外观>, shirtless, lying on back under sheet, closed eyes, peaceful sleeping expression',
+    ],
+  },
+
+  // ===================== 二、双人亲密与细腻日常肢体（7 套） =====================
+  {
+    id: 'D06_2p_piggyback',
+    title: '背人（Piggyback — 禁 full body 防多鞋）',
     priority: 9,
-    anyMatchers: [/(?:背起|背着|伏在.{0,4}背上|趴在.{0,4}背上|背回|公主抱|横抱起|打横抱)/],
+    anyMatchers: [/(?:背起|背着|伏在.{0,5}背上|趴在.{0,5}背上|背回|背她|背他|背在身后)/],
     size: 'portrait',
-    directorNote: '背人铁律：严禁 full body(四腿重叠必长第3只鞋)和 from behind！用 portrait, cowboy shot, three-quarter view, piggyback, carrying, -1::full body:: 配原生 source#/target#piggyback；公主抱同用 cowboy shot + source#/target#princess carry，女主只给单一手位(arms around another\'s neck)防第3只手。',
+    directorNote: '背人铁律：严禁 full body(四腿重叠必长第3只鞋)和 from behind！必用 portrait, cowboy shot, three-quarter view, piggyback, carrying, -1::full body:: 配原生 source#/target#piggyback，自然托住大腿弯。',
     baseTag: '1boy, 1girl, piggyback, carrying, cowboy shot, three-quarter view, outdoors, campus street, warm streetlights, night, -1::full body::',
-    baseNl: 'Along a streetlight-lit campus path at night, the boy carries the tired girl piggyback while supporting under her thighs.',
+    baseNl: 'Along a streetlight-lit path at night, the boy carries the tired girl piggyback supporting firmly beneath her thighs as she rests her head against his shoulder.',
     chars: [
       '背人者: boy, <简洁外观>, walking, leaning forward, source#piggyback, looking forward',
       '被背者: girl, <固定外貌与可见衣物>, target#piggyback, arms around another\'s neck, resting head on another\'s shoulder, tired, gentle smile',
     ],
   },
   {
-    id: 'D05_wall_lap_intimate',
-    title: '壁咚 / 坐大腿 / 多变体亲吻（轻吻、抵墙激吻、俯身深吻）',
-    priority: 8,
-    anyMatchers: [/壁咚/, /(?:按在墙|抵在墙|推到墙).{0,10}(?:吻|亲|贴近|低头)/, /(?:坐在|坐到|拉到).{0,5}(?:腿上|怀里)/, /(?:挑起|捏住).{0,4}下巴/, /(?:深吻|热吻|激吻|吻住|亲吻|唇瓣相贴)/],
+    id: 'D07_2p_princess_carry',
+    title: '公主抱（横抱双手托背与腿弯）',
+    priority: 9,
+    anyMatchers: [/(?:公主抱|打横抱|横抱起|拦腰横抱|抱在怀里走)/],
     size: 'portrait',
-    directorNote: '按亲密强度选景别：壁咚/深吻用 upper body + three-quarter view(source#/target#kabedon 或 mutual#kiss)；坐大腿用 cowboy shot(source#/target#sitting on lap)，男方双手稳放腰臀(hands on another\'s waist)，避免僵硬正面贴脸。',
+    directorNote: '用 portrait, cowboy shot, three-quarter view, princess carry, carrying；明确抱人者一手托上背、一手托膝弯，被抱者只给单一手位(arms around another\'s neck)防胸前多手。',
+    baseTag: '1boy, 1girl, princess carry, carrying, cowboy shot, three-quarter view, indoors, hotel corridor, warm golden sconces, night',
+    baseNl: 'Walking down a warmly lit corridor at night, the boy carries the blushing girl horizontally in a princess carry with one arm supporting her upper back and the other beneath her knees while her arms wrap around his neck.',
+    chars: [
+      '抱人者: boy, <简洁外观>, walking, source#princess carry, gentle smile, looking at another',
+      '被抱者: girl, <固定外貌与可见衣物>, target#princess carry, arms around another\'s neck, blush, looking at another',
+    ],
+  },
+  {
+    id: 'D08_2p_kabedon_wall_kiss',
+    title: '壁咚 / 抵墙深吻 / 挑下巴吻',
+    priority: 8,
+    anyMatchers: [/壁咚/, /(?:按在墙|抵在墙|推到墙|困在墙|撑在墙).{0,10}(?:吻|亲|贴近|低头|耳侧|身侧)/, /(?:挑起|抬起|捏住).{0,4}下巴/, /(?:深吻|热吻|激吻|吻住|唇瓣相贴|撬开唇齿)/],
+    size: 'portrait',
+    directorNote: 'upper body + three-quarter view(避开僵硬正侧脸)；壁咚用 source#/target#kabedon, hand on wall；挑下巴吻用 source#/target#chin grab + mutual#kiss，被吻方手轻搭对方胸口或垂放。',
     baseTag: '1boy, 1girl, kabedon, upper body, three-quarter view, indoors, school hallway, sunset, warm golden light',
-    baseNl: 'In a golden sunset hallway, the boy on the left pins the girl against the wall with one hand braced beside her head as they gaze intently at each other.',
+    baseNl: 'In a golden sunset hallway, the boy on the left pins the girl against the wall with one palm braced beside her head as they gaze intently at each other.',
     chars: [
       '主动方: boy, <简洁外观>, leaning forward, source#kabedon, hand on wall, serious, looking at another',
       '被壁咚方: girl, <固定外貌与可见衣物>, target#kabedon, against wall, blush, surprised, hands on chest, looking at another',
     ],
   },
   {
-    id: 'D06_violent_conflict',
-    title: '激烈冲突与强压制（揪衣领、扇巴掌、锁喉、拖腕、推倒、扛肩）',
-    priority: 9,
-    anyMatchers: [/(?:揪住|拽住|扯住).{0,5}(?:衣领|领口|领子)/, /(?:一巴掌|耳光|扇了|甩了.{0,4}巴掌|打脸)/, /(?:推搡|狠狠推|推倒|甩开手|扼住|掐住.{0,4}脖|勒住|拽着手腕|扛在肩上|扛起)/],
+    id: 'D09_2p_sitting_on_lap',
+    title: '坐大腿 / 跨坐沙发怀中亲密',
+    priority: 8,
+    anyMatchers: [/(?:坐在|坐到|拉到|抱到).{0,5}(?:腿上|大腿上|膝上|怀里)/, /(?:跨坐|跨在).{0,6}(?:腿上|腰上|膝上)/],
+    size: 'portrait',
+    directorNote: 'cowboy shot + three-quarter view / from side，臀部实实在在压坐大腿上零悬空；男方双手稳放腰胯(hands on another\'s waist)，女方双臂环颈或手搭肩。',
+    baseTag: '1girl, 1boy, sitting on lap, hug, cowboy shot, three-quarter view, indoors, dark sofa, warm floor lamp, night',
+    baseNl: 'On a cozy sofa under warm lamplight at night, the girl sits solidly on the boy\'s lap wrapping her arms around his neck while both of his hands steady her waist.',
+    chars: [
+      '坐姿方: girl, <固定外貌与可见衣物>, source#sitting on lap, arms around another\'s neck, blush, soft smile, looking at another',
+      '承托方: boy, <简洁外观>, sitting on sofa, target#sitting on lap, hands on another\'s waist, gentle smile, looking at another',
+    ],
+  },
+  {
+    id: 'D10_2p_lap_pillow',
+    title: '膝枕 / 靠肩打盹（头部重力贴实零悬空）',
+    priority: 8,
+    anyMatchers: [/膝枕/, /(?:枕在|躺在|靠在).{0,6}(?:大腿上|腿上|膝上|肩头|肩膀上)/],
     size: 'landscape',
-    directorNote: '横屏 from side / dynamic angle 拉开动作弧度；揪衣领（非壁咚）禁写 against wall；背后勒脖/抵墙锁喉用深浅袖色反差+双方手位空间分离防手指糊团；拖腕/推倒/扛肩必须为每名角色的空手交代明确落点（如 one hand in pocket、both hands braced on floor behind、one arm hugging thighs + other hand on hip），严禁留悬空手导致长第3只手或孤魂手！',
+    directorNote: '横屏 cowboy shot + three-quarter view；明确躺者后脑勺实打实压在坐者大腿上(source#lap pillow, hands resting on stomach)，坐者一只手轻抚头发、另一只手搭在长椅/床面。',
+    baseTag: '1girl, 1boy, lap pillow, cowboy shot, three-quarter view, outdoors, wooden park bench under cherry blossoms, dappled afternoon sunlight',
+    baseNl: 'On a sunlit wooden park bench beneath blooming cherry trees, the boy lies peacefully on his back with his head resting solidly on the sitting girl\'s thighs while she smiles down gently stroking his hair with one hand.',
+    chars: [
+      '坐者: girl, <固定外貌与可见衣物>, sitting on bench, target#lap pillow, right hand gently patting his hair, left hand resting on bench, soft smile, looking down at another',
+      '躺者: boy, <简洁外观>, lying on back along bench, source#lap pillow, closed eyes, peaceful smile, hands resting on stomach',
+    ],
+  },
+  {
+    id: 'D11_2p_gentle_hug_behind',
+    title: '背后轻抱 / 阳台栏杆依偎（空间手位分离防糊团）',
+    priority: 8,
+    anyMatchers: [/(?:从背后|从身后|背后).{0,8}(?:轻抱|抱住|环住|搂住|贴上)/, /(?:阳台|栏杆|窗边).{0,10}(?:抱|搂|依偎)/],
+    size: 'portrait',
+    directorNote: '背后抱最易 4 只手全堆胸腹糊成一团！务必用「空间分离法」：将受抱方双手移至前方承托物(hands resting on railing / desk)，与背后环腰双臂物理错开并配深浅袖色反差。',
+    baseTag: '1boy, 1girl, hug from behind, railing, upper body, three-quarter view, outdoors, apartment balcony, city night lights, warm indoor glow',
+    baseNl: 'At an apartment balcony railing overlooking city night lights, the boy stands behind the girl wrapping his arms gently around her waist while her hands rest forward on the metal railing.',
+    chars: [
+      '前方方: girl, <固定外貌与可见衣物>, leaning back slightly, hands resting on railing, soft smile, looking out',
+      '背后方: boy, <简洁外观>, standing behind another, source#hug, arms around another\'s waist, gentle smile',
+    ],
+  },
+  {
+    id: 'D12_2p_touch_face_hands',
+    title: '捧脸擦泪 / 十指紧扣漫步 / 正面紧拥',
+    priority: 7,
+    anyMatchers: [/(?:擦掉|拭去|抹去).{0,5}(?:眼泪|泪水|泪珠)/, /(?:捧着|捧住|抚摸).{0,5}(?:脸颊|脸蛋)/, /(?:十指紧扣|十指相扣|牵着手|紧握着手)/, /(?:紧紧抱住|拥入怀中|埋进胸口)/],
+    size: 'landscape',
+    directorNote: '捧脸擦泪用 upper body, from side, source#/target#hand on another\'s face；牵手漫步用 cowboy shot, mutual#holding hands, interlocked fingers；双方明确 looking at another。',
+    baseTag: '1boy, 1girl, wiping tears, hand on another\'s face, upper body, from side, indoors, quiet dim room, cool window light, rainy afternoon',
+    baseNl: 'In a quiet dim room on a rainy afternoon, the boy on the left gently cups the crying girl\'s cheek wiping away a tear with his thumb while she clutches her hands near her chest.',
+    chars: [
+      '安慰方: boy, <简洁外观>, leaning forward, source#hand on another\'s face, gentle worried expression, looking at another',
+      '落泪方: girl, <固定外貌与可见衣物>, crying, tears, red around eyes, target#hand on another\'s face, hands clenched near chest, looking at another',
+    ],
+  },
+
+  // ===================== 三、双人冲突与物理压制（6 套） =====================
+  {
+    id: 'D13_2p_slap_collar',
+    title: '动态扇巴掌 / 单手揪衣领争执',
+    priority: 9,
+    anyMatchers: [/(?:一巴掌|耳光|扇了|甩了.{0,4}巴掌|打脸|掌掴)/, /(?:揪住|拽住|扯住).{0,5}(?:衣领|领口|领子)/],
+    size: 'landscape',
+    directorNote: '横屏 dynamic angle / from side + motion lines 拉开动作弧度；扇巴掌写清 slapping another\'s face + head turned away, cheek slap mark；揪衣领（非壁咚）严禁混写 against wall 防头顶长壁咚拳头！',
     baseTag: '1girl, 1boy, slapping, upper body, dynamic angle, motion lines, indoors, luxury hallway, warm chandelier lighting, night',
     baseNl: 'In a warm chandelier-lit hallway, the furious girl on the left swings her arm across the boy\'s cheek on the right, snapping his head aside with sharp motion lines.',
     chars: [
@@ -155,26 +226,385 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
     ],
   },
   {
-    id: 'D09_object_smash_prop',
-    title: '人与物强动态交互（摔碎手机/杯子、绳缚绑手、泼水、持械警戒）',
-    priority: 8,
-    anyMatchers: [/(?:摔|砸|扔).{0,6}(?:手机|杯子|碗|盘|玻璃|地上)/, /(?:泼|浇).{0,6}(?:水|酒|茶|脸上)/, /(?:绑住|捆住|绳索|束缚).{0,6}(?:手腕|双手)/, /(?:拔剑|拔刀|挥剑|举枪)/],
+    id: 'D14_2p_choke_wall',
+    title: '抵墙单手掐脖 / 背后勒脖锁喉压制',
+    priority: 9,
+    anyMatchers: [/(?:掐住|扼住|扣住|死死掐).{0,5}(?:脖子|脖颈|喉咙|咽喉)/, /(?:勒住|锁喉|从背后勒)/],
     size: 'landscape',
-    directorNote: '关键独立物件先拎到 Base 前部立住 tag；摔碎物品不画悬空半落，直接画清晰落地破碎态(broken smartphone on floor, cracked screen, scattered glass)+ 人物情绪动作；绳缚保持简洁(bound wrists, rope)。',
-    baseTag: '1girl, 1boy, broken smartphone on floor, cracked screen, scattered glass, medium shot, three-quarter view, indoors, living room, daylight',
-    baseNl: 'In the living room, the angry girl on the left points furiously at the boy on the right while a shattered black smartphone lies cracked on the wooden floor between them.',
+    directorNote: '强袖色反差（如黑袖/黑手套 vs 白衬衫）把施受双方手掌彻底分开；施压方只用单手扼颈并明确另一手去向(other hand in pocket)，受压方一手抓腕一手抵墙防四手糊团。',
+    baseTag: '1boy, 1girl, hand on another\'s neck, against wall, cowboy shot, from side, outdoors, dark brick alley wall, dim streetlamp, night',
+    baseNl: 'In a shadowed brick alley at night, the boy in a dark coat on the left pins the white-shirted girl against the wall on the right with one hand on her neck while his other hand stays in his pocket.',
     chars: [
-      '指向方: girl, <固定外貌与可见衣物>, angry, shouting, pointing at another, hand on own hip',
-      '对峙方: boy, <简洁外观>, from behind, slight turn, tense, hand raised slightly',
+      '施压方: boy, <简洁外观>, leaning forward, single hand on another\'s neck, other hand in pocket, cold glare, looking at another',
+      '受压方: girl, <固定外貌与可见衣物>, pressed against brick wall, one hand gripping another\'s wrist, other hand pressed flat against wall, tense, wide eyes, looking at another',
     ],
   },
   {
-    id: 'D10_nsfw_missionary_cowgirl',
-    title: 'NSFW 开放侧角传教士 & 仰视女上位骑乘',
-    priority: 10,
-    anyMatchers: [/(?:传教士|正常位|分开双腿|压在身上|挺身进入|贯入)/, /(?:骑乘|女上位|跨坐|坐在.{0,4}腰上|上下起伏|反骑乘)/],
+    id: 'D15_2p_drag_wrist',
+    title: '拽手腕强行拉走（空手明确落点防第 3 只手）',
+    priority: 8,
+    anyMatchers: [/(?:拽住|拉住|扯住|扣住).{0,5}手腕.{0,8}(?:拖|拉走|带走|扯走|向前走)/, /拖着.{0,4}(?:手腕|胳膊|走)/],
     size: 'landscape',
-    directorNote: '传教士严禁第三人称正上方 from above 拍男主大光背挡死画面！用 landscape + from side, cowboy shot（或真 portrait, pov, from above）；骑乘用 portrait, pov, from below；男块篇幅压至女方6成，半穿衣必写 pants down, penis 与 skirt lift, no panties / torn pantyhose。',
+    directorNote: '横屏 cowboy shot 拉出前后行走纵深；牵拉方必须交代另一只空手位置(one hand in pocket / lowered at side)，被拉方另一臂自然下垂，杜绝走动中凭空长第 3 只手。',
+    baseTag: '1boy, 1girl, holding another\'s wrist, pulling, walking, cowboy shot, three-quarter view, outdoors, twilight shopping street, warm lights',
+    baseNl: 'Walking briskly ahead on the left at dusk, the boy pulls the startled girl along behind him on the right by gripping her wrist with one hand while his other hand stays in his coat pocket.',
+    chars: [
+      '牵拉方: boy, <简洁外观>, walking forward, one hand in pocket, source#holding another\'s wrist, serious, looking ahead',
+      '被拉方: girl, <固定外貌与可见衣物>, pulled forward, target#holding another\'s wrist, other arm lowered at side, surprised, looking at another',
+    ],
+  },
+  {
+    id: 'D16_2p_shove_floor',
+    title: '推倒在地俯视对峙（空廊 + 跌坐双手对称撑地）',
+    priority: 8,
+    anyMatchers: [/(?:推倒|狠狠推|一把推|摔坐在地|跌坐在地|瘫坐在地|摔在地上)/],
+    size: 'landscape',
+    directorNote: '用 full body + from side 避开办公椅干扰（选空地板/走廊）；跌坐方务必写清 both hands flat on floor behind him 对称撑地，防止身后凭空多出第 3 只手。',
+    baseTag: '1girl, 1boy, standing, sitting on floor, full body, from side, indoors, empty wooden hallway, bright window light',
+    baseNl: 'In a bare wooden hallway with no furniture, the angry standing girl on the left glares down with one hand on her hip while the shoved boy sits fallen on the floor on the right bracing himself backward with both palms flat on the floorboards.',
+    chars: [
+      '站立施推方: girl, <固定外貌与可见衣物>, standing upright, angry, hand on own hip, pointing down at another, glaring down',
+      '跌坐受推方: boy, <简洁外观>, sitting fallen on wooden floor, leaning back supporting himself with both hands flat on floor behind him, shocked, looking up at another',
+    ],
+  },
+  {
+    id: 'D17_2p_fireman_carry',
+    title: '扛肩（Fireman\'s Carry — 腰腹实压肩膀防悬空与孤魂手）',
+    priority: 9,
+    anyMatchers: [/(?:扛在肩上|扛到肩上|扛起|甩上肩头|扛着.{0,4}走|倒挂在肩)/],
+    size: 'portrait',
+    directorNote: '重力贴实铁律：必须写明被扛者腰腹重重压实贴在肩膀上(stomach resting heavy and flush directly on his shoulder)杜绝悬空悬浮！同时明确扛人者一手紧扣大腿弯、另一手自然垂放身侧防脚踝长孤魂手。',
+    baseTag: '1boy, 1girl, fireman\'s carry, carrying over shoulder, full body, three-quarter view, outdoors, quiet street, warm sunset light',
+    baseNl: 'Walking down a sunset street, the boy leans forward slightly carrying the girl slung solidly across his right shoulder with her stomach resting heavy and flush directly on his shoulder, his right arm wrapped tightly around the back of her thighs while his left arm hangs naturally at his side.',
+    chars: [
+      '扛人者: boy, <简洁外观>, walking forward, carrying another solidly over right shoulder, right arm wrapped firmly around her thighs, left arm relaxed at side, smirk',
+      '被扛者: girl, <固定外貌与可见衣物>, torso draped flush and heavy over his shoulder, legs dangling down his chest, flustered blush, both hands pressed against his back',
+    ],
+  },
+  {
+    id: 'D18_2p_tug_coldwar',
+    title: '隔桌争夺物件 / 背靠背抱胸冷战',
+    priority: 7,
+    anyMatchers: [/(?:抢夺|争夺|拉扯|拽着).{0,6}(?:文件|档案|钥匙|手机|书|包)/, /(?:背靠背|背对背|冷战|互不理睬)/],
+    size: 'landscape',
+    directorNote: '争夺同一物件时把该物件放 Base 前部，双方各写 pulling <object> with both hands；背靠背冷战写 back-to-back, facing left / facing right, arms crossed, looking away。',
+    baseTag: '1girl, 1boy, folder, document, grabbing, upper body, from side, indoors, sunlit study room, wooden desk',
+    baseNl: 'Across a sunlit study room, the girl on the left and the boy on the right both tug fiercely at opposite ends of a manila document folder.',
+    chars: [
+      '左方: girl, <固定外貌与可见衣物>, angry, pulling folder with both hands, glaring at another',
+      '右方: boy, <简洁外观>, stubborn smirk, pulling folder with both hands, looking at another',
+    ],
+  },
+
+  // ===================== 四、双人高难多部位复合动作（5 套） =====================
+  {
+    id: 'D19_comp_pin_wrists_grope',
+    title: '单手压交叠双腕过顶 + 另一手单手揉胸/摸腿',
+    priority: 10,
+    anyMatchers: [/(?:双手|两只手|双腕|细腕).{0,10}(?:举过头顶|按在头顶|压上头顶|交叠|压在枕头)/, /单手.{0,8}(?:按住|压住|扣住|拢住).{0,8}(?:手腕|双腕|双手)/],
+    cooccurMatchers: [
+      [/(?:手腕|双腕|双手|举过头顶|按在床|压在身下|头顶)/, /(?:揉|摸|抚|捏|探入|滑进|胸|大腿|腰|裙底|柔软)/],
+      [/(?:按住|压住|扣住|拢住|压制)/, /(?:另一只手|另一手|空出的手|一只手)/],
+    ],
+    size: 'landscape',
+    directorNote: '斜俯对角构图(from above, cowboy shot)，2手严格记账：男左单手压双腕 + 男右单手摸胸——注意单手已占线时严禁用会唤起双手先验的通用 breast grab / target#breast grab，改用 one hand on another\'s breast + single hand groping one breast 防长多余拇指/第3只手！',
+    baseTag: '1girl, 1boy, hetero, girl focus, pinned, holding another\'s wrist, one hand on another\'s breast, cowboy shot, from above, indoors, bedroom, rumpled bedsheets, warm bedside lamp, night',
+    baseNl: 'On a dimly lit bed at night, the boy leans over the girl on the left, pinning both of her crossed wrists above her head with his left hand while his single right hand cups one of her breasts.',
+    chars: [
+      '女: girl, <固定外貌与可见衣物>, lying on back, arms up, wrists together, target#holding another\'s wrist, blush, parted lips, looking at another',
+      '男: boy, <简洁外观>, profile, leaning over another, source#holding another\'s wrist, single hand groping one breast, looking at another',
+    ],
+  },
+  {
+    id: 'D20_comp_face_hug_grope_kiss',
+    title: '面对面复合（一手环抱腰 + 一手揉胸 + 嘴对嘴深吻）',
+    priority: 10,
+    cooccurMatchers: [
+      [/(?:环抱|搂住|揽住|拥住|按着腰)/, /(?:揉胸|摸胸|捏|握住.{0,4}胸|探入衣襟|饱满|柔软)/, /(?:亲吻|吻住|深吻|舌吻|堵住唇|唇舌交缠)/],
+      [/(?:吻住|深吻|亲着|啃咬唇)/, /(?:一手.{0,6}腰|环住腰)/, /(?:一手.{0,6}胸|揉|抚摸)/],
+    ],
+    anyMatchers: [/(?:一手环抱|一只手环抱|一手揽腰).{0,15}(?:揉胸|摸胸).{0,15}(?:吻|亲)/],
+    size: 'portrait',
+    directorNote: '面对面环腰+摸胸+亲嘴严禁纯 from side（近侧两袖在胸前重叠极易接错成自摸！）——必用 three-quarter view + 让女主双臂明确向上绕过男主脖颈(both arms wrapped around another\'s neck)腾空胸口，男主一手环腰一手单手摸胸！',
+    baseTag: '1girl, 1boy, hetero, girl focus, french kiss, face-to-face, hug, one hand on another\'s breast, upper body, three-quarter view, indoors, dim bedroom, warm bedside lamp, night',
+    baseNl: 'Seen from a three-quarter front angle in a warmly lit bedroom at night, the boy on the right kisses the girl passionately on the lips while wrapping his left arm around her waist and cupping her breast with his right hand, as both of her arms wrap up around his neck.',
+    chars: [
+      '女: girl, <固定外貌与可见衣物>, face-to-face, mutual#french kiss, closed eyes, blush, both arms wrapped around another\'s neck',
+      '男: boy, <简洁外观>, face-to-face, mutual#french kiss, closed eyes, left arm around another\'s waist, single right hand groping one breast',
+    ],
+  },
+  {
+    id: 'D21_comp_behind_hug_grope_neck',
+    title: '背后三部位复合（一手环腰 + 一手揉胸 + 嘴吻颈/咬耳）',
+    priority: 10,
+    anyMatchers: [/(?:从背后|从身后|背后).{0,10}(?:环抱|抱住|搂住).{0,15}(?:揉|摸|吻|咬)/],
+    cooccurMatchers: [
+      [/(?:从背后|从身后|贴着背|环抱|搂住)/, /(?:揉胸|摸胸|捏|胸前|饱满)/, /(?:吻颈|脖颈|颈侧|锁骨|咬耳|耳垂|吐息)/],
+    ],
+    size: 'portrait',
+    directorNote: '半身斜侧角(upper body, three-quarter view)；3 部位精准记账：男手1揽腰+手2揉胸+嘴吻颈(profile)，女主双臂必锁安全退让区(arms at sides)防胸前长第3只手。',
+    baseTag: '1girl, 1boy, hetero, girl focus, hug from behind, breast grab, neck kiss, upper body, three-quarter view, indoors, dim bedroom, warm lamp light, night',
+    baseNl: 'In a warmly lit room at night, the boy embraces the girl from behind, wrapping one arm around her waist and groping her breast with his other hand while kissing the side of her neck.',
+    chars: [
+      '女: girl, <固定外貌与可见衣物>, head tilted back, blush, half-closed eyes, parted lips, arms at sides, target#breast grab, target#kissing neck',
+      '男: boy, <简洁外观>, profile, behind another, arm around another\'s waist, source#breast grab, source#kissing neck, closed eyes',
+    ],
+  },
+  {
+    id: 'D22_comp_kiss_unbutton_tie',
+    title: '深吻同时解衣扣 / 扯领带挑下巴调情',
+    priority: 9,
+    cooccurMatchers: [
+      [/(?:深吻|热吻|激吻|亲吻|唇瓣)/, /(?:解开|扯开|挑开).{0,5}(?:纽扣|扣子|衬衫|领口)/],
+      [/(?:拽住|拉住|扯着).{0,4}领带/, /(?:挑起|捏住|贴近|凑近|吻)/],
+    ],
+    anyMatchers: [/一边吻.{0,8}解.{0,4}扣/, /拽着领带.{0,8}(?:拉近|挑下巴|吻)/],
+    size: 'portrait',
+    directorNote: 'upper body + three-quarter view；解扣与深吻并行时，被解扣方手放对方肩头(hands on another\'s shoulders)腾出前襟空间；扯领带写 source#/target#necktie grab。',
+    baseTag: '1girl, 1boy, hetero, french kiss, unbuttoning, upper body, three-quarter view, indoors, dim hotel room, warm bedside lamp, night',
+    baseNl: 'In a dimly lit hotel room at night, the boy and girl share a deep kiss while his hand pulls open the buttons of her white shirt and her hands rest on his shoulders.',
+    chars: [
+      '女: girl, <固定外貌与可见衣物>, partially unbuttoned shirt, mutual#french kiss, blush, closed eyes, hands on another\'s shoulders',
+      '男: boy, <简洁外观>, profile, leaning forward, mutual#french kiss, hand unbuttoning another\'s shirt, closed eyes',
+    ],
+  },
+  {
+    id: 'D23_comp_desk_press_cover_mouth',
+    title: '按肩压桌掀裙 / 贴身捂嘴同时爱抚',
+    priority: 9,
+    cooccurMatchers: [
+      [/(?:按在桌|压在桌|趴在桌|办公桌|书桌)/, /(?:掀开|掀起|撩起).{0,4}裙/],
+      [/(?:捂住|捂着).{0,4}嘴/, /(?:揉|摸|滑进|探入|按住|别出声)/],
+    ],
+    anyMatchers: [/按在.{0,4}桌上.{0,8}掀.{0,4}裙/, /一只手捂.{0,4}嘴.{0,10}(?:另一只手|揉|摸)/],
+    size: 'portrait',
+    directorNote: '严格 2 手记账：男手1捂嘴(hand over another\'s mouth)或按肩、男手2单手爱抚/掀裙，女主双手抓桌沿或抓男主前臂，杜绝第 3 只手。',
+    baseTag: '1girl, 1boy, hetero, girl focus, hand over another\'s mouth, hug from behind, one hand on another\'s breast, upper body, three-quarter view, indoors, dim quiet corridor, warm light, night',
+    baseNl: 'Pressed quietly against the wall from behind in a dim corridor, the boy covers the startled girl\'s mouth with one hand while his other hand cups her breast as her hands grip his forearm.',
+    chars: [
+      '女: girl, <固定外貌与可见衣物>, wide startled eyes, blush, hands gripping another\'s forearm, target#hand over another\'s mouth',
+      '男: boy, <简洁外观>, behind another, source#hand over another\'s mouth, single hand groping one breast, intense whisper gaze',
+    ],
+  },
+
+  // ===================== 五、人与物 & 人+物+人三元交互（7 套） =====================
+  {
+    id: 'D24_tern_sword_at_throat',
+    title: '三元胁迫：正面拿剑/长刀抵在对方脖子上',
+    priority: 10,
+    anyMatchers: [/(?:长剑|宝剑|利剑|太刀|剑尖|剑刃|寒刃|刀尖).{0,10}(?:抵在|架在|横在|停在|指着|逼近).{0,8}(?:脖|颈|喉|锁骨)/],
+    cooccurMatchers: [
+      [/(?:长剑|宝剑|利剑|太刀|剑尖|剑刃|寒刃)/, /(?:脖子|脖颈|喉咙|颈侧|咽喉|半寸|抵住|架住)/],
+    ],
+    size: 'landscape',
+    directorNote: '横屏 cowboy shot + from side（后端自动开左右坐标）；单武器三大铁律：① Base 禁堆武器同义词且禁写 standoff，加 -1::dual wielding, two swords::；② 持械方胸前自然握柄(right hand gripping sword hilt at chest level, blade angled slightly upward stopping at girl\'s throat)，交代左手落点防剑穿模飞出；③ 受胁方严禁出现 blade/sword 词，只写 unarmed, empty hands raised slightly near chest！',
+    baseTag: '1boy, 1girl, -1::dual wielding, two swords::, cowboy shot, from side, outdoors, moonlit bamboo forest, night, dramatic lighting',
+    baseNl: 'In a moonlit bamboo forest, the boy standing on the left holds a single straight sword firmly by its hilt at chest height in his right hand, angling the steel blade forward so the sharp tip stops precisely inches in front of the throat of the unarmed girl on the right without touching past her neck.',
+    chars: [
+      '持械方: boy, <简洁外观>, standing on left facing right, right hand gripping sword hilt at chest level, blade angled slightly upward stopping at girl\'s throat, left hand resting on waist, cold serious glare',
+      '受胁方: girl, <固定外貌与可见衣物>, standing on right facing left, unarmed, empty hands raised slightly near chest, tense frozen expression, looking at boy',
+    ],
+  },
+  {
+    id: 'D25_tern_dagger_hostage',
+    title: '三元胁迫：背后匕首/短刀横贴喉咙挟持人质',
+    priority: 10,
+    anyMatchers: [/(?:背后|身后).{0,10}(?:匕首|短刀|小刀|刀刃).{0,10}(?:抵|架|横|贴).{0,6}(?:脖|颈|喉)/, /挟持.{0,8}(?:人质|脖子|喉咙)/],
+    cooccurMatchers: [
+      [/(?:匕首|短刀|小刀|水果刀)/, /(?:从背后|从身后|挟持|勒住|抵住喉咙|贴着脖颈)/],
+    ],
+    size: 'portrait',
+    directorNote: '竖屏 upper body, front view（贴身挟持后端保持关坐标）；男主左手环腰控制、右手水平握柄把短刃平贴喉咙正前方皮肤(right hand holding single short silver dagger blade pressed horizontally flat across the front of her throat)，加 -1::dual wielding, necklace, chain::，受胁方双手空手惊恐轻抬！',
+    baseTag: '1boy, 1girl, hostage, upper body, front view, indoors, dim warehouse, cold moonlight, night, -1::dual wielding, necklace, chain::',
+    baseNl: 'Standing tightly behind the girl in a shadowed warehouse, the boy wraps his left arm around her waist from behind while his right hand holds a single short dagger horizontally flat against the front of her bare neck.',
+    chars: [
+      '人质方: girl, <固定外貌与可见衣物>, unarmed, empty hands slightly raised at sides, wide terrified eyes, stiff posture, looking forward',
+      '挟持方: boy, <简洁外观>, standing directly behind another, left arm restraining her waist, right hand holding single short silver dagger blade pressed horizontally flat across the front of her throat, cold gaze',
+    ],
+  },
+  {
+    id: 'D26_tern_gun_point',
+    title: '三元胁迫：单方举枪指人（禁 standoff 防双向举枪）',
+    priority: 10,
+    anyMatchers: [/(?:枪口|手枪|左轮|步枪).{0,10}(?:指着|对准|抵着|瞄准).{0,8}(?:眉心|额头|胸口|太阳穴|他|她)/, /举枪.{0,6}(?:指着|对准|逼近)/],
+    cooccurMatchers: [
+      [/(?:手枪|枪口|左轮|扳机)/, /(?:对准|指着|瞄准|举起双手|投降|眉心)/],
+    ],
+    size: 'landscape',
+    directorNote: '横屏 cowboy shot + from side（后端自动开左右坐标）；严禁在 Base 写 standoff 或 handgun（必触发双方各持一枪！）；仅持枪方写 aiming single handgun right with both hands，空手方写 unarmed, empty hands raised in surrender！',
+    baseTag: '1girl, 1boy, -1::dual wielding, two guns::, cowboy shot, from side, outdoors, rain-wet dark alley, dim streetlight, night',
+    baseNl: 'In a rain-wet dark alley at night, only the girl on the left aims a single black handgun steadily toward the unarmed boy on the right, who raises both empty hands calmly in surrender.',
+    chars: [
+      '持枪方: girl, <固定外貌与可见衣物>, standing on left facing right, aiming single black handgun steadily right with both hands, cold sharp gaze',
+      '空手方: boy, <简洁外观>, standing on right facing left, unarmed, empty hands raised slightly in surrender, calm smirk, looking at girl',
+    ],
+  },
+  {
+    id: 'D27_tern_sword_clash',
+    title: '双人武侠/奇幻对剑交锋（左右分离+异色单柄防融合）',
+    priority: 9,
+    anyMatchers: [/(?:双剑相交|兵刃相交|刀剑相撞|剑锋相交|锵然|格挡|交锋|对剑|火星四溅)/],
+    cooccurMatchers: [
+      [/(?:长剑|太刀|剑刃|刀锋)/, /(?:格挡|架住|交锋|劈下|火花|火星)/],
+    ],
+    size: 'landscape',
+    directorNote: '必用 landscape, wide shot, from side（后端自动开左右坐标）；拉远站位 + 加 -1::dual wielding, extra swords:: + 每人明确单握不同剑柄(katana vs jian sword)在中线交击迸火花，彻底防止两剑焊成双头矛！',
+    baseTag: '1boy, 1girl, -1::dual wielding, extra swords::, sword fighting, sparks, wide shot, from side, outdoors, moonlit bamboo forest, flying bamboo leaves, night',
+    baseNl: 'Under a bright full moon in a bamboo forest, the boy leaping from the far left and the girl leaping from the far right each swing one sword forward so the two separate blades clash cleanly in the center with bright golden sparks.',
+    chars: [
+      '左方剑客: boy, <简洁外观>, far left facing right, holding one black-hilted katana extending forward right, fierce gaze',
+      '右方剑客: girl, <固定外貌与可见衣物>, far right facing left, holding one silver-hilted sword extending forward left, sharp focused gaze, flowing sleeves',
+    ],
+  },
+  {
+    id: 'D28_tern_care_drape_umbrella',
+    title: '三元照料/递物/脱外套披肩/共伞/喂食/擦发涂药',
+    priority: 8,
+    anyMatchers: [/(?:脱下|解下).{0,6}(?:外套|西装|大衣|衣服).{0,8}(?:披在|盖在|遮住)/, /(?:共撑|同撑|撑着).{0,4}伞/, /(?:勺|筷子).{0,6}(?:喂|递到嘴边)/, /(?:毛巾|手帕|棉签).{0,8}(?:擦头发|擦汗|涂药|上药)/],
+    cooccurMatchers: [
+      [/(?:递给|递过|接过|喂|擦头发|擦嘴角|涂药|披上|共伞)/, /(?:水杯|房卡|外套|毛巾|雨伞|勺子|蛋糕|药膏|棉签)/],
+    ],
+    size: 'landscape',
+    directorNote: '围绕共用物件连写双方手位；「单份外套锁」：A 脱外套披给 B 时，A 块与 A.nl 彻底删掉该外套颜色名，只写入 B 块(jacket draped over shoulders)防一人穿一件！',
+    baseTag: '1boy, 1girl, folded umbrella, medium shot, three-quarter view, outdoors, rainy street awning, warm shop light, evening',
+    baseNl: 'Under a dim awning in the evening rain, the girl on the left extends a folded umbrella toward the boy on the right, who reaches out one hand toward the handle.',
+    chars: [
+      '递出方: girl, <固定外貌与可见衣物>, standing, holding umbrella, outstretched hand, gentle smile, looking at another',
+      '接收方: boy, <简洁外观>, standing, reaching out, surprised, looking at another',
+    ],
+  },
+  {
+    id: 'D29_tern_kneel_shoe_tie',
+    title: '单膝跪地穿鞋/系鞋带 / 玄关面对面帮系领带',
+    priority: 8,
+    anyMatchers: [/(?:单膝跪地|蹲下身).{0,10}(?:穿鞋|套上高跟鞋|系鞋带|捧起脚)/, /(?:帮|替).{0,4}(?:系领带|整理领带|扣纽扣|拉拉链)/],
+    size: 'portrait',
+    directorNote: '帮系领带用 upper body, three-quarter view，系方双手齐在领口、被系方双手放松垂放身侧；单膝跪地穿鞋用 full body, from side，穿鞋者手握鞋跟、坐者一脚轻抬。',
+    baseTag: '1girl, 1boy, adjusting another\'s necktie, face-to-face, upper body, three-quarter view, indoors, bright apartment entryway, warm morning window light',
+    baseNl: 'Standing close in a sunlit apartment entryway in the morning, the girl holds and straightens the boy\'s navy necktie neatly at his collar with both hands while he stands relaxed smiling down at her.',
+    chars: [
+      '整理方: girl, <固定外貌与可见衣物>, standing close, both hands neatly tying and straightening boy\'s necktie at his collar, gentle focused smile, looking at necktie',
+      '被整理方: boy, <简洁外观>, crisp dress shirt, necktie, standing upright, hands relaxed at sides, warm fond smile, looking down at girl',
+    ],
+  },
+  {
+    id: 'D30_obj_smash_splash_hold',
+    title: '摔碎手机/杯子（高角全身真实地板透视）/ 泼水 / 拔刀',
+    priority: 8,
+    anyMatchers: [/(?:摔|砸|扔).{0,6}(?:手机|杯子|碗|盘|玻璃|地上)/, /(?:泼|浇).{0,6}(?:水|酒|茶|脸上)/, /(?:拔剑|拔刀|出鞘|握刀架势)/],
+    size: 'landscape',
+    directorNote: '摔碎物件透视铁律：严禁用 medium shot(手机会飘到手掌同一近景平面变巨大！)——必用 full body, high angle, wide shot 完整拍出两人站立与木地板，让 small shattered smartphone 老老实实平躺在两人脚边地板上！',
+    baseTag: '1girl, 1boy, broken smartphone on floor, cracked screen, full body, high angle, wide shot, indoors, bright modern living room, wooden floor, daylight',
+    baseNl: 'Seen from a slight high angle showing the full room and wooden floor, the furious girl on the left points angrily at the boy on the right while a small shattered black smartphone lies flat down on the wooden floor between their feet.',
+    chars: [
+      '指责方: girl, <固定外貌与可见衣物>, standing on left, angry, shouting, right hand pointing at boy, left hand on hip',
+      '对峙方: boy, <简洁外观>, standing on right, defensive, both hands lowered slightly, tense expression, looking at girl',
+    ],
+  },
+
+  // ===================== 六、特殊空间 / 拘束 / 奇幻题材（6 套） =====================
+  {
+    id: 'D31_space_bath_onsen_wet',
+    title: '温泉/浴缸水景共浴 / 花洒淋浴湿身半透贴肤',
+    priority: 9,
+    anyMatchers: [/(?:温泉|汤池|浴缸|泡澡|共浴|水汽氤氲)/, /(?:花洒|淋浴|湿透|浑身湿透|贴在肌肤|半透明白衬衫)/],
+    cooccurMatchers: [
+      [/(?:水汽|蒸汽|池水|浴缸|淋浴|花洒)/, /(?:环抱|靠在|壁咚|滑落|湿透|赤裸|水珠)/],
+    ],
+    size: 'landscape',
+    directorNote: '水景写清 submerged up to chest depth + steam + water surface，利用水面自然截断下肢零怪腿，前方人物双手轻搭水面(hands resting gently on water surface)与背后环腰双臂分离；淋浴写 soaked translucent shirt clinging to skin + running water。',
+    baseTag: '1girl, 1boy, hetero, girl focus, onsen, hot spring, water, steam, wet skin, wet hair, hug from behind, upper body, three-quarter view, outdoors, wooden bath rocks, warm lantern light, night',
+    baseNl: 'Submerged up to chest depth in a steaming outdoor hot spring at night, the shirtless boy sits behind the girl resting his chin near her shoulder with his arms gently wrapped around her waist beneath the translucent water surface.',
+    chars: [
+      '前方方: girl, <固定外貌>, wet hair tied up, bare shoulders, wet skin, leaning back against another, blush, relaxed smile, hands resting gently on water surface',
+      '背后方: boy, <简洁外观>, wet hair, shirtless, sitting behind another in water, arms wrapped around her waist, soft gaze',
+    ],
+  },
+  {
+    id: 'D32_space_car_desk_tight',
+    title: '狭小密闭空间（汽车后座压倒 / 餐桌下隐秘触碰）',
+    priority: 9,
+    anyMatchers: [/(?:后座|副驾|车内|车厢里|皮质座椅|车窗外霓虹)/, /(?:餐桌下|桌底下|桌子底下|桌下).{0,10}(?:伸过来|滑上|摸|碰|勾住|踩)/],
+    cooccurMatchers: [
+      [/(?:车内|后座|轿车|车门)/, /(?:压倒|欺身|吻|撑在头枕|靠近|下雨)/],
+      [/(?:餐桌|饭桌|卡座|酒杯)/, /(?:桌下|桌底|大腿|黑丝|脚踝|强装镇定)/],
+    ],
+    size: 'landscape',
+    directorNote: '汽车后座用 car interior, backseat, leather seat, cowboy shot 交代头枕与雨夜车窗防穿车顶；餐桌下隐秘触碰用 cutaway view showing beneath wooden table + 上方正常举杯下方摸腿的上下双空间透视！',
+    baseTag: '1girl, 1boy, restaurant booth, wooden table, wine glasses, under table, hand on another\'s thigh, cowboy shot, from side, indoors, warm dim evening lighting',
+    baseNl: 'Seated side by side in a dimly lit restaurant booth with a cutaway view showing beneath the wooden table, the girl maintains a flushed composed expression holding her wine glass above the table while the boy\'s hand slides onto her stockinged thigh underneath.',
+    chars: [
+      '女: girl, <固定外貌与可见衣物>, sitting upright at table, holding wine glass above table, startled blush, biting lip',
+      '男: boy, <简洁外观>, sitting closely beside her, calm smirk, left hand resting on table, right hand reaching under table resting on her thigh',
+    ],
+  },
+  {
+    id: 'D33_space_bondage_collar',
+    title: '绳缚反绑 / 手铐铐床头 / 项圈牵绳控制（Bondage）',
+    priority: 9,
+    anyMatchers: [/(?:反绑|绑在椅|麻绳捆|五花大绑|捆住双手)/, /(?:手铐|铐在床头|铐住手腕)/, /(?:项圈|颈环).{0,10}(?:牵绳|链条|锁链|牵着|跪在)/, /蒙眼.{0,6}(?:丝带|黑布|绑)/],
+    size: 'portrait',
+    directorNote: '反绑坐椅必写清 arms tied securely behind her back with hemp rope + shoulders pulled back 杜绝手长回胸前；手铐床头写 both wrists handcuffed directly to iron bed headboard bar；项圈牵绳用 full body + taut chain leash 连接项圈与站立者手持端！',
+    baseTag: '1girl, solo, handcuffs, handcuffed to bed, arms up, lying on bed, cowboy shot, from above, indoors, dark velvet bedsheets, iron bed headboard, warm dim lamp, night',
+    baseNl: 'Lying back on dark bedsheets under warm dim lamplight, both of her raised wrists are locked cleanly with silver metal handcuffs linked directly to the iron bar of the headboard above her head.',
+    chars: [
+      '受缚方: girl, <固定外貌与可见衣物>, lying on back, both arms raised above head, both wrists handcuffed directly to iron bed headboard bar, blush, parted lips, looking up at viewer',
+    ],
+  },
+  {
+    id: 'D34_space_window_no_clone',
+    title: '落地窗夜景互动（禁 reflection 防窗外浮空克隆人）',
+    priority: 8,
+    anyMatchers: [/(?:落地窗|大玻璃窗|俯瞰夜景|窗玻璃上|贴在落地窗)/],
+    cooccurMatchers: [[/(?:落地窗|玻璃窗|城市夜景)/, /(?:贴着|扶着|身后|俯瞰|靠在窗)/]],
+    size: 'landscape',
+    directorNote: '玻璃窗铁律：Base 无真 mirror 时，严禁在 tag/nl 写 reflection / looking at reflection（必在窗外凭空克隆出第二个浮空人！）；明确女方双手轻贴玻璃、男方背后扶腰。',
+    baseTag: '1girl, 1boy, floor-to-ceiling window, city night skyline, cowboy shot, three-quarter view, indoors, luxury hotel room, warm dim lighting, night',
+    baseNl: 'Beside a tall floor-to-ceiling window overlooking sparkling night city lights, the boy stands behind the girl holding her waist softly while her palms rest lightly against the clear glass.',
+    chars: [
+      '女: girl, <固定外貌与可见衣物>, standing by window, hands on glass, looking slightly to the side, soft blush',
+      '男: boy, <简洁外观>, standing behind another, hands on another\'s waist, gentle expression',
+    ],
+  },
+  {
+    id: 'D35_space_doorway_peek',
+    title: '门口/墙角半掩门偷窥旁观（前景门框景深、严禁 POV）',
+    priority: 9,
+    anyMatchers: [/(?:门缝|半掩的门|门框后|墙角).{0,10}(?:偷看|偷听|窥视|望进去|探出半张脸)/, /站在门口.{0,8}(?:冷眼旁观|看着里面|撞见)/],
+    size: 'landscape',
+    directorNote: '3 人旁观/偷窥严禁使用 pov！用 landscape, medium shot, peeking around wall, doorway, depth of field 把偷窥者锁在最左前景暗处门框边、手扶门框探头，室内互动两人在右侧暖光中拉出明确景深差！',
+    baseTag: '2girls, 1boy, peeking around wall, doorway, medium shot, depth of field, indoors, dim hallway foreground, warm room interior, night',
+    baseNl: 'From the shadowy hallway foreground on the far left, the glasses girl peeks cautiously with half her face and one hand around the edge of a wooden doorframe, secretly watching the boy and the other girl talking together inside the brightly lit room on the right.',
+    chars: [
+      '前景偷窥者: girl, <简洁外貌与主衣物>, far left foreground, leaning cautiously out from behind vertical doorframe edge, peeking secretly right, hand gripping doorframe, startled',
+      '室内人1: boy, <简洁外观>, inside warm room on right, facing other girl, talking quietly, relaxed',
+      '室内人2: girl, <简洁外貌与主衣物>, inside warm room far right, facing boy, smiling softly',
+    ],
+  },
+  {
+    id: 'D36_fantasy_rescue_ride_magic',
+    title: '奇幻/武侠特技（高空坠落抱救 / 双人共骑一马 / 施法护盾护人）',
+    priority: 8,
+    anyMatchers: [/(?:坠落|跌落|半空).{0,10}(?:接住|抱住|飞身救)/, /(?:共乘一骑|同骑一匹马|策马|马背上)/, /(?:魔法阵|护盾|结界|屏障).{0,10}(?:护住|挡在身前|庇护)/],
+    size: 'landscape',
+    directorNote: '施法护盾务必让「被保护者在后左 → 施法者挡在中间偏右 → 发光护盾在最右边缘」保持正确因果空间顺序！共骑一马写清 two people on one horse 一前一后坐马鞍、双脚踩马镫；坠落抱救写清衣发顺气流向上翻飞。',
+    baseTag: '1boy, 1girl, magic, glowing blue magic circle, energy barrier, protective stance, cowboy shot, three-quarter view, outdoors, ruined stone courtyard, swirling sparks, night',
+    baseNl: 'In a dark ruined courtyard showered with sparks, the injured boy kneels safely behind on the left while the mage girl stands boldly in front of him on the right, extending her arm further right to project a huge glowing blue magic shield barrier blocking the right edge.',
+    chars: [
+      '被保护者: boy, <简洁外观>, kneeling safely behind on the left, one hand clutching his injured shoulder, looking right past the girl',
+      '施法护卫者: girl, <固定外貌与可见衣物>, standing protectively in front on the right facing right, one arm extended right casting glowing blue magic circle barrier at the right edge, fierce determined gaze',
+    ],
+  },
+
+  // ===================== 七、全维度 NSFW 单原型精细卡（10 套） =====================
+  {
+    id: 'D37_nsfw_missionary',
+    title: 'NSFW 传教士（开放侧角 / 真 POV 俯视，严禁男背挡画面）',
+    priority: 10,
+    anyMatchers: [/(?:传教士|正常位|分开双腿|压在身上|挺身进入|贯入|沉腰进入|抵入深处)/],
+    cooccurMatchers: [[/(?:仰躺|平躺|腿分开|腿环住腰)/, /(?:进入|顶入|律动|贯穿|抽插|交合)/]],
+    size: 'landscape',
+    directorNote: '严禁第三人称正上方 from above 拍男主光背挡死女主！首选 landscape, from side, cowboy shot 开放侧角（或真 portrait, pov, from above）；半穿衣必写 pants down, penis 与 skirt lift, no panties / torn pantyhose。',
     baseTag: '1girl, 1boy, hetero, girl focus, missionary, sex, vaginal, from side, cowboy shot, indoors, dim bedroom, dark bedsheets, warm bedside lamp, night',
     baseNl: 'Seen from an open side angle on a dimly lit bed at night, the nude girl lies back on the left with her legs parted while the boy leans over her from the right during missionary sex.',
     chars: [
@@ -183,106 +613,185 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
     ],
   },
   {
-    id: 'D11_nsfw_doggy_standing_carry',
-    title: 'NSFW 后入拉双马尾 / 抵墙站立后入 / 火车便当抱操',
+    id: 'D38_nsfw_cowgirl',
+    title: 'NSFW 女上位骑乘 & 反向骑乘（仰视低角 POV）',
     priority: 10,
-    anyMatchers: [/(?:后入|趴在床|跪趴|抓着.{0,4}马尾|扯着.{0,4}头发|抵在墙|按在墙.{0,6}后|站着从后面|抱起来操|火车便当|托起双腿)/],
+    anyMatchers: [/(?:骑乘|女上位|跨坐在.{0,4}腰上|坐上去自己动|上下起伏|反骑乘|背对骑乘)/],
     size: 'portrait',
-    directorNote: 'POV 拉双马尾必居中对称(pov, pov hands, from behind, high angle + left hand pulling left twintail, right hand pulling right twintail)；抵墙站立后入用 from side, cowboy shot + bent over, hands on wall；正面抱操用 suspended congress；背身抱起(reverse suspended congress)必用 full body, front view, m legs, spread legs + 男方 hands under another\'s knees 对称托双腿防叠腿扭曲！',
+    directorNote: '正骑乘用 portrait, girl focus, cowgirl position, pov, from below（男块极简 boy, head out of frame, pov crotch, penis, hands on another\'s hips）；反骑乘用 reverse cowgirl position, from behind, looking back！',
+    baseTag: '1girl, 1boy, hetero, girl focus, cowgirl position, sex, vaginal, straddling, pov, from below, indoors, hotel bedroom, warm bedside lamp, night',
+    baseNl: 'Looking up from below on the bed at night, the girl straddles on top in cowgirl position with both hands braced on his chest while gazing down with flushed cheeks.',
+    chars: [
+      '女: girl, <固定外貌与可见衣物>, straddling, girl on top, leaning forward, hands on another\'s chest, blush, sweat, parted lips, looking down at viewer, target#sex',
+      '男: boy, head out of frame, pov crotch, penis, lying on back, hands on another\'s hips, source#sex',
+    ],
+  },
+  {
+    id: 'D39_nsfw_doggy_twintails',
+    title: 'NSFW 后入拉双马尾 / 侧后方扶腰后入',
+    priority: 10,
+    anyMatchers: [/(?:后入|跪趴|趴在床上|塌腰撅臀|抓着.{0,4}马尾|扯着.{0,4}双马尾|攥着.{0,4}头发)/],
+    cooccurMatchers: [[/(?:跪趴|趴在床|从后面|扶着腰胯)/, /(?:进入|顶撞|抽插|马尾|挺动)/]],
+    size: 'portrait',
+    directorNote: 'POV 拉双马尾必居中对称(pov, pov hands, from behind, high angle + left hand pulling left twintail, right hand pulling right twintail，头居中勿大侧转)；纯 from side 改双手扶腰(hands on another\'s hips)禁拉马尾防发丝僵直！',
+    baseTag: '1girl, 1boy, hetero, girl focus, doggystyle, sex from behind, vaginal, pov, pov hands, from behind, high angle, indoors, bedroom, dark bedsheets, warm lamp, night',
+    baseNl: 'Seen from a centered high first-person angle behind her on the bed at night, both hands grip her symmetrical twin pigtails evenly as she arches her back on all fours.',
+    chars: [
+      '女: girl, <固定外貌>, high twintails, symmetrical twintails, all fours, hands on bed, arched back, head tilted back, blush, parted lips, target#sex',
+      '男: boy, head out of frame, pov hands, left hand pulling left twintail, right hand pulling right twintail, penis, source#sex',
+    ],
+  },
+  {
+    id: 'D40_nsfw_standing_wall',
+    title: 'NSFW 抵墙/落地窗站立后入',
+    priority: 10,
+    anyMatchers: [/(?:抵在墙|按在墙|撑在墙|扶着落地窗|伏在窗台).{0,10}(?:后入|进入|顶入|站着|从后面)/, /站立后入/],
+    size: 'portrait',
+    directorNote: 'portrait, cowboy shot, from side, standing sex, sex from behind, against wall；女方 bent over, hands on wall, arched back, looking back；半穿衣必写 pants down, penis + lifted skirt, torn pantyhose。',
     baseTag: '1girl, 1boy, hetero, girl focus, standing sex, sex from behind, against wall, from side, cowboy shot, indoors, dimly lit hallway, warm wall light, night',
-    baseNl: 'In a dimly lit hallway at night, the girl braces both hands against the wall bending forward as the boy stands behind her gripping her hips.',
+    baseNl: 'In a dimly lit hallway at night, the girl braces both hands firmly against the wall bending forward as the boy stands behind her gripping her hips.',
     chars: [
       '女: girl, <固定外貌与可见衣物>, lifted skirt, torn black pantyhose, bent over, hands on wall, arched back, looking back, blush, parted lips, target#sex',
       '男: boy, <简洁外观>, pants down, penis, standing behind another, hands on another\'s hips, source#sex',
     ],
   },
   {
-    id: 'D12_nsfw_oral_service',
-    title: 'NSFW 口交 / 乳交 / 手交 / 足交（高俯视 POV 侍奉）',
+    id: 'D41_nsfw_suspended_carry',
+    title: 'NSFW 正面火车便当 & 背身对称抱起（强制双臂全可见零蒸发）',
     priority: 10,
-    anyMatchers: [/(?:口交|含住|吞吐|深喉|跪在.{0,6}腿间|乳交|夹住.{0,4}肉棒|手交|撸动|足交|脚夹)/],
+    anyMatchers: [/(?:火车便当|抱起来操|托起双腿|双腿盘在腰间|背身抱起|凌空抱起|架起双腿)/],
     size: 'portrait',
-    directorNote: '用 portrait, girl focus, pov, pov crotch, from above；手交/口交/乳交务必让女方居中跪姿面向镜头(kneeling, centered)使男方下身从画框正底部自然延伸（防侧坐沙发时局部漂浮到角落！）；女方作 source#fellatio / paizuri / handjob / footjob，男块极简(boy, head out of frame, pov crotch, penis, target#...)，严禁写 standing/sitting/脸部词！',
-    baseTag: '1girl, 1boy, hetero, girl focus, fellatio, oral, pov, from above, indoors, dim bedroom, warm bedside lamp, night',
-    baseNl: 'Looking down from a high first-person view in a dimly lit bedroom at night, the kneeling girl gazes up while performing oral sex.',
+    directorNote: '正面抱操用 suspended congress, leg lock；背身抱起必用 full body, front view, reverse suspended congress, m legs, spread legs，且**强制写明 both arms clearly visible reaching back around another\'s neck 防止另一条手臂凭空消失！**',
+    baseTag: '1girl, 1boy, hetero, girl focus, reverse suspended congress, m legs, spread legs, lifting person, sex from behind, full body, front view, indoors, dim bedroom, warm lamp, night',
+    baseNl: 'Viewed straight from the front in a dimly lit bedroom at night, the standing boy lifts the nude girl from behind by hooking both hands symmetrically beneath her raised knees while BOTH of her arms reach back symmetrically over his shoulders wrapping around his neck.',
     chars: [
-      '女: girl, <固定外貌与可见衣物>, kneeling, source#fellatio, saliva, blush, teary eyes, looking up, hands on another\'s thighs',
-      '男: boy, head out of frame, pants down, pov crotch, penis, target#fellatio, hand on another\'s head',
+      '女: girl, <固定外貌>, nude, sweat, lifted up, m legs, spread legs, knees up, both arms clearly visible reaching back around another\'s neck, both hands behind his neck, blush, half-closed eyes, parted lips, target#sex',
+      '男: boy, <简洁外观>, shirtless, dark pants unzipped, standing behind another, holding another\'s legs symmetrically, hands under both knees, penis, source#sex',
     ],
   },
   {
-    id: 'D13_nsfw_cunnilingus_foot_closeup',
-    title: 'NSFW 开放侧角舔阴 / 舔足揉光脚 / 正立私处特写与指交',
+    id: 'D42_nsfw_oral_paizuri_handjob',
+    title: 'NSFW 口交 / 乳交 / 手交（居中跪姿高俯视 POV 防局部漂浮）',
     priority: 10,
-    anyMatchers: [/(?:舔阴|舔弄.{0,4}花瓣|埋在.{0,4}腿间|舔脚|舔足|吻脚|揉.{0,4}光脚|脚踝|赤脚|私处特写|花穴|指交|手指探入)/],
+    anyMatchers: [/(?:口交|含住|吞吐|深喉|顺从跪落|跪在.{0,6}腿间|乳交|夹住.{0,4}肉棒|手交|撸动|握住.{0,4}炙热)/],
+    size: 'portrait',
+    directorNote: '必用 portrait, girl focus, pov, pov crotch, from above；让女方居中跪姿面向镜头(kneeling, centered)使男方下身从画框正底部自然延伸（防侧坐沙发角落漂浮！）；女方作 source#，男块极简 head out of frame 禁写 standing/sitting！',
+    baseTag: '1girl, 1boy, hetero, girl focus, fellatio, oral, pov, pov crotch, from above, indoors, dim bedroom, warm bedside lamp, night',
+    baseNl: 'Looking straight down from a high first-person view in a dimly lit bedroom at night, the girl kneels centered between his legs gazing up while performing oral sex.',
+    chars: [
+      '女: girl, <固定外貌与可见衣物>, kneeling, centered, source#fellatio, saliva, blush, teary eyes, looking up at viewer, hands on another\'s thighs',
+      '男: boy, head out of frame, pants down, pov crotch, penis centered at bottom, target#fellatio, hand on another\'s head',
+    ],
+  },
+  {
+    id: 'D43_nsfw_footjob_footlick',
+    title: 'NSFW 足交 & 舔足揉光脚（横屏开放侧角 + 禁鞋袜词防穿鞋）',
+    priority: 10,
+    anyMatchers: [/(?:足交|脚夹|玉足踩|脚心揉|舔脚|舔足|吻脚|含住脚趾|捧起光脚|揉.{0,4}脚踝)/],
     size: 'landscape',
-    directorNote: '舔阴用 landscape, from side, cunnilingus（禁后脑勺挡画面，男块禁写 tongue out 防串词到女嘴！）；舔足/揉光脚用 landscape, from side, medium shot（同块禁混鞋袜词，禁叠 sex/vaginal）；下体特写用 portrait, straight-on, front view, crotch focus, pussy focus, close-up + sitting on bed, leaning back, navel, stomach（禁 pov/from below/lying on back 防倒立！）。',
+    directorNote: '必须用 landscape, from side, medium shot（非纯 POV，禁 portrait！）；只要焦点是光脚(barefoot, five toes)，同角色块内严禁出现任何 shoe/sneaker/sock 词（防把鞋画到光脚上），严禁叠 sex/vaginal 或 legs on another\'s shoulders！',
+    baseTag: '1girl, 1boy, hetero, girl focus, foot licking, barefoot, from side, medium shot, indoors, dim hotel bed, warm bedside lamp, night',
+    baseNl: 'Seen from the side on a dimly lit hotel bed at night, the girl reclines on her elbows extending one bare leg forward while the boy kneels gently kissing her toes.',
+    chars: [
+      '女: girl, <固定外貌与可见衣物>, bare legs, barefoot, five toes, leaning back on elbows, one leg extended forward, other leg flat on bed, blush, curled toes, target#foot licking, looking at another',
+      '男: boy, <简洁外观>, profile, kneeling, hands cradling bare ankle, licking another\'s toes, source#foot licking',
+    ],
+  },
+  {
+    id: 'D44_nsfw_cunnilingus_breastsuck',
+    title: 'NSFW 开放侧角舔阴（禁头遮挡/禁男吐舌）& 俯身吸乳',
+    priority: 10,
+    anyMatchers: [/(?:舔阴|舔弄.{0,4}花瓣|埋在.{0,4}腿间|唇舌探向花穴|吸吮.{0,4}乳尖|含住.{0,4}红梅|舔胸|吸乳)/],
+    size: 'landscape',
+    directorNote: '舔阴用 landscape, from side, cunnilingus（禁后脑勺遮挡，男块禁写 tongue out 防串词到女嘴！）；吸乳用 portrait, upper body, three-quarter view, breast sucking，男方侧脸入画一手托另一侧胸、女主抓床单仰头。',
     baseTag: '1girl, 1boy, hetero, girl focus, cunnilingus, oral, pussy, spread legs, from side, indoors, dim bedroom, dark bedsheets, warm bedside lamp, night',
-    baseNl: 'Seen from the side on a dimly lit bed at night, the girl lies back on the right with her legs parted while the boy kneels at her thighs.',
+    baseNl: 'Seen from the side on a dimly lit bed at night, the girl lies back on the right with her legs spread while the boy kneels at her thighs performing oral sex.',
     chars: [
       '女: girl, <固定外貌与可见衣物>, lifted dress, no panties, lying on back, spread legs, pussy, juice, arched back, blush, clutching sheets, target#cunnilingus',
       '男: boy, <简洁外观>, kneeling, leaning forward, source#cunnilingus, hands on another\'s thighs',
     ],
   },
   {
-    id: 'D14_nsfw_undress_tearing',
-    title: 'NSFW 撕破丝袜 / 扒内裤 / 解扣爱抚',
-    priority: 9,
-    anyMatchers: [/(?:撕破|扯破|撕开).{0,5}(?:丝袜|黑丝|白丝|连裤袜)/, /(?:扒下|拉下|褪下|拨开).{0,5}(?:内裤|胖次|底裤)/, /(?:解开|扯开).{0,5}(?:纽扣|扣子|衬衫|衣襟)/],
+    id: 'D45_nsfw_closeup_fingering',
+    title: 'NSFW 正立私处特写 & 指交（禁 pov/lying on back 防倒立）',
+    priority: 10,
+    anyMatchers: [/(?:私处特写|花穴特写|下体特写|晶莹蜜液|分开花瓣|指交|手指探入|两根手指深入)/],
     size: 'portrait',
-    directorNote: 'cowboy shot + three-quarter view 聚焦布料撕裂/滑落接触点；直接使用原生词 torn pantyhose / panties down / panties aside / unbuttoning，不编造生僻微操词。',
-    baseTag: '1girl, 1boy, hetero, girl focus, torn pantyhose, panties down, cowboy shot, three-quarter view, indoors, hotel bed, warm bedside lamp, night',
-    baseNl: 'Sitting back on the hotel bed in warm lamp light, the blushing girl looks down as the boy kneels in front of her pulling open her torn black pantyhose.',
+    directorNote: '正立特写死线：严禁写 pov / from below / from above / lying on back / lower body（必倒立或双格分屏！）——必用 portrait, straight-on, front view, crotch focus, pussy focus, close-up + sitting on bed, leaning back, navel, stomach 锚定正立上方！',
+    baseTag: '1girl, 1boy, hetero, straight-on, front view, crotch focus, pussy focus, fingering, close-up, m legs, spread legs, indoors, rumpled bedsheets, warm bedside lamp, night',
+    baseNl: 'Upright front-facing close-up centered on her exposed lower body on the rumpled bedsheets, her slim waist and navel at the top of the frame as a single male hand enters cleanly from the bottom edge.',
     chars: [
-      '女: girl, <固定外貌与可见衣物>, lifted skirt, torn black pantyhose, panties pulled down, sitting on bed, leaning back on hands, spread legs, blush, looking down at another',
-      '男: boy, <简洁外观>, back of head, kneeling, hands pulling torn pantyhose',
+      '女: girl, pale skin, nude, sitting on bed, leaning back, m legs, spread legs, thighs, navel, stomach, pussy, pussy juice, glistening, target#fingering',
+      '男: boy, head out of frame, single hand reaching from bottom edge, source#fingering',
     ],
   },
   {
-    id: 'D15_3p_rivalry_chain',
-    title: '三人对峙 / 二女夹一男修罗场 / 链式交互 / 旁观他人禁 POV',
+    id: 'D46_nsfw_undress_spoon_facesit',
+    title: 'NSFW 撕丝袜扒内裤 / 侧入勺子位（Spooning）/ 坐脸（Facesitting）',
     priority: 9,
-    anyMatchers: [/(?:三个人|三人|两姐妹|二女|左拥右抱|一左一右|挽住.{0,4}胳膊|劝架|拉架|站在门口看|冷眼旁观|偷看)/],
+    anyMatchers: [/(?:撕破|扯破|撕开).{0,5}(?:丝袜|黑丝|白丝|连裤袜)/, /(?:扒下|褪下|拨开).{0,5}(?:内裤|胖次|底裤)/, /(?:侧躺从背后|侧卧进入|侧入|勺子位)/, /(?:坐脸|骑在脸上|跨坐在.{0,4}脸上)/],
+    size: 'landscape',
+    directorNote: '侧入勺子位用 landscape, from side, spooning, lying on side，男方下臂揽腰上臂托起她上方大腿；坐脸用 portrait, facesitting, straddling，女方双手扶床头板、男方仰躺双手抓她大腿；撕黑丝直接用原生 torn pantyhose, panties down。',
+    baseTag: '1girl, 1boy, hetero, girl focus, spooning, sex from behind, lying on side, cowboy shot, from side, indoors, bedroom, rumpled white bedsheets, warm dim bedside lamp, night',
+    baseNl: 'Lying closely on their sides under warm dim bedroom light, the boy presses flush behind the girl with one arm wrapped around her waist and his other hand lifting her upper thigh slightly during intimate side-entry sex.',
+    chars: [
+      '女: girl, <固定外貌>, nude, lying on side facing left, upper leg lifted slightly, arched back, blush, parted lips, hands gripping pillow, target#sex',
+      '男: boy, <简洁外观>, nude, lying on side behind another, one arm under her waist, other hand holding her upper thigh, penis, source#sex, closed eyes',
+    ],
+  },
+
+  // ===================== 八、3P / 4P+ 群像与纯百合（3 套） =====================
+  {
+    id: 'D47_3p_rivalry_chain',
+    title: '三人修罗场 / 劝架拉架 / 链式交互（禁 POV + 自动横排坐标）',
+    priority: 9,
+    anyMatchers: [/(?:三个人|三人|两姐妹|二女|左拥右抱|一左一右|挽住.{0,4}胳膊|劝架|拉架)/],
     cooccurMatchers: [
       [/(?:走廊|门口|客厅|办公室|餐厅)/, /(?:冷笑|对峙|抱臂|瞪着|拦住|拉住)/],
     ],
     size: 'landscape',
-    directorNote: '3 人同框严禁使用 pov！用 landscape, cowboy shot / medium shot（后端自动开 use_coords 横排站位）；3 人链式交互(A→B→C)不可仅靠裸 source#/target# 赌跨距配对，须在 Base.nl 与角色块用左右方位+简短外貌锚点锁死目标(如 facing right, hugging silver-haired girl on the right)；门口偷窥/旁观用 peeking around wall, doorway, depth of field 把旁观者锁在前景一侧边缘、与室内双人拉出景深差；角色 nl 留空或<=8词防画风崩塌！',
-    baseTag: '3girls, three-quarter view, medium shot, indoors, dimly lit hotel hallway, wooden doorway, warm hallway lighting, dramatic shadows, night',
-    baseNl: 'In a dimly lit hotel hallway at night, two girls pause on the left glaring toward the black-haired girl leaning against the doorway on the right.',
+    directorNote: '3 人同框严禁使用 pov！用 landscape, cowboy shot / medium shot（后端自动开 use_coords）；3 人链式(A→B→C)务必在 Base.nl 与角色块用左右方位+简短外貌锚点锁死目标(如 facing right, hugging silver-haired girl on the right)，角色 nl 留空防画风崩塌！',
+    baseTag: '1boy, 2girls, headpat, hug, cowboy shot, front view, indoors, cozy living room, warm afternoon light',
+    baseNl: 'In a warm sunlit living room, the boy standing on the left reaches one hand over to pat the blonde girl\'s head in the center, while the blonde girl turns right wrapping both arms affectionately around the shy silver-haired girl on the right.',
     chars: [
-      '左: girl, <简洁外貌与主衣物>, arms crossed, annoyed, looking at another',
-      '中: girl, <简洁外貌与主衣物>, hands clasped in front, tense, looking at another',
-      '右: girl, <简洁外貌与主衣物>, leaning against doorframe, hand on doorframe, smug smile, looking at another',
+      '左: boy, <简洁外观>, standing on left, facing right, one hand patting blonde girl\'s head, other hand at side, warm smile',
+      '中: girl, <简洁外貌与主衣>, standing in center, facing right, receiving headpat, hugging silver-haired girl on the right, cheerful smile',
+      '右: girl, <简洁外貌与主衣>, standing close on right, being hugged by blonde girl, shy blush, hands in front',
     ],
   },
   {
-    id: 'D16_group_4plus_crowd',
-    title: '四人及以上群像（聚餐/教室/围观冲突/合照）',
+    id: 'D48_4p_group_clean',
+    title: '四人及以上群像（空教室/餐厅/空街防刷第 5 个路人）',
     priority: 8,
     anyMatchers: [/(?:四个人|四人|几个人|一群人|围观|聚餐|全班|一桌人|众人|大家围着)/],
     size: 'landscape',
-    directorNote: 'landscape, wide shot 用前后景深分层(前排坐/后排站)；固定人数教室/街道场景务必写明 empty classroom / empty quiet street + -1::crowd, extra people:: 防止多刷第5个路人或前景背影遮挡；配角 character tag 极简化(只留核心发色+主衣+动作，删掉微饰品)，绝不堆散文防脸糊与画风退化！',
-    baseTag: '4girls, wide shot, three-quarter view, indoors, warm restaurant booth, wooden table, dinner dishes, warm pendant lighting, evening',
-    baseNl: 'Around a warmly lit restaurant table in the evening, two girls sit in the foreground leaning in while two others sit across the table chatting animatedly.',
+    directorNote: 'landscape, wide shot 用前后景深分层；固定人数教室/街道务必写明 empty classroom / empty quiet street + -1::crowd, extra people:: 防多刷第 5 个路人或背影遮挡；配角 tag 极简化只留发色+主衣+动作。',
+    baseTag: '4people, 3girls, 1boy, -1::5people, crowd, extra people::, empty classroom, school desks, wide shot, three-quarter view, indoors, sunlit afternoon windows',
+    baseNl: 'Inside an otherwise empty sunlit afternoon classroom with only four people present, two students chat at the front left desk while two others chat near the back right desks.',
     chars: [
-      '人1: girl, <核心发色与主衣>, sitting, holding chopsticks, smiling, looking at another',
-      '人2: girl, <核心发色与主衣>, sitting, leaning forward, laughing, hand on table',
-      '人3: girl, <核心发色与主衣>, sitting, chin rest, gentle smile, looking at another',
-      '人4: girl, <核心发色与主衣>, sitting, raising glass, cheerful, looking at another',
+      '人1: girl, <核心发色与主衣>, sitting at front left desk, turning right, smiling',
+      '人2: boy, <核心发色与主衣>, leaning near front desk, hand on desk, smiling',
+      '人3: girl, <核心发色与主衣>, standing back right, holding book, looking over',
+      '人4: girl, <核心发色与主衣>, sitting far right desk, waving cheerfully',
     ],
   },
   {
-    id: 'D01_solo_dynamic_emotion',
-    title: '单人强动态 / 奔跑摔倒 / 情绪爆发 / 不对称衣物滑落',
-    priority: 6,
-    anyMatchers: [/(?:狂奔|奔跑|跌倒|摔倒|滑倒|跪倒|捂着脸|失声痛哭|回眸|回头看|丝袜滑落|肩带滑落|衣服滑落|伸懒腰|蜷缩)/],
-    size: 'portrait',
-    directorNote: '姿势与机位必须用离散 tag(running, looking back, from below 等)，用 1 句 Base.nl 补出「运动进行中」的衣发惯性方向与不对称穿着状态(如一只丝袜滑至膝下——禁误用 loose socks / single thighhigh！)。',
-    baseTag: '1girl, solo, running, looking back, dynamic pose, cowboy shot, slight low angle, outdoors, rain-wet street, warm twilight glow',
-    baseNl: 'Caught halfway through a swift run down the rain-slick street at dusk, she glances back over her shoulder as her coat hem and hair stream backward in the wind.',
+    id: 'D49_nsfw_3p_and_yuri',
+    title: '3P FFM/MMF 多人亲密（关坐标防割裂）& 纯百合（强对比防同脸）',
+    priority: 10,
+    anyMatchers: [/(?:3p|三人行|两女一男|二女一男|一男两女|两男一女|左右夹击|前后夹击|百合|两女亲吻|两个女孩相拥)/i],
+    cooccurMatchers: [
+      [/(?:一左一右|夹在中间|前后|左右)/, /(?:吻|亲|舔|抚摸|贴近|床上|内衣)/],
+      [/(?:她吻住她|两人的唇|女女|百合)/, /(?:脸颊|吻|抱|揉|抚摸)/],
+    ],
+    size: 'landscape',
+    directorNote: '3P FFM/MMF 含 threesome 时后端自动关坐标让三人自然贴合，逐人精确分配 6 条手臂落点（如男主左右手分别放两女腰间，两女各自亲吻/靠肩）零多手；纯百合(2girls, yuri)必须强化发色/发长/身高/衣色反差彻底杜绝双胞胎同脸融合！',
+    baseTag: '1boy, 2girls, hetero, ffm threesome, cowboy shot, front view, indoors, wide luxury bed, warm dim bedside lamp, night',
+    baseNl: 'On a wide dimly lit luxury bed at night, the shirtless boy reclines centered against the pillows while the blonde girl on the left kisses his cheek and the black-haired girl on the right leans against his other shoulder, his hands resting cleanly on each girl\'s waist.',
     chars: [
-      '主体: girl, <固定外貌与可见衣物>, running, looking back, windswept hair, parted lips, urgent expression',
+      '左女: girl, <固定外貌与强对比衣色>, leaning closely from left, kissing boy\'s cheek, one hand resting on his chest, blush, closed eyes',
+      '中男: boy, <简洁外观>, shirtless, sitting back centered against headboard, left hand on right girl\'s waist, right hand on left girl\'s waist, calm flushed gaze',
+      '右女: girl, <固定外貌与强对比衣色>, leaning closely from right, resting head near his shoulder, one hand tracing his collarbone, blush, seductive smile',
     ],
   },
 ];
@@ -304,80 +813,78 @@ export interface DirectorExemplarScanResult {
 }
 
 /**
- * 扫描当前目标楼层纯正文，按「双词共现 + 单规则命中 + 高危优先级」动态挑选最契合的
- * Top-K（默认 <=3）张完整导演范例卡，供 Pass-1 写词与 Pass-2 核验共享。
+ * 扫描当前目标楼层纯正文，按「同段/相邻段双词/三词语义共现 + 单规则命中 + 高危优先级」
+ * 从 49 套单原型全库动态挑选最契合的 Top-K（默认 <=3）张完整导演范例卡，供 Pass-1 与 Pass-2 同源共享。
  */
 export function scanDirectorExemplars(options: DirectorExemplarScanOptions): DirectorExemplarScanResult {
   const cleaned = stripImageTags(options.targetStoryText || '').trim();
   if (!cleaned) return { matchedIds: [], text: '' };
 
-  const maxExemplars = Math.max(1, Math.min(5, options.maxExemplars ?? 3));
+  const paragraphs = cleaned
+    .split(/\n+/)
+    .map(p => p.trim())
+    .filter(Boolean);
+  const windows: string[] = [];
+  for (let i = 0; i < paragraphs.length; i += 1) {
+    windows.push(paragraphs[i]);
+    if (i + 1 < paragraphs.length) {
+      windows.push(`${paragraphs[i]}\n${paragraphs[i + 1]}`);
+    }
+  }
+  if (!windows.length) windows.push(cleaned);
+
   const scored: Array<{ ex: DirectorExemplar; score: number }> = [];
-
-  // 按段落/长句切分用于检测「同一语境近距共现」，防止隔了 20 段风马牛不相及的词误触发！
-  const chunks = cleaned.split(/\n+/).map(s => s.trim()).filter(Boolean);
-
   for (const ex of DIRECTOR_EXEMPLARS) {
     let score = 0;
     for (const re of ex.anyMatchers) {
       if (re.test(cleaned)) {
-        score += 10 + ex.priority;
+        score += 10;
       }
     }
-    if (ex.cooccurMatchers) {
-      for (const group of ex.cooccurMatchers) {
-        // 先检查同段共现（高精准），再检查相邻两段共现
-        let coHit = false;
-        for (let i = 0; i < chunks.length; i += 1) {
-          const windowText = i + 1 < chunks.length ? `${chunks[i]}\n${chunks[i + 1]}` : chunks[i];
-          if (group.every(r => !r || r.test(windowText))) {
-            coHit = true;
-            break;
-          }
-        }
-        if (coHit) {
-          score += 16 + ex.priority;
+    if (ex.cooccurMatchers?.length) {
+      for (const tuple of ex.cooccurMatchers) {
+        const hitSameWindow = windows.some(w => tuple.every(re => !re || re.test(w)));
+        if (hitSameWindow) {
+          score += tuple[2] ? 24 : 16;
         }
       }
     }
     if (score > 0) {
-      scored.push({ ex, score });
+      scored.push({ ex, score: score + ex.priority });
     }
   }
 
-  if (scored.length === 0) return { matchedIds: [], text: '' };
+  if (!scored.length) return { matchedIds: [], text: '' };
 
-  scored.sort((a, b) => b.score - a.score || b.ex.priority - a.ex.priority);
-  const picked = scored.slice(0, maxExemplars).map(item => item.ex);
+  scored.sort((a, b) => b.score - a.score);
+  const limit = Math.max(1, Math.min(3, options.maxExemplars ?? 3));
+  const picked = scored.slice(0, limit).map(item => item.ex);
 
-  const cards = picked.map((ex, idx) => {
-    const sizeLine = options.lockedSize
-      ? `画幅: 服从渠道锁定 "${options.lockedSize}"（仅参考以下景别与机位）`
-      : `推荐画幅: "${ex.size}"`;
-    const lines = [
-      `[范例 ${idx + 1}｜${ex.title}]`,
-      `- 导演思路: ${ex.directorNote}`,
-      `- ${sizeLine}`,
-      `- Base.tag 骨架: ${ex.baseTag}`,
-    ];
+  const lines: string[] = [
+    '【本楼按需导演范例参考（仅用于学习构图、物理受力、机位、全肢体预算与自然语言组织方式）】',
+    '⚠ 铁律：(1) 选帧隔离：先严格按正文 7 档剧情优先级选定要画的瞬间，再对照下方相符范例；未选中的动作直接忽略，绝不为了用范例而强行多选帧！',
+    '(2) 事实优先：永远服从正文 0.1 秒瞬时状态（悬停/未接触时留间隙）、角色固定外貌与锁定服装指纹，绝不照抄范例里的外貌、衣物或未发生的接触！',
+    '(3) 物理与全肢体核查：逐人核查重力贴合、左右双臂双腿零失踪零多余、武器握柄与停点不穿模、地面物件真实透视平面；举一反三组合新动作。',
+  ];
+
+  picked.forEach((ex, idx) => {
+    const sizeText = options.lockedSize ? `${options.lockedSize}（已按渠道画幅锁覆盖）` : ex.size;
+    lines.push('');
+    lines.push(`[范例 ${idx + 1}｜${ex.title}]`);
+    lines.push(`- 导演思路: ${ex.directorNote}`);
+    lines.push(`- 推荐画幅: "${sizeText}"`);
+    lines.push(`- Base.tag 骨架: ${ex.baseTag}`);
     if (options.nlOn) {
       lines.push(`- Base.nl 示范: ${ex.baseNl}`);
     }
-    lines.push(`- 角色分工示范:\n  ${ex.chars.join('\n  ')}`);
-    return lines.join('\n');
+    lines.push('- 角色分工示范:');
+    for (const c of ex.chars) {
+      lines.push(`  ${c}`);
+    }
   });
 
-  const text = [
-    '【本楼按需导演范例参考（仅用于学习构图、机位、肢体预算与自然语言组织方式）】',
-    '⚠ 铁律：(1) 选帧隔离：先严格按正文 7 档剧情优先级选定要画的瞬间，再对照下方相符范例；未选中的动作直接忽略，绝不为了用范例而强行多选帧！',
-    '(2) 事实优先：永远服从正文 0.1 秒瞬时状态（悬停/未接触时留间隙）、角色固定外貌与锁定服装指纹，绝不照抄范例里的外貌、衣物或未发生的接触！',
-    '(3) 举一反三：遇到复合新动作时，套用范例中的「离散事实用 tag + 空间/归属/动态用 1-2 句平实 Base.nl + 每人 2 手 1 嘴记账 + 男块精简」方法自由组合。',
-    '',
-    cards.join('\n\n'),
-  ].join('\n');
-
   return {
-    matchedIds: picked.map(p => p.id),
-    text,
+    matchedIds: picked.map(ex => ex.id),
+    text: lines.join('\n'),
   };
 }

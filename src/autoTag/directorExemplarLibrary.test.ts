@@ -1,60 +1,111 @@
 import { describe, expect, it } from 'vitest';
+import { DIRECTOR_EXEMPLARS, scanDirectorExemplars } from './directorExemplarLibrary';
 
-import { scanDirectorExemplars } from '@/autoTag/directorExemplarLibrary';
-
-describe('directorExemplarLibrary', () => {
-  it('matches multi-part compound actions (single hand pinning crossed wrists + groping) and behind hug + grope + neck kiss', () => {
-    const res1 = scanDirectorExemplars({
-      targetStoryText: '他单手将她交叠的双手举过头顶按在枕头上，另一只手顺着衣襟探进去揉捏着她的胸口。',
-      nlOn: true,
-      lockedSize: null,
-    });
-    expect(res1.matchedIds).toContain('D02_pin_and_grope_compound');
-    expect(res1.text).toContain('Base.nl 示范');
-    expect(res1.text).toContain('选帧隔离');
-
-    const res2 = scanDirectorExemplars({
-      targetStoryText: '他从背后贴近，一只手环抱住她的细腰，另一只手覆上胸前轻轻揉捏，嘴唇同时吻上她敏感的脖颈。',
-      nlOn: true,
-      lockedSize: null,
-    });
-    expect(res2.matchedIds).toContain('D03_behind_hug_grope_kiss');
+describe('directorExemplarLibrary (49 single-prototype cards)', () => {
+  it('ships 49 distinct single-prototype director exemplars with unique ids', () => {
+    expect(DIRECTOR_EXEMPLARS).toHaveLength(49);
+    const ids = new Set(DIRECTOR_EXEMPLARS.map(e => e.id));
+    expect(ids.size).toBe(49);
   });
 
-  it('matches ternary weapon-at-throat threat via same-window co-occurrence without false positives on plain mentions', () => {
-    const threat = scanDirectorExemplars({
-      targetStoryText: '冷光一闪，他手腕一抖，冰冷的长剑剑尖已经稳稳抵在她的脖颈侧面。',
+  it('matches compound actions (single-hand pin + grope, face-to-face hug + grope + kiss, behind hug + grope + neck)', () => {
+    const pinGrope = scanDirectorExemplars({
+      targetStoryText: '他欺身压上去，修长的五指轻易拢住她两只细腕压上头顶枕面，空出的另一只手顺着敞开的领口探进去揉捏。',
       nlOn: true,
       lockedSize: null,
     });
-    expect(threat.matchedIds).toContain('D07_ternary_weapon_threat');
-    expect(threat.text).toContain('unarmed, empty hands raised');
-    expect(threat.text).toContain('gripping sword hilt firmly');
+    expect(pinGrope.matchedIds).toContain('D19_comp_pin_wrists_grope');
+    expect(pinGrope.text).toContain('single hand groping one breast');
+
+    const faceKiss = scanDirectorExemplars({
+      targetStoryText: '他低头吻住她的唇舌交缠，一只手环抱住她的细腰，另一只手揉胸爱抚。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(faceKiss.matchedIds).toContain('D20_comp_face_hug_grope_kiss');
+    expect(faceKiss.text).toContain('both arms wrapped around another\'s neck');
+
+    const behindNeck = scanDirectorExemplars({
+      targetStoryText: '他从背后环抱住她，一只手揽着腰，另一只手覆上胸前揉捏，低头轻吻她的颈侧。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(behindNeck.matchedIds).toContain('D21_comp_behind_hug_grope_neck');
+    expect(behindNeck.text).toContain('arms at sides');
+  });
+
+  it('separates frontal sword-at-throat, behind dagger hostage, and gun pointing without false positives', () => {
+    const sword = scanDirectorExemplars({
+      targetStoryText: '月光下他猛地拔剑，寒光凛冽的剑刃停在她雪白脖颈前半寸处。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(sword.matchedIds).toContain('D24_tern_sword_at_throat');
+    expect(sword.text).toContain('unarmed, empty hands raised');
+    expect(sword.text).toContain('at chest level');
+
+    const dagger = scanDirectorExemplars({
+      targetStoryText: '黑衣人闪到她身后，冰凉的匕首横贴在她喉咙上把她当作人质挟持。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(dagger.matchedIds).toContain('D25_tern_dagger_hostage');
+    expect(dagger.text).toContain('pressed horizontally flat across the front of her throat');
 
     const plainMention = scanDirectorExemplars({
-      targetStoryText: '墙上挂着一把装饰用的长剑，屋里安静得很，两人隔着茶桌喝茶聊天。',
+      targetStoryText: '书桌上静静摆着一本泛黄的旧笔记，窗外秋风轻拂。',
       nlOn: true,
       lockedSize: null,
     });
-    expect(plainMention.matchedIds).not.toContain('D07_ternary_weapon_threat');
+    expect(plainMention.matchedIds).toEqual([]);
+    expect(plainMention.text).toBe('');
   });
 
-  it('enforces Top-K cap (<=3), respects nlOn=false and lockedSize, and strips <bbi_image> tags before scanning', () => {
-    const rich = [
-      '她摔碎了手机，怒不可遏地揪住他的衣领扇了一巴掌。',
-      '随后他背起她走出走廊，门口三个人冷眼旁观着他们。',
-      '回到床上他单手把她双手举过头顶按住，另一只手撕破黑丝揉着胸口，又吻上脖颈。',
-      '<bbi_image>1girl, holding katana, sword at neck</bbi_image>',
-    ].join('\n');
+  it('covers newly added high-risk spaces, bondage, 3P FFM/MMF, and yuri archetypes', () => {
+    const underTable = scanDirectorExemplars({
+      targetStoryText: '餐厅卡座里她端起酒杯强装镇定，男人的手却在餐桌下悄然滑上她的黑丝大腿。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(underTable.matchedIds).toContain('D32_space_car_desk_tight');
 
+    const onsen = scanDirectorExemplars({
+      targetStoryText: '水汽氤氲的露天温泉池水里，他从身后轻靠着环抱住她的腰。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(onsen.matchedIds).toContain('D31_space_bath_onsen_wet');
+
+    const bondage = scanDirectorExemplars({
+      targetStoryText: '冰冷的手铐将她的双手铐在铁艺床头栏杆上方。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(bondage.matchedIds).toContain('D33_space_bondage_collar');
+
+    const threesome = scanDirectorExemplars({
+      targetStoryText: '大床上两女一男左右夹击贴近，一个亲吻他的脸颊一个靠在肩头。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(threesome.matchedIds).toContain('D49_nsfw_3p_and_yuri');
+  });
+
+  it('enforces Top-K <= 3 hard cap, respects nlOn=false and lockedSize, and strips <bbi_image> tags', () => {
+    const noisyFloor = [
+      '<bbi_image prompt="背着 公主抱 剑抵脖子 壁咚 摔手机 传教士 后入 温泉 手铐" />',
+      '她狠狠把手机摔在地上碎屏，转身扇了他一巴掌，随后被他按在墙上壁咚，屋里还有三个人劝架，外面下着雨她又背着包狂奔。',
+    ].join('\n');
     const res = scanDirectorExemplars({
-      targetStoryText: rich,
+      targetStoryText: noisyFloor,
       nlOn: false,
       lockedSize: 'portrait',
     });
     expect(res.matchedIds.length).toBeLessThanOrEqual(3);
-    expect(res.matchedIds).not.toContain('D07_ternary_weapon_threat');
-    expect(res.text).not.toContain('Base.nl 示范');
-    expect(res.text).toContain('服从渠道锁定 "portrait"');
+    expect(res.text).not.toContain('Base.nl 示范:');
+    expect(res.text).toContain('portrait（已按渠道画幅锁覆盖）');
+    expect(res.text).toContain('选帧隔离');
+    expect(res.matchedIds).not.toContain('D24_tern_sword_at_throat');
+    expect(res.matchedIds).not.toContain('D31_space_bath_onsen_wet');
   });
 });

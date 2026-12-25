@@ -607,7 +607,7 @@ export function buildNaiParameters(nai: NaiRunConfig, values: NaiGenerateValues)
     params.reference_image_multiple_cached = [];
     const rawChars = naiSupportsCharacterPrompts(nai.model) ? (values.characters ?? []) : [];
     const spreadCoords = shouldSpreadGroupCoords(values.prompt, rawChars, orientation);
-    const omitVerboseNl = isNai45(nai.model) && rawChars.length >= 2;
+    const omitVerboseNl = (isNai45(nai.model) || isNai5(nai.model)) && rawChars.length >= 2;
     const charCaptions = rawChars.map((character, idx) => ({
       char_caption: characterCaption(character, { omitVerboseNl }),
       centers: spreadCoords ? groupCenters(idx, rawChars.length) : [{ x: 0.5, y: 0.5 }],
