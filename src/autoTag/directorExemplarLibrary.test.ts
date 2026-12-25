@@ -15,7 +15,8 @@ describe('directorExemplarLibrary (49 single-prototype cards)', () => {
       lockedSize: null,
     });
     expect(pinGrope.matchedIds).toContain('D19_comp_pin_wrists_grope');
-    expect(pinGrope.text).toContain('single hand groping one breast');
+    expect(pinGrope.text).toContain('single right hand groping one breast');
+    expect(pinGrope.text).toContain('pov, pov hands, from above');
 
     const faceKiss = scanDirectorExemplars({
       targetStoryText: '他低头吻住她的唇舌交缠，一只手环抱住她的细腰，另一只手揉胸爱抚。',
@@ -23,7 +24,8 @@ describe('directorExemplarLibrary (49 single-prototype cards)', () => {
       lockedSize: null,
     });
     expect(faceKiss.matchedIds).toContain('D20_comp_face_hug_grope_kiss');
-    expect(faceKiss.text).toContain('both arms wrapped around another\'s neck');
+    expect(faceKiss.text).toContain('pov, pov hands');
+    expect(faceKiss.text).toContain('kissing viewer');
 
     const behindNeck = scanDirectorExemplars({
       targetStoryText: '他从背后环抱住她，一只手揽着腰，另一只手覆上胸前揉捏，低头轻吻她的颈侧。',
