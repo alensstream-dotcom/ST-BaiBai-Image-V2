@@ -17,6 +17,7 @@ import {
   fetchWorldInfo,
 } from '@/autoTag/context';
 import type { BookMemoryContext } from '@/autoTag/bookMemory';
+import { scanBuiltinVisualLibrary } from '@/autoTag/builtinVisualLibrary';
 import { buildRecentWardrobeBlock } from '@/autoTag/wardrobe';
 import { isAiStoryMessage, isStoryMessage, type STContext } from '@/st/context';
 import type { AutoTagSettings } from '@/state/settings';
@@ -468,6 +469,20 @@ ${comicSizeRule}
   if (charCard) messages.push({ role: 'system', content: buildCharCardSystem(charCard) });
   if (persona) messages.push({ role: 'system', content: buildPersonaSystem(persona) });
   if (worldInfo) messages.push({ role: 'system', content: buildWorldInfoSystem(worldInfo) });
+  // 插件内置服装与场景光影词库（W6 + E4）：独立与预设模式均生效，只扫最近 2 层纯剧情（已剥离旧 <bbi_image>），
+  // 绝不污染主聊天剧情模型，且自动与外部酒馆世界书去重。
+  if (!profile.comic && options.builtinVisualLibrary !== false) {
+    const builtinScanFloors = recentFloors(context, targetFloor, Math.min(2, options.contextMessages));
+    const builtinScanTexts = builtinScanFloors.map(floor =>
+      floor === targetFloor
+        ? preparedTarget.segments.map(s => s.text).join('\n')
+        : cleanHistoryText(context.chat[floor].mes, settings.excludes.customStripTags),
+    );
+    const builtinHit = scanBuiltinVisualLibrary(builtinScanTexts, worldInfo);
+    if (builtinHit.text) {
+      messages.push({ role: 'system', content: builtinHit.text });
+    }
+  }
   // 后端书写规范(ComfyUI/NAI)压在固定协议之前;无适用规范时不占消息位。
   if (spec) messages.push({ role: 'system', content: spec });
   messages.push({ role: 'system', content: profile.comic ? comicContract : fixedContract });

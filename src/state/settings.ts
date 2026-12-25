@@ -687,6 +687,8 @@ export interface AutoTagSettings {
   retryCount: number;
   /** 写入 tag 后是否立即调用出图渠道自动生成图片(默认开;关闭则卡片上手动点「生成」)。 */
   autoGenerate: boolean;
+  /** 是否启用插件内置服装与场景光影词库（W6 + E4，默认开；无需在酒馆手动导入世界书）。 */
+  builtinVisualLibrary?: boolean;
   /** 可编辑提示词集(破限/后端规范/思维链);空串 = 回落内置默认。 */
   prompts: AutoTagPrompts;
 }
@@ -1730,6 +1732,7 @@ function defaults(): ImageSettings {
       maxImages: 2,
       retryCount: 1,
       autoGenerate: true,
+      builtinVisualLibrary: true,
       prompts: {
         jailbreak: '',
         naiSpec: '',
@@ -2672,6 +2675,10 @@ function normalize(raw: unknown): ImageSettings {
         : d.autoTag.retryCount,
     autoGenerate:
       typeof rt.autoGenerate === 'boolean' ? rt.autoGenerate : d.autoTag.autoGenerate,
+    builtinVisualLibrary:
+      typeof rt.builtinVisualLibrary === 'boolean'
+        ? rt.builtinVisualLibrary
+        : (d.autoTag.builtinVisualLibrary ?? true),
     // 可编辑提示词集:逐字段兜底;旧版 jailbreakPrompt 字段迁移进 prompts.jailbreak
     prompts: (() => {
       const rp = (rt.prompts ?? {}) as Partial<AutoTagPrompts>;

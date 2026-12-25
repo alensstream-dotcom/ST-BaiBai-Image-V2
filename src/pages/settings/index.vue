@@ -773,6 +773,12 @@ async function confirmUpdate() {
         </label>
         <p class="bbi-field-hint">写入 tag 后立即按当前出图渠道自动出图;关闭则只写 tag,在卡片上手动生成。</p>
 
+        <label class="bbi-switch-row">
+          <span class="bbi-field-label">内置服装与场景词库（W6 + E4）</span>
+          <input v-model="settings.autoTag.builtinVisualLibrary" type="checkbox" class="bbi-checkbox" />
+        </label>
+        <p class="bbi-field-hint">由插件内置自动扫描纯剧情并注入穿搭池与实景光影词条，无需在酒馆导入或挂载世界书，也不污染主对话上下文；更新插件自动同步新版。</p>
+
         <label class="bbi-num-row">
           <span class="bbi-field-label">携带最近 AI 楼数</span>
           <input
