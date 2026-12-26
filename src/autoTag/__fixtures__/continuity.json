@@ -1,0 +1,896 @@
+{
+  "revision": 1,
+  "kind": "synthetic-acceptance-spec",
+  "profiles": [
+    {
+      "name": "林雪",
+      "aliases": [
+        "阿雪"
+      ],
+      "hair": "dark blue hair",
+      "eyes": "blue eyes"
+    },
+    {
+      "name": "周远",
+      "aliases": [],
+      "hair": "black hair",
+      "eyes": "brown eyes"
+    }
+  ],
+  "cases": [
+    {
+      "id": "D01",
+      "refs": [
+        "W05",
+        "G01",
+        "X03"
+      ],
+      "opening": {
+        "周远": "dark grey collared long-sleeve shirt, rolled-up sleeves"
+      },
+      "floors": [
+        {
+          "floor": 15,
+          "story": [
+            {
+              "p": "P7",
+              "text": "这与想象中的不同。"
+            },
+            {
+              "p": "P58",
+              "text": "周远穿着紧身短袖。"
+            },
+            {
+              "p": "P127",
+              "text": "导演想找照片里的人，周远仍在摄影棚。"
+            },
+            {
+              "p": "P134",
+              "text": "周远站在灯下。"
+            }
+          ],
+          "plan": {
+            "images": [
+              {
+                "position": "P134",
+                "tag": "1boy, upper body, indoors",
+                "nl": "",
+                "characters": [
+                  {
+                    "name": "周远",
+                    "tag": "boy, tight dark grey short-sleeve t-shirt, standing",
+                    "nl": ""
+                  }
+                ]
+              }
+            ],
+            "changes": [],
+            "wardrobe": {
+              "周远": "tight dark grey short-sleeve t-shirt"
+            }
+          },
+          "verifier": {
+            "fixes": []
+          }
+        }
+      ],
+      "expect": {
+        "main": [
+          "15/P134"
+        ],
+        "include": {
+          "15/P134": [
+            "short-sleeve"
+          ]
+        },
+        "exclude": {
+          "15/P134": [
+            "rolled-up",
+            "long-sleeve"
+          ]
+        }
+      }
+    },
+    {
+      "id": "D02",
+      "refs": [
+        "G02",
+        "W17",
+        "H02",
+        "H08",
+        "X04"
+      ],
+      "opening": {
+        "周远": "dark grey shirt, rolled-up sleeves"
+      },
+      "floors": [
+        {
+          "floor": 18,
+          "story": [
+            {
+              "p": "P4",
+              "text": "周远穿着一件长袖白衬衫。"
+            },
+            {
+              "p": "P34",
+              "text": "有人催他挽起袖子。"
+            },
+            {
+              "p": "P36",
+              "text": "他拒绝了。"
+            },
+            {
+              "p": "P88",
+              "text": "周远站在教室门口。"
+            },
+            {
+              "p": "P121",
+              "text": "林雪在校园的树荫下。"
+            },
+            {
+              "p": "P126",
+              "text": "林雪已经坐上车。"
+            },
+            {
+              "p": "P128",
+              "text": "她靠在车里接电话。"
+            },
+            {
+              "p": "P129",
+              "text": "通话快结束了。"
+            },
+            {
+              "p": "P130",
+              "text": "她笑了。"
+            },
+            {
+              "p": "P131",
+              "text": "她看向窗外。"
+            },
+            {
+              "p": "P132",
+              "text": "FUTURE_SENTINEL"
+            }
+          ],
+          "plan": {
+            "images": [
+              {
+                "position": "P88",
+                "tag": "1boy, cowboy shot, indoors, classroom",
+                "nl": "",
+                "characters": [
+                  {
+                    "name": "周远",
+                    "tag": "boy, white collared long-sleeve shirt, standing",
+                    "nl": ""
+                  }
+                ]
+              },
+              {
+                "position": "P121",
+                "tag": "1girl, outdoors, upper body",
+                "nl": "",
+                "characters": [
+                  {
+                    "name": "林雪",
+                    "tag": "girl, standing",
+                    "nl": ""
+                  }
+                ]
+              },
+              {
+                "position": "P131",
+                "tag": "1girl, upper body, car interior, side window",
+                "nl": "She looks out of the car window.",
+                "characters": [
+                  {
+                    "name": "林雪",
+                    "tag": "girl, sitting, looking away",
+                    "nl": ""
+                  }
+                ]
+              }
+            ],
+            "changes": [],
+            "wardrobe": {
+              "周远": "white collared long-sleeve shirt"
+            }
+          },
+          "verifier": {
+            "fixes": [
+              {
+                "index": 2,
+                "tag": "1girl, indoors, upper body, wooden windowsill",
+                "nl": "She sits in a room beside a wooden windowsill.",
+                "characters": [
+                  {
+                    "name": "林雪",
+                    "tag": "girl, sitting, looking away",
+                    "nl": ""
+                  }
+                ],
+                "reason": "改为室内"
+              }
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "forceCutoffForUnitTest": "18/P131",
+        "proofContainsAny": [
+          "18/P126",
+          "18/P128"
+        ],
+        "requestExcludes": [
+          "FUTURE_SENTINEL"
+        ],
+        "rejectIndex": [
+          2
+        ],
+        "include": {
+          "18/P88": [
+            "white collared long-sleeve shirt"
+          ],
+          "18/P131": [
+            "car interior"
+          ]
+        },
+        "exclude": {
+          "18/P88": [
+            "rolled-up",
+            "dark grey"
+          ],
+          "18/P131": [
+            "wooden windowsill"
+          ]
+        }
+      }
+    },
+    {
+      "id": "D03",
+      "refs": [
+        "G08",
+        "G09",
+        "G10",
+        "X01"
+      ],
+      "opening": {
+        "林雪": "grey skirt, brown boots"
+      },
+      "floors": [
+        {
+          "floor": 12,
+          "story": [
+            {
+              "p": "P118",
+              "text": "林雪抱着被子坐起来，衣着看不清。"
+            },
+            {
+              "p": "P124",
+              "text": "林雪起身穿衣服。"
+            },
+            {
+              "p": "P135",
+              "text": "林雪穿着浅蓝衬衫坐进车里。"
+            }
+          ],
+          "plan": {
+            "images": [
+              {
+                "position": "P118",
+                "tag": "1girl, upper body",
+                "nl": "",
+                "characters": [
+                  {
+                    "name": "林雪",
+                    "tag": "girl, nude, hugging blanket",
+                    "nl": ""
+                  }
+                ]
+              },
+              {
+                "position": "P135",
+                "tag": "1girl, upper body, car interior",
+                "nl": "",
+                "characters": [
+                  {
+                    "name": "林雪",
+                    "tag": "girl, light blue collared shirt",
+                    "nl": ""
+                  }
+                ]
+              }
+            ],
+            "changes": [],
+            "wardrobe": {
+              "林雪": "light blue collared shirt, grey skirt, brown boots"
+            }
+          },
+          "verifier": {
+            "fixes": []
+          }
+        },
+        {
+          "floor": 17,
+          "story": [
+            {
+              "p": "P2",
+              "text": "林雪穿上米色毛衣，换好浅蓝牛仔裤。"
+            },
+            {
+              "p": "P3",
+              "text": "她正低头看书。"
+            }
+          ],
+          "plan": {
+            "images": [
+              {
+                "position": "P3",
+                "tag": "1girl, close-up",
+                "nl": "",
+                "characters": [
+                  {
+                    "name": "林雪",
+                    "tag": "girl, looking down",
+                    "nl": ""
+                  }
+                ]
+              }
+            ],
+            "changes": [],
+            "wardrobe": {
+              "林雪": "beige sweater, light blue jeans"
+            }
+          },
+          "verifier": {
+            "fixes": []
+          }
+        }
+      ],
+      "expect": {
+        "noFloorSummaryAtom": [
+          "nude"
+        ],
+        "topAtEnd": "beige sweater",
+        "bottomAtEnd": "light blue jeans",
+        "exclude": {
+          "17/P3": [
+            "jeans",
+            "boots"
+          ]
+        },
+        "variant": "若 P120 增加明确脱靴且无再穿证据，P135 不可依靠楼末提案恢复靴子。"
+      }
+    },
+    {
+      "id": "D04",
+      "refs": [
+        "W19",
+        "W20",
+        "W08",
+        "S05",
+        "X05"
+      ],
+      "opening": {
+        "林雪": "grey shirt, black skirt"
+      },
+      "floors": [
+        {
+          "floor": 19,
+          "story": [
+            {
+              "p": "P95",
+              "text": "新闻写道，乐团首次日本巡回将于本月启动。"
+            },
+            {
+              "p": "P104",
+              "text": "林雪仍在读报。"
+            },
+            {
+              "p": "P105",
+              "text": "一个多星期过去了。"
+            }
+          ],
+          "plan": {
+            "images": [],
+            "changes": [],
+            "wardrobe": {}
+          },
+          "verifier": {
+            "fixes": []
+          }
+        },
+        {
+          "floor": 20,
+          "story": [
+            {
+              "p": "P29",
+              "text": "林雪把打开的教材推到同桌面前。"
+            },
+            {
+              "p": "P31",
+              "text": "能一起读书，就算在梦里也没有奢望过。"
+            },
+            {
+              "p": "P42",
+              "text": "林雪红着脸抢回教材。"
+            },
+            {
+              "p": "P81",
+              "text": "她在车外站住。"
+            },
+            {
+              "p": "P110",
+              "text": "周远穿着灰粉色连帽衫走到片场。"
+            }
+          ],
+          "plan": {
+            "images": [
+              {
+                "position": "P29",
+                "tag": "1girl, upper body, classroom",
+                "nl": "",
+                "characters": [
+                  {
+                    "name": "林雪",
+                    "tag": "girl, cream knit cardigan, white blouse, pushing textbook",
+                    "nl": ""
+                  }
+                ]
+              },
+              {
+                "position": "P42",
+                "tag": "1girl, upper body, classroom",
+                "nl": "",
+                "characters": [
+                  {
+                    "name": "林雪",
+                    "tag": "girl, cream knit cardigan, white blouse, holding textbook",
+                    "nl": ""
+                  }
+                ]
+              },
+              {
+                "position": "P81",
+                "tag": "1girl, upper body, parking garage",
+                "nl": "",
+                "characters": [
+                  {
+                    "name": "林雪",
+                    "tag": "girl, cream knit cardigan, white blouse, standing",
+                    "nl": ""
+                  }
+                ]
+              },
+              {
+                "position": "P110",
+                "tag": "1boy, cowboy shot, outdoors",
+                "nl": "",
+                "characters": [
+                  {
+                    "name": "周远",
+                    "tag": "boy, dusty pink zip-up hoodie",
+                    "nl": ""
+                  }
+                ]
+              }
+            ],
+            "changes": [],
+            "wardrobe": {
+              "林雪": "cream knit cardigan, white blouse, dark navy pleated skirt, brown loafers",
+              "周远": "dusty pink zip-up hoodie"
+            }
+          },
+          "verifier": {
+            "fixes": []
+          }
+        },
+        {
+          "floor": 21,
+          "story": [
+            {
+              "p": "P1",
+              "text": "林雪仍在课堂看书。"
+            }
+          ],
+          "plan": {
+            "images": [],
+            "changes": [],
+            "wardrobe": {}
+          },
+          "verifier": {
+            "fixes": []
+          }
+        }
+      ],
+      "expect": {
+        "dayAt": [
+          "19/P105"
+        ],
+        "notDayAt": [
+          "19/P95"
+        ],
+        "main": [
+          "20/P42",
+          "20/P81",
+          "20/P110",
+          "21/P1"
+        ],
+        "noCondition": [
+          "dust"
+        ],
+        "openingIncludesAt21": [
+          "brown loafers",
+          "dusty pink zip-up hoodie"
+        ],
+        "syntheticNextFloor": true
+      }
+    },
+    {
+      "id": "D05",
+      "refs": [
+        "I09",
+        "I10",
+        "I11",
+        "X02"
+      ],
+      "opening": {},
+      "floors": [
+        {
+          "floor": 15,
+          "story": [
+            {
+              "p": "P54",
+              "text": "林雪本次拍摄用黄发造型。"
+            },
+            {
+              "p": "P143",
+              "text": "林雪还在拍摄。"
+            }
+          ],
+          "plan": {
+            "images": [
+              {
+                "position": "P143",
+                "tag": "1girl, upper body",
+                "nl": "",
+                "characters": [
+                  {
+                    "name": "林雪",
+                    "tag": "girl, blonde hair, blue eyes",
+                    "nl": ""
+                  }
+                ]
+              }
+            ],
+            "changes": [],
+            "wardrobe": {}
+          },
+          "verifier": {
+            "fixes": []
+          }
+        },
+        {
+          "floor": 16,
+          "story": [
+            {
+              "p": "P4",
+              "text": "同一拍摄仍在继续。"
+            },
+            {
+              "p": "P34",
+              "text": "林雪吃饭时造型还没卸。"
+            },
+            {
+              "p": "P50",
+              "text": "林雪摘下假发，恢复原本发色。"
+            }
+          ],
+          "plan": {
+            "images": [
+              {
+                "position": "P34",
+                "tag": "1girl, upper body",
+                "nl": "",
+                "characters": [
+                  {
+                    "name": "林雪",
+                    "tag": "girl, dark blue hair, blue eyes",
+                    "nl": ""
+                  }
+                ]
+              },
+              {
+                "position": "P50",
+                "tag": "1girl, upper body",
+                "nl": "",
+                "characters": [
+                  {
+                    "name": "林雪",
+                    "tag": "girl, dark blue hair, blue eyes",
+                    "nl": ""
+                  }
+                ]
+              }
+            ],
+            "changes": [],
+            "wardrobe": {}
+          },
+          "verifier": {
+            "fixes": []
+          }
+        }
+      ],
+      "expect": {
+        "include": {
+          "15/P143": [
+            "blonde hair"
+          ],
+          "16/P34": [
+            "blonde hair"
+          ],
+          "16/P50": [
+            "dark blue hair"
+          ]
+        },
+        "permanentHair": "dark blue hair"
+      }
+    },
+    {
+      "id": "D06",
+      "refs": [
+        "W16",
+        "H09",
+        "L13"
+      ],
+      "opening": {},
+      "floors": [
+        {
+          "floor": 14,
+          "story": [
+            {
+              "p": "P26",
+              "text": "他们还在待机室外面的走廊。"
+            },
+            {
+              "p": "P29",
+              "text": "周远停步。"
+            },
+            {
+              "p": "P30",
+              "text": "周远垂下双肩，双手垂在身侧。"
+            },
+            {
+              "p": "P32",
+              "text": "周远这才握拳。FUTURE_SENTINEL"
+            }
+          ],
+          "plan": {
+            "images": [
+              {
+                "position": "P30",
+                "tag": "1boy, indoors, medium shot, hallway",
+                "nl": "He is standing with a clenched fist.",
+                "characters": [
+                  {
+                    "name": "周远",
+                    "tag": "boy, clenched fist",
+                    "nl": ""
+                  }
+                ]
+              }
+            ],
+            "changes": [],
+            "wardrobe": {}
+          },
+          "verifier": {
+            "fixes": [
+              {
+                "index": 0,
+                "tag": "1boy, indoors, medium shot, hallway",
+                "characters": [
+                  {
+                    "name": "周远",
+                    "tag": "boy, arms at sides",
+                    "nl": ""
+                  }
+                ],
+                "nl": "He pauses in the hallway with his shoulders slumped and arms at his sides.",
+                "reason": "归还本段的手部动作"
+              }
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "forceCutoffForUnitTest": "14/P30",
+        "requestExcludes": [
+          "FUTURE_SENTINEL"
+        ],
+        "acceptIndex": [
+          0
+        ],
+        "nl": "synced",
+        "exclude": {
+          "14/P30": [
+            "clenched fist"
+          ]
+        }
+      }
+    },
+    {
+      "id": "D07",
+      "refs": [
+        "W09",
+        "W10",
+        "W11",
+        "X06"
+      ],
+      "opening": {
+        "林雪": "white blouse, black skirt"
+      },
+      "floors": [
+        {
+          "floor": 1,
+          "story": [
+            {
+              "p": "P1",
+              "text": "林雪梦见一片海。"
+            }
+          ],
+          "plan": {
+            "images": [],
+            "changes": [],
+            "wardrobe": {}
+          },
+          "verifier": {
+            "fixes": []
+          }
+        },
+        {
+          "floor": 2,
+          "story": [
+            {
+              "p": "P1",
+              "text": "林雪在海边。"
+            },
+            {
+              "p": "P2",
+              "text": "照片里她穿着红裙。"
+            },
+            {
+              "p": "P3",
+              "text": "她合上相册。"
+            },
+            {
+              "p": "P4",
+              "text": "林雪醒来，换上黑色衬衫。"
+            }
+          ],
+          "plan": {
+            "images": [
+              {
+                "position": "P1",
+                "tag": "1girl, full body",
+                "nl": "",
+                "characters": [
+                  {
+                    "name": "林雪",
+                    "tag": "girl, blue dress",
+                    "nl": ""
+                  }
+                ]
+              },
+              {
+                "position": "P2",
+                "tag": "1girl, old photo, full body",
+                "nl": "",
+                "characters": [
+                  {
+                    "name": "林雪",
+                    "tag": "girl, red dress",
+                    "nl": ""
+                  }
+                ]
+              }
+            ],
+            "changes": [],
+            "wardrobe": {
+              "林雪": "black shirt, red dress, sweat"
+            }
+          },
+          "verifier": {
+            "fixes": []
+          }
+        }
+      ],
+      "expect": {
+        "scope": {
+          "2/P1": "dream",
+          "2/P2": "photo",
+          "2/P3": "dream",
+          "2/P4": "main"
+        },
+        "topAtEnd": "black shirt",
+        "bottomAtEnd": "black skirt",
+        "noFloorSummaryAtom": [
+          "red dress",
+          "sweat"
+        ]
+      }
+    },
+    {
+      "id": "D08",
+      "refs": [
+        "E01",
+        "E02",
+        "E05",
+        "E10",
+        "E12"
+      ],
+      "opening": {},
+      "floors": [
+        {
+          "floor": 3,
+          "story": [
+            {
+              "p": "P1",
+              "text": "周远拿着唯一的一把伞。"
+            },
+            {
+              "p": "P2",
+              "text": "周远没有把伞交给林雪。"
+            },
+            {
+              "p": "P3",
+              "text": "周远把伞递给林雪，林雪接过了。"
+            }
+          ],
+          "plan": {
+            "images": [],
+            "changes": [],
+            "wardrobe": {},
+            "events": [
+              {
+                "p": "P99",
+                "op": "world",
+                "value": "dream"
+              },
+              {
+                "p": "P2",
+                "op": "handoff",
+                "who": "周远",
+                "to": "林雪",
+                "what": "umbrella",
+                "q": "没有把伞交给林雪"
+              },
+              {
+                "p": "P3",
+                "op": "break",
+                "what": "umbrella",
+                "q": "不存在的引文"
+              },
+              {
+                "p": "P3",
+                "op": "handoff",
+                "who": "周远",
+                "to": "林雪",
+                "what": "umbrella"
+              }
+            ]
+          },
+          "verifier": {
+            "fixes": []
+          }
+        }
+      ],
+      "expect": {
+        "ownerAt": {
+          "3/P2": "周远",
+          "3/P3": "林雪"
+        },
+        "extraCalls": 0
+      }
+    }
+  ]
+}

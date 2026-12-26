@@ -1,3 +1,4 @@
+import { emptyCarry, reducePoint, type FloorEvidence, type CarryData } from './storyEvidence';
 import { getContext, isAiStoryMessage, type STMessage } from '@/st/context';
 import {
   FORBIDDEN_SUBTAG,
@@ -10,9 +11,9 @@ import {
 import { charTagsBeforeFloor, type CharTagEntry } from '@/state/charTags';
 import { CharIdentityIndex } from '@/state/charIdentity';
 import { prepareTargetText, type TargetSegment } from './clean';
-import { incompatibleOutfit, invalidates, nonRealFrame, wardrobeScene } from './wardrobeScene';
+import { usableLine,shirtEvidence, incompatibleOutfit, invalidates, nonRealFrame, wardrobeScene } from './wardrobeScene';
 import {
-  LAYER_ORDER, RE_MALE_STABLE_TRAIT, emptyWardrobe, hasWardrobe, layerTokens, mergeWardrobe,
+  safeOutfit, LAYER_ORDER, RE_MALE_STABLE_TRAIT, emptyWardrobe, hasWardrobe, layerTokens, mergeWardrobe,
   outfitText, parseOutfit, readState, staleWardrobe, type Condition, type GarmentLayer, type WardrobeState,
 } from './wardrobeLayers';
 export type { GarmentLayer, WardrobeState, LayerStatus, LayerRecord } from './wardrobeLayers';
@@ -23,7 +24,9 @@ export const WARDROBE_META_OVERRIDE_KEY = 'baibai_image_wardrobe_overrides';
 /** 只存解除覆盖的层名。每次回放从活跃分支重取，绝不把某次 swipe 的内容冻结进手动表。 */
 const INHERIT_KEY = 'baibai_image_wardrobe_inherited_layers';
 
+export interface SavedEvidence extends CarryData { rev:1;sourceKey:string;carry:'dream'|'memory'|'main';limited?:true }
 export interface WardrobeFloorDelta {
+  evidence?:SavedEvidence;
   v: 1;
   swipe: number;
   states?: Record<string, WardrobeState>;
@@ -97,7 +100,7 @@ export function makeWardrobeFloorDelta(
 export function wardrobeDelta(
   states: Map<string, WardrobeState>, swipe: number, previous: readonly ActiveWardrobeEntry[] = [],
 ): WardrobeFloorDelta {
-  const patches = [...states].filter(([, s]) => hasWardrobe(s)).slice(0, 32);
+  const patches = [...states].filter(([, s]) => hasWardrobe(s)).sort(([,a],[,b])=>Number(onlyStale(a))-Number(onlyStale(b))).slice(0, 32);
   const prior = new Map(previous.filter(e => e.source !== 'manual').map(e => [e.name, e.state]));
   return {
     v: 1, swipe,
@@ -122,7 +125,7 @@ export function readWardrobeFloorDelta(message: STMessage | undefined): Wardrobe
   if (storedSwipe !== activeSwipe) return null;
   const entries: Record<string, string> = {};
   let count = 0;
-  for (const [k, v] of Object.entries(obj.entries as Record<string, unknown>)) {
+  for (const [k, v] of Object.entries(obj.entries as Record<string, unknown>).slice(0,32)) {
     const name = k.trim();
     const text = sanitizeWardrobeText(v);
     if (!safeName(name) || !text) continue;
@@ -135,8 +138,9 @@ export function readWardrobeFloorDelta(message: STMessage | undefined): Wardrobe
       const state = readState(rawState);
       if (state && safeName(name)) states.set(name, state);
     }
+    const evidence=checkedEvidence(obj.evidence,message?.mes??'');
     const boundary = obj.reset === 'day' || obj.reset === 'public' ? obj.reset : undefined;
-    return { v: 1, swipe: storedSwipe, entries, states: Object.fromEntries(states),
+    return { v: 1, swipe: storedSwipe, entries, states: Object.fromEntries(states), ...(evidence?{evidence}:{}),
       ...(typeof obj.continuing === 'boolean' ? { continuing: obj.continuing } : {}),
       ...(boundary ? { reset: boundary } : {}) };
   }
@@ -240,11 +244,14 @@ export function wardrobeName(names: CharIdentityIndex, raw: string): string {
   const match = names.resolve(name);
   if (match.kind === 'ambiguous') return '';
   if (match.kind === 'bound') return match.name;
+  if(/^(?:我|你|他|她|路人|陌生人|观察者|旁白|男主|女主|老师|同学|先生|女士|viewer|observer|unknown|someone|girl|boy|man|woman)$/i.test(name))return '';
   names.add(name);
   return name;
 }
 
 export interface WardrobeHistory {
+  opening?:CarryData;
+  initialWorld?:'dream'|'memory';
   entries: ActiveWardrobeEntry[];
   continuing: boolean;
 }
@@ -341,12 +348,27 @@ function replay(
   }
   const from = floors[Math.max(0, floors.length - Math.max(1, limit))] ?? 0;
   let continuing = false;
+  let opening=emptyCarry();
+  let initialWorld:'dream'|'memory'|undefined;
   for (const floor of floors) {
     const message = chat[floor];
+    // During a swipe ST may publish the index before replacing mes and extra.
+    // Never resurrect the outgoing frame through the legacy-image fallback.
+    const pending=message.extra?.[BBI_WARDROBE_EXTRA_KEY] as Partial<WardrobeFloorDelta>|undefined;
+    const active=message.swipe_id??0;
+    if(pending?.v===1 && (pending.swipe??0)!==active && message.swipes &&
+      message.swipes[active]!==message.mes && message.swipes[pending.swipe??0]===message.mes)continue;
     const delta = imagesOnly ? null : readWardrobeFloorDelta(message);
     const initialAway = continuing;
-    const scene = wardrobeScene(prepareTargetText(stripImageTags(message.mes), []).segments, initialAway);
-    continuing = delta?.continuing ?? scene.continuing;
+    const scene = wardrobeScene(prepareTargetText(stripImageTags(message.mes), []).segments, initialAway,[],initialWorld);
+    continuing = delta?.evidence ? delta.evidence.carry!=='main' : delta?.continuing ?? scene.continuing;
+    initialWorld=continuing?((delta?.evidence?.carry??scene.carry)==='memory'?'memory':'dream'):undefined;
+    if(delta?.reset==='day'||(!delta?.states&&scene.points.some(p=>p.day)))opening=emptyCarry();
+    if(delta?.evidence){
+      const facts=delta.evidence.facts.map(f=>({...f,who:wardrobeName(names,f.who)})).filter(f=>f.who);
+      const props=delta.evidence.props.map(o=>({...o,owner:o.owner?wardrobeName(names,o.owner):undefined})).filter(o=>o.owner!=='');
+      opening=reducePoint(opening,{away:false,day:false,facts,props});
+    }
     if (initialAway && delta?.continuing === undefined && scene.points.every(point => point.away)) continue;
     const boundaries = delta?.states
       ? [{ day: delta.reset === 'day', publicScene: delta.reset === 'public' }]
@@ -372,6 +394,19 @@ function replay(
     if (delta && (delta.states || !isolated)) {
       const changes = delta.states ?? Object.fromEntries(Object.entries(delta.entries)
         .map(([n, raw]) => [n, parseOutfit(raw, true)]));
+      // Historical false dream isolation left an empty v1. Restore only explicit named
+      // real-world clauses. Do not consult later image tags, proposals or inferred shoes.
+      if(delta.states&&!Object.keys(delta.states).length&&!delta.evidence&&delta.continuing===undefined&&
+          /就算|哪怕|即使|即便/.test(message.mes)&&!scene.mixed){
+        for(const point of scene.points){
+          if(point.day)for(const who of Object.keys(changes))delete changes[who];
+          const shirt=shirtEvidence(point.narrative);
+          if(!shirt)continue;
+          const actors=new Set(profiles.flatMap(p=>[p.name,...p.aliases??[]].filter(s=>point.narrative.includes(s))
+              .flatMap(s=>{const match=names.resolve(s);return match.kind==='bound'?[match.name]:[]})));
+          if(actors.size===1)changes[[...actors][0]]=parseOutfit(shirt);
+        }
+      }
       for (const [spelling, patch] of Object.entries(changes)) {
         const name = wardrobeName(names, spelling);
         if (!name || !hasWardrobe(patch)) continue;
@@ -460,7 +495,7 @@ function replay(
 
   const entries = [...ledger.values()].sort((a, b) =>
     Number(b.source === 'manual') - Number(a.source === 'manual') || b.floor - a.floor);
-  return { entries, continuing, fallback };
+  return { entries, continuing, fallback, opening,initialWorld };
 }
 
 export function extractRecentWardrobes(
@@ -474,8 +509,8 @@ export function wardrobeHistory(
   chat: readonly STMessage[], targetFloor: number, chatMetadata?: Record<string, unknown> | null,
   profiles: readonly CharTagEntry[] = charTagsBeforeFloor(targetFloor),
 ): WardrobeHistory {
-  const { entries, continuing } = replay(chat, targetFloor, chatMetadata, profiles, MAX_FALLBACK_AI_FLOORS);
-  return { entries, continuing };
+  const { entries, continuing, opening,initialWorld } = replay(chat, targetFloor, chatMetadata, profiles, MAX_FALLBACK_AI_FLOORS);
+  return { entries, continuing, opening,initialWorld };
 }
 
 export function wardrobeStateBeforeFloor(
@@ -503,9 +538,10 @@ export function buildRecentWardrobeBlock(
   return formatWardrobeBlock(history, target ? prepareTargetText(stripImageTags(target.mes), []).segments : []);
 }
 
-export function formatWardrobeBlock(history: WardrobeHistory, segments: readonly TargetSegment[]): string {
-  const opening = wardrobeScene(segments, history.continuing).points[0];
-  const entries = history.entries.flatMap(e => {
+export function formatWardrobeBlock(history: WardrobeHistory, segments: readonly TargetSegment[], strict=false): string {
+  const opening = wardrobeScene(segments, history.continuing,[],history.initialWorld).points.find(p=>usableLine(p.text));
+  const entries = history.entries.flatMap(original => {
+    const e=strict && original.source!=='manual'?{...original,outfit:safeOutfit(original.state)}:original;
     if (!e.outfit) return [];
     if (!opening || !invalidates(opening, e.state)) return [e];
     if (e.source !== 'manual') return [];
@@ -537,4 +573,111 @@ export function formatWardrobeBlock(history: WardrobeHistory, segments: readonly
   }
 
   return lines.join('\n');
+}
+
+function onlyStale(state: WardrobeState) {
+  return (
+    !Object.values(state.conditions).some(Boolean) && Object.values(state.layers).every((v) => v.state === 'stale')
+  );
+}
+/** This identifier invalidates optional evidence. It never grants permission to write. */
+export function storyKey(raw: string) {
+  const text = stripImageTags(raw)
+    .replace(/\r\n?/g, '\n')
+    .replace(/^\s*\n/gm, '')
+    .trim();
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return text.length + '-' + (h >>> 0).toString(16);
+}
+const evidenceSize = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length;
+function checkedEvidence(raw: unknown, source: string): SavedEvidence | undefined {
+  if (!raw || typeof raw !== 'object') return;
+  const data = raw as SavedEvidence;
+  if (
+    data.rev !== 1 ||
+    data.sourceKey !== storyKey(source) ||
+    !['dream', 'memory', 'main'].includes(data.carry) ||
+    !Array.isArray(data.facts) ||
+    !Array.isArray(data.props) ||
+    data.facts.length + data.props.length > 160
+  )
+    return;
+  const person = (v: unknown) =>
+    typeof v === 'string' && v.length <= 64 && safeName(v) && !/[\u0000-\u001f]/.test(v);
+  const p = (v: unknown) => typeof v === 'string' && /^P[1-9]\d{0,7}$/.test(v);
+  const out: SavedEvidence = {
+    rev: 1,
+    sourceKey: data.sourceKey,
+    carry: data.carry,
+    facts: [],
+    props: [],
+    ...(data.limited === true ? { limited: true } : {}),
+  };
+  for (const f of data.facts) {
+    if (!f || !person(f.who) || !p(f.p) || (f.value !== null && typeof f.value !== 'string')) return;
+    if (
+      f.kind === 'look' &&
+      (f.value === null || /^(black|blue|dark blue|blonde|pink|red|white|green) hair$/.test(f.value))
+    )
+      out.facts.push({ p: f.p, kind: 'look', who: f.who, value: f.value });
+    else if (
+      f.kind === 'zone' &&
+      ['hand', 'hair', 'face', 'foot', 'leg', 'arm', 'body'].includes(f.site) &&
+      ['wet', 'sweat', 'tearTrail', 'blood', 'dust', 'stain', 'swelling', 'bruise', 'disheveled'].includes(
+        f.condition,
+      ) &&
+      (f.value === null || /^(blood|dusty|wet|tear trails|dirty|sweat|swollen|bruise|messy)$/.test(f.value))
+    )
+      out.facts.push({ p: f.p, kind: 'zone', who: f.who, site: f.site, condition: f.condition, value: f.value });
+    else return;
+  }
+  for (const o of data.props) {
+    if (
+      !o ||
+      !p(o.p) ||
+      !['umbrella', 'camera', 'book', 'pass', 'schedule', 'phone', 'coat', 'cup'].includes(o.item) ||
+      !['held', 'broken', 'placed', 'shared'].includes(o.status) ||
+      (o.status === 'held' ? !person(o.owner) : o.owner !== undefined)
+    )
+      return;
+    out.props.push({ p: o.p, item: o.item, status: o.status, owner: o.owner });
+  }
+  return evidenceSize(out) <= 8192 ? out : undefined;
+}
+export function packEvidence(tape: FloorEvidence, source: string) {
+  const data: SavedEvidence = {
+    rev: 1,
+    sourceKey: storyKey(source),
+    carry: tape.carry === 'memory' ? 'memory' : tape.continuing ? 'dream' : 'main',
+    facts: [],
+    props: [],
+  };
+  const facts = new Map<string, CarryData['facts'][number]>(),
+    props = new Map<string, CarryData['props'][number]>();
+  for (const p of tape.points) {
+    if (p.away) continue;
+    if (p.day) {
+      facts.clear();
+      props.clear();
+    }
+    for (const f of p.facts)
+      facts.set(JSON.stringify([f.who, f.kind, f.kind === 'zone' ? [f.site, f.condition] : null]), f);
+    for (const o of p.props) props.set(o.item, o);
+  }
+  data.facts = [...facts.values()].sort((a, b) => Number(a.value !== null) - Number(b.value !== null));
+  data.props = [...props.values()];
+  if (
+    !data.facts.length &&
+    !data.props.length &&
+    !tape.mixed &&
+    !tape.points.some((p) => p.events.some((e) => e.op === 'world') || /醒来|回到现实/.test(p.text))
+  )
+    return;
+  if (data.facts.length > 160 || evidenceSize(data) > 8192) {
+    data.limited = true;
+    data.facts = data.facts.filter((f) => f.kind === 'look' || f.value === null);
+    if (evidenceSize(data) > 8192) data.facts = data.facts.filter((f) => f.value === null);
+  }
+  return checkedEvidence(data, source);
 }

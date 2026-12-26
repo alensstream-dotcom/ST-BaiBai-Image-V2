@@ -174,3 +174,118 @@ describe('exempt layers are a read-only projection', () => {
     expect(detailMask.exemptLayers.size).toBe(CLOTHING_LAYERS.length);
   });
 });
+
+import { activeProfiles, atPoint, collectEvidence, profilesAt, realOps } from './storyEvidence';
+import { buildLibraryText } from './charAnchors';
+const bio = (text: string[], opening?: ReturnType<typeof atPoint>) =>
+  collectEvidence({
+    segments: text.map((s, i) => ({ id: 'P' + (i + 1), sourceLine: i, text: s })),
+    profiles: [person],
+    opening,
+  });
+const born = (name = '林雪') => createCharTagNewOp({ ...person, name })!;
+it('[I01] 全角字母、大小写、首尾与连续空格', () => {
+  expect(new CharIdentityIndex([person]).resolve('  ＳＮＯＷ   WHITE ')).toEqual({ kind: 'bound', name: '林雪' });
+});
+
+it('[I02] 不同人共享一个别名，或别名撞正式名', () => {
+  expect(new CharIdentityIndex([person, { name: '阿雪' }]).resolve('阿雪').kind).toBe('ambiguous');
+});
+
+it('[I03] “林雪”和“雪”、队长姐姐同场', () => {
+  for (const t of ['雪', '队长姐姐']) expect(new CharIdentityIndex([person]).resolve(t).kind).toBe('unknown');
+});
+
+it('[I04] F15 danee / 金岱妮，F18 朴仁静 / 朴素妍', () => {
+  const n = new CharIdentityIndex([]);
+  expect(n.resolve('danee').kind).toBe('unknown');
+  n.add('金岱妮', ['danee']);
+  n.add('朴素妍', ['朴仁静']);
+  expect(n.resolve('Danee')).toEqual({ kind: 'bound', name: '金岱妮' });
+  expect(n.resolve('朴仁静')).toMatchObject({ name: '朴素妍' });
+});
+
+it('[I05] locked 角色用别名提交 new、set、raw、nl', () => {
+  const ops = [
+    born('阿雪'),
+    ...(['raw', 'hair', 'nl'] as const).map((k) => createCharTagSetOp('阿雪', k, 'red hair')!),
+  ];
+  expect(
+    guardProfileOps(
+      ops.map((op) => ({ op, sourceLine: 0 })),
+      [person],
+      new Set(['林雪']),
+    ),
+  ).toEqual([]);
+});
+
+it('[I06] hair=smile、eyes=rain、extra=holding bag', () => {
+  expect(cleanProfileField('hair', 'smile, blue hair')).toBe('blue hair');
+  expect(cleanProfileField('eyes', 'rain')).toBe('');
+  expect(cleanProfileField('extra', 'holding bag')).toBe('');
+});
+
+it('[I07] F13 细金项链、F15 黑发夹、F16 银框眼镜', () => {
+  for (const extra of ['thin gold necklace', 'black hair clip', 'silver rectangular glasses']) {
+    const op = born();
+    op.fields.extra = extra;
+    op.nl = 'A girl with a ' + extra + '.';
+    const safe = guardProfileOps([{ op, sourceLine: 0 }], [], new Set());
+    const entries = applyCharTagOps(
+      [],
+      safe.map((o) => o.op),
+      1,
+    );
+    expect(entries[0].fields.extra).toBe('');
+    expect(entries[0].nl).toBe('');
+    expect(buildLibraryText(entries)).not.toContain(extra);
+  }
+});
+
+it('[I08] 手动标志性眼镜、手动角色 nl 及手动穿搭', () => {
+  expect(buildLibraryText([{ ...person, nl: 'Silver rectangular glasses.' }])).toContain(
+    'Silver rectangular glasses.',
+  );
+});
+
+it('[I09] F15 P54 明确 MV 黄发和红发，P143 画黄发', () => {
+  const t = bio(['林雪本次拍摄用红发造型。', '她在等。']);
+  const next = activeProfiles([person], atPoint(t, 'P2'))[0];
+  expect(next.fields.hair).toContain('red hair');
+  expect(next.fields.eyes).toBe(person.fields.eyes);
+  expect(person.fields.hair).toContain('blonde');
+});
+
+it('[I10] F16 P4、P34 同一拍摄，妆未卸', () => {
+  const opening = atPoint(bio(['林雪本次拍摄用红发造型。']), 'P1');
+  const t = bio(['餐厅里，林雪妆还没卸。'], opening);
+  expect(activeProfiles([person], atPoint(t, 'P1'))[0].fields.hair).toContain('red hair');
+});
+
+it('[I11] 明确摘假发、卸除造型，下一镜', () => {
+  const a = bio(['林雪拍摄用了红发造型', '林雪摘下假发。']);
+  expect(atPoint(a, 'P2').facts).toEqual([]);
+});
+
+it('[I12] 普通临时表情或“好像染了”', () => {
+  expect(atPoint(bio(['林雪好像染了黑发。']), 'P1').facts).toEqual([]);
+});
+
+it('[I13] P9 创建角色，P11 核验，P13 更新', () => {
+  const ops = [
+    { op: born(), sourceLine: 8 },
+    { op: createCharTagSetOp('林雪', 'hair', 'pink hair')!, sourceLine: 12 },
+  ];
+  expect(profilesAt([], ops, 10)[0].fields.hair).toContain('blonde');
+});
+
+it('[I14] P3 梦境首见某人，P5 回归', () => {
+  const t = bio(['她梦见林雪。', '她醒来。']);
+  expect(realOps(t, [{ op: born(), sourceLine: 0 }])).toEqual([]);
+});
+
+it('[I15] 旧聊天两个同名 new 且字段冲突', () => {
+  const duplicate = born();
+  duplicate.fields.hair = 'green hair';
+  expect(guardProfileOps([{ op: duplicate, sourceLine: 0 }], [person], new Set())).toEqual([]);
+});

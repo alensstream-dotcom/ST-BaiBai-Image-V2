@@ -580,3 +580,401 @@ describe('grounding cutoff, fast path and budget', () => {
     expect(budgets().map(s => s.total)).toEqual([1, 1, 2]);
   });
 });
+
+import { chooseVerification, deadlineMs, withDeadline } from './frameDecision';
+import { collectEvidence } from './storyEvidence';
+import { lintStoryConsistency } from './storyConsistencyLint';
+import { evidenceWindow, buildGroundingVerifyMessages } from './groundingVerifier';
+import type { ImageInsertion } from './protocol';
+const candidate = (tag = '1girl', num = 1, p = 1): ImageInsertion => ({
+  position: 'P' + p,
+  sourceLine: p - 1,
+  tag,
+  nl: 'She waits.',
+  negative: '',
+  size: 'portrait',
+  characters: Array.from({ length: num }, (_, i) => ({ name: '女' + i, tag: 'girl', nl: '' })),
+});
+const budgetPlan = (images = [candidate()]) => JSON.stringify({ images, changes: [] });
+function strategy(images: ImageInsertion[], lines = ['她等着。'], enabled = true) {
+  const segments = lines.map((text, i) => ({ id: 'P' + (i + 1), sourceLine: i, text }));
+  const tape = collectEvidence({ segments });
+  const scan = lintStoryConsistency({ tape, segments, plan: { changes: [], images } });
+  return { ...scan, ...chooseVerification(images, scan.risks, enabled) };
+}
+it('[B01] 单人平静室内，无风险', async () => {
+  config.groundingVerify = true;
+  ask.mockResolvedValueOnce(budgetPlan());
+  await requestFloorTags(0);
+  expect(reports()[0]).toMatchObject({ path: 'L0', calls: { total: 1, verification: 0 }, saved: true });
+});
+
+it('[B02] 低风险双人对话、三人同框、双人强接触', () => {
+  for (const [tag, n, path] of [
+    ['2girls', 2, 'L0'],
+    ['3girls', 3, 'L1'],
+    ['2girls, hugging', 2, 'L1'],
+  ] as const)
+    expect(strategy([candidate(tag, n)]).path).toBe(path);
+});
+
+it('[B03] P1 普通，P80 与 P1 无关的晚事件', () => {
+  expect(strategy([candidate()], [...Array(79).fill('她站着。'), '次日清晨。'])).toMatchObject({
+    fast: false,
+    path: 'L0',
+  });
+});
+
+it('[B04] groundingVerify=false 且有硬冲突', async () => {
+  config.groundingVerify = false;
+  ask.mockResolvedValueOnce(budgetPlan([candidate('2boys')]));
+  await requestFloorTags(0);
+  expect(reports()[0].path).toBe('off');
+  expect(reports()[0].lintHints.length).toBeGreaterThan(0);
+  expect(ask).toHaveBeenCalledOnce();
+});
+
+it('[B05] 单槽、无图、漫画、不支持的通道', () => {
+  for (const mode of ['slot', 'empty', 'comic', 'other'])
+    expect(strategy(mode === 'empty' ? [] : [candidate('3girls')], undefined, mode === 'empty').indices).toEqual(
+      [],
+    );
+});
+
+it('[B06] P3 一个硬冲突，P8 两个同码弱风险', () => {
+  expect(
+    strategy(
+      [candidate('2girls, hugging', 2, 8), candidate('2boys', 1, 3), candidate('2girls, hugging', 2, 8)],
+      Array(8).fill('她站着。'),
+    ),
+  ).toMatchObject({ path: 'L2', indices: [1] });
+});
+
+it('[B07] 规划首包坏、二次成功、核验失败，retryCount=1', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  config.groundingVerify = true;
+  config.retryCount = 1;
+  ask
+    .mockResolvedValueOnce('bad')
+    .mockResolvedValueOnce(budgetPlan([candidate('2boys')]))
+    .mockRejectedValueOnce(new Error('offline'));
+  await requestFloorTags(0);
+  expect(ask).toHaveBeenCalledTimes(3);
+  expect(reports()[0]).toMatchObject({ saved: true, verificationFailed: true });
+});
+
+it('[B08] retryCount 为负、NaN、99', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  ask.mockResolvedValue('bad');
+  for (const retry of [-1, NaN, 99]) {
+    ask.mockClear();
+    config.retryCount = retry;
+    await requestFloorTags(0);
+    expect(ask).toHaveBeenCalledTimes(retry === 99 ? 6 : 1);
+  }
+  ask.mockReset();
+});
+
+it('[B09] 主副 API 分别模拟 L1/L2 超时且渠道忽略 abort', async () => {
+  vi.useFakeTimers();
+  try {
+    for (const level of ['L1', 'L2']) {
+      const d = deferred<string>();
+      const ms = deadlineMs(level, 180, Infinity, true);
+      const accepted = vi.fn();
+      const req = withDeadline(new AbortController().signal, ms, () => d.promise).then(accepted);
+      const check = expect(req).rejects.toMatchObject({ name: 'TimeoutError' });
+      await vi.advanceTimersByTimeAsync(level === 'L1' ? 30000 : 60000);
+      await check;
+      d.finish('late');
+      await Promise.resolve();
+      expect(accepted).not.toHaveBeenCalled();
+      expect(deadlineMs(level)).toBe(180000);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('[B10] 父任务取消时核验刚返回', async () => {
+  const d = deferred<string>();
+  const parent = new AbortController();
+  const req = withDeadline(parent.signal, 180000, () => d.promise);
+  d.finish('response');
+  parent.abort();
+  await expect(req).rejects.toMatchObject({ name: 'AbortError' });
+});
+
+it('[B11] 剩余时间 1 秒，渠道超时 10 秒', () => {
+  expect(deadlineMs('L2', 10, 1000)).toBe(0);
+  expect(deadlineMs('L1', 10, 50000)).toBe(10000);
+});
+
+it('[B12] 证据与交接超长、多人角色库', () => {
+  const segments = Array.from({ length: 12 }, (_, i) => ({
+    text: '周文坐上车。' + '车'.repeat(2000),
+    id: 'P' + (i + 1),
+    sourceLine: i,
+  }));
+  const tape = collectEvidence({ segments });
+  const w = evidenceWindow(segments, 'P11', tape);
+  expect(w.addedBytes).toBeGreaterThan(0);
+  expect(w.addedBytes).toBeLessThanOrEqual(1440);
+  const user = buildGroundingVerifyMessages({
+    tape,
+    segments,
+    cutoff: 'P11',
+    images: [candidate('3girls', 3, 11)],
+    nlOn: true,
+    lockedSize: null,
+    handover: '长'.repeat(5000),
+  }).at(-1)!.content;
+  expect(user).not.toContain('P12');
+  expect(JSON.parse(user.split('【候选 JSON】\n')[1].split('\n')[0]).characters).toHaveLength(3);
+});
+
+it('[B13] 不同截止点完全同分', () => {
+  expect(
+    strategy(
+      [candidate('3girls', 3, 3), candidate('3girls', 3, 2), candidate('1girl', 1, 2)],
+      ['她站着。', '她停步。', '她回头。'],
+    ).indices,
+  ).toEqual([1, 2]);
+});
+
+import { continuityPolicy } from './frameDecision';
+import { settings } from '@/state/settings';
+import { wardrobeHistory } from './wardrobe';
+describe('active branch · enforced', () => {
+  const initial = continuityPolicy.mode;
+  beforeEach(() => {
+    continuityPolicy.mode = 'enforced';
+  });
+  afterEach(() => {
+    continuityPolicy.mode = initial;
+  });
+  async function waiting(floor = 0) {
+    const slow = deferred<string>();
+    ask.mockReturnValueOnce(slow.promise);
+    const done = requestFloorTags(floor);
+    await vi.waitFor(() => expect(ask).toHaveBeenCalled());
+    return { done, finish: slow.finish };
+  }
+  it('[R01] F3/F4 正序并行，F4 等前楼', async () => {
+    const a = await waiting();
+    ask.mockResolvedValueOnce(plan('silver'));
+    const b = requestFloorTags(1);
+    expect(ask).toHaveBeenCalledOnce();
+    a.finish(plan());
+    await Promise.all([a.done, b]);
+    expect(build.mock.calls[1][5]).toContain('black hair');
+    expect(readCharTagFloorDelta(ctx.chat[1])).toBeNull();
+  });
+
+  it('[R02] F4 先读后 F3 登记，旧任务忽略取消', async () => {
+    const b = await waiting(1);
+    ask.mockResolvedValueOnce(plan());
+    await requestFloorTags(0);
+    b.finish(plan('silver'));
+    await b.done;
+    expect(flag(1)).toBeNull();
+    expect(ctx.chat[1].extra).toEqual({});
+    ask.mockResolvedValueOnce(plan());
+    await requestFloorTags(1);
+    expect(build.mock.calls.at(-1)![5]).toContain('black hair');
+  });
+
+  it('[R03] 同楼新任务抢占、不同 chatId 同楼号', async () => {
+    const a = await waiting();
+    ask.mockResolvedValueOnce(plan('silver'));
+    await requestFloorTags(0);
+    a.finish(plan('red'));
+    await a.done;
+    expect(ctx.saveChat).toHaveBeenCalledOnce();
+    expect(first(0).characters[0].tag).toContain('silver hair');
+    ctx = createContext();
+    ctx.getCurrentChatId = () => 'other';
+    ask.mockResolvedValueOnce(plan());
+    await requestFloorTags(0);
+    expect(ctx.saveChat).toHaveBeenCalledOnce();
+  });
+
+  it('[R04] 保存中切 swipe、删楼、重排、换分支', async () => {
+    for (const mode of ['swipe', 'delete', 'move', 'branch']) {
+      ctx = createContext();
+      const d = deferred<void>();
+      ctx.saveChat.mockReturnValueOnce(d.promise);
+      ask.mockResolvedValueOnce(plan());
+      const work = requestFloorTags(0);
+      await vi.waitFor(() => expect(ctx.saveChat).toHaveBeenCalledOnce());
+      if (mode === 'swipe') ctx.chat[0].swipe_id++;
+      else if (mode === 'delete') ctx.chat.shift();
+      else if (mode === 'move') ctx.chat.reverse();
+      else ctx.getCurrentChatId = () => 'branch';
+      d.finish();
+      await work;
+      expect(flag(0)).toBeNull();
+    }
+  });
+
+  it('[R05] 中途手动改角色、别名、锁、衣着层、剥离配置', async () => {
+    for (const mode of ['strip', 'wardrobe', 'locked']) {
+      ctx = createContext();
+      ask.mockReset();
+      const a = await waiting();
+      if (mode === 'strip') settings.excludes.customStripTags.push('aside');
+      else if (mode === 'wardrobe') ctx.chatMetadata.baibai_image_wardrobe_overrides = { 林雪: 'green shirt' };
+      else
+        setGlobalCharTagSource(() => [
+          {
+            name: '林雪',
+            aliases: ['阿雪'],
+            fields: emptyCharFields(),
+            source: 'manual',
+            desc: '',
+            nl: '',
+            raw: '',
+            history: [],
+          },
+        ]);
+      a.finish(plan());
+      await a.done;
+      settings.excludes.customStripTags.length = 0;
+      expect(ctx.saveChat).not.toHaveBeenCalled();
+    }
+  });
+
+  it('[R06] 仅第三方 extra 或出图进度变化', async () => {
+    const a = await waiting();
+    ctx.chat[0].extra.progress = 42;
+    a.finish(plan());
+    await a.done;
+    expect(ctx.chat[0].extra.progress).toBe(42);
+    expect(flag(0)).toBe('auto');
+  });
+
+  it('[R07] 正文插无关行，原锚点和依赖不变', async () => {
+    ctx.chat[0] = message('林雪拍摄用了黄发造型。');
+    const a = await waiting();
+    ctx.chat[0].mes = '旁白。\n' + ctx.chat[0].mes;
+    a.finish(plan());
+    await a.done;
+    expect(ctx.saveChat).toHaveBeenCalledOnce();
+    expect(readWardrobeFloorDelta(ctx.chat[0])?.evidence?.facts[0].p).toBe('P2');
+  });
+
+  it('[R08] 正文新增真实换装、上车或删除核心锚点', async () => {
+    for (const text of ['她换了衣服。\n她走到门边。', '她上车了。\n她走到门边。', '她走开。']) {
+      ctx = createContext();
+      ask.mockReset();
+      const a = await waiting();
+      ctx.chat[0].mes = text;
+      a.finish(plan());
+      await a.done;
+      expect(ctx.saveChat).not.toHaveBeenCalled();
+    }
+  });
+
+  it('[R09] 整楼重新生成时已有上一版末态', async () => {
+    ctx.chat[0].extra[BBI_WARDROBE_EXTRA_KEY] = { v: 1, swipe: 0, entries: { 林雪: 'purple shirt' } };
+    ask.mockResolvedValueOnce(plan());
+    await requestFloorTags(0, { replace: true });
+    expect(build.mock.calls[0][10]).not.toContain('purple shirt');
+    expect(readWardrobeFloorDelta(ctx.chat[0])?.entries.林雪).toBe('white shirt');
+  });
+
+  it('[R10] 无图整楼明确脱鞋、交接、结束造型', async () => {
+    ctx.chat[0] = message('林雪脱下鞋子。\n林雪把伞交给周文。\n林雪摘下假发。');
+    ask.mockResolvedValueOnce(
+      JSON.stringify({
+        images: [],
+        changes: [],
+        events: [
+          { p: 'P1', op: 'takeOff', who: '林雪', what: 'shoes' },
+          { p: 'P2', op: 'handoff', who: '林雪', to: '周文', what: 'umbrella' },
+        ],
+      }),
+    );
+    config.groundingVerify = true;
+    await requestFloorTags(0);
+    const d = readWardrobeFloorDelta(ctx.chat[0]);
+    expect(d?.states?.林雪.layers.footwear?.state).toBe('cleared');
+    expect(d?.evidence?.props[0].owner).toBe('周文');
+    expect(d?.evidence?.facts[0].value).toBeNull();
+    expect(flag(0)).toBeNull();
+    expect(ask).toHaveBeenCalledOnce();
+  });
+
+  it('[R11] 无图无变化，原增量仍有有效来源', async () => {
+    const saved = { v: 1, swipe: 0, entries: { 林雪: 'white blouse' } };
+    ctx.chat[0].extra[BBI_WARDROBE_EXTRA_KEY] = saved;
+    ask.mockResolvedValueOnce('{"images":[],"events":[null],"changes":[]}');
+    await requestFloorTags(0, { replace: true });
+    expect(ctx.chat[0].extra[BBI_WARDROBE_EXTRA_KEY]).toEqual(saved);
+  });
+
+  it('[R12] 单槽成功、单槽并发编辑、空输出', async () => {
+    ask.mockResolvedValueOnce(plan()).mockResolvedValueOnce(plan('red', 'close-up'));
+    await requestFloorTags(0);
+    const old = JSON.stringify(ctx.chat[0].extra);
+    await requestSlotTag(0, 0);
+    expect(first(0).tag).toContain('close-up');
+    expect(JSON.stringify(ctx.chat[0].extra)).toBe(old);
+    const slow = deferred<string>();
+    ask.mockReturnValueOnce(slow.promise);
+    const task = requestSlotTag(0, 0);
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(3));
+    ctx.chat[0].mes = ctx.chat[0].mes.replace('close-up', 'portrait');
+    slow.finish(plan());
+    await task;
+    expect(first(0).tag).toContain('portrait');
+    expect(JSON.stringify(ctx.chat[0].extra)).toBe(old);
+  });
+
+  it('[R13] 选段跨两个不连续段组', async () => {
+    const m = (ctx.chat[0] = message('她站着。\n她等待。\n她坐下。'));
+    m.swipes.push('保留');
+    const old = JSON.stringify(m.extra);
+    ask.mockResolvedValueOnce(budgetPlan([candidate(), candidate('1girl', 1, 3)]));
+    await requestFocusedFloorTags(0, { lines: [0, 2], snapshot: m.mes });
+    expect(parseImageTags(m.mes)).toHaveLength(2);
+    expect(m.swipes[1]).toBe('保留');
+    expect(JSON.stringify(m.extra)).toBe(old);
+  });
+
+  it('[R14] 宿主保存拒绝、异常或过期', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    ctx.saveChat.mockRejectedValueOnce(new Error('disk'));
+    ask.mockResolvedValue(plan());
+    await requestFloorTags(0);
+    expect(flag(0)).toBeNull();
+    expect(reports()[0].saved).toBe(false);
+    await requestFloorTags(0);
+    expect(flag(0)).toBe('auto');
+  });
+
+  it('[R15] 替换完成后重放前缀，与首次 materialize 比较', async () => {
+    ask.mockResolvedValue(plan());
+    await requestFloorTags(0);
+    const a = wardrobeHistory(ctx.chat, 1).entries;
+    await requestFloorTags(0, { replace: true });
+    expect(wardrobeHistory(ctx.chat, 1).entries).toEqual(a);
+    expect(a).toHaveLength(1);
+  });
+
+  it('[R16] 多条历史共用一次运行并触发核验拒绝', async () => {
+    ctx.chat[0] = message('林雪在车里。PRIVATE_TEXT');
+    config.groundingVerify = true;
+    ask
+      .mockResolvedValueOnce(plan())
+      .mockResolvedValueOnce(
+        JSON.stringify({ fixes: [{ index: 0, tag: 'indoors, wooden windowsill', reason: 'PRIVATE_TEXT' }] }),
+      );
+    await requestFloorTags(0);
+    expect(reports()).toHaveLength(2);
+    expect(new Set(reports().map((r) => r.runId)).size).toBe(1);
+    expect(reports()[0].reasons).toEqual([]);
+    expect(diagnosticView(reports()[0]).text).toContain('补丁已拒绝');
+    expect(diagnosticView(reports()[0]).text).not.toContain('PRIVATE_TEXT');
+  });
+});

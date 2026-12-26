@@ -537,3 +537,359 @@ describe('frame to end-of-floor reconciliation', () => {
     expect(present.entry.outfit).toBe('red dress');
   });
 });
+
+import { safeOutfit } from './wardrobeLayers';
+import { zoneFacts } from './storyEvidence';
+import { wardrobeChanges } from './consistencyDiagnostic';
+
+it('[G01] F15 P58 紧身短袖、P134 短袖，前楼灰卷袖', () => {
+  const r = runPlan([saved('grey long-sleeve shirt, rolled-up sleeves')], '林雪穿着一件紧身短袖。', [
+    'tight dark grey short-sleeve t-shirt',
+  ]);
+  expect(r.tags[0]).toContain('tight dark grey short-sleeve');
+  expect(r.entry.outfit).not.toContain('rolled');
+});
+
+it('[G02] F18 P4 白长袖，P34 要求卷袖，P36 拒绝，P88 白衬衫', () => {
+  const r = runPlan(
+    [saved('grey shirt, rolled-up sleeves')],
+    '林雪穿着一件长袖白衬衫。\n“挽起袖子。”\n她拒绝了。',
+    ['white collared long-sleeve shirt', 'standing', 'smiling'],
+  );
+  expect(r.entry.outfit).toBe('white collared long-sleeve shirt');
+  expect(r.tags[2]).not.toMatch(/rolled|grey/);
+});
+
+it('[G03] 无换衣叙述，白衬衫变红衬衫', () => {
+  expect(runPlan([saved('white shirt')], '她停下。', ['red shirt, ink, looking away']).tags[0]).toBe(
+    'girl, ink, looking away, white shirt',
+  );
+});
+
+it('[G04] 特写报 white blouse，旧裙、裤袜、鞋、内层齐全', () => {
+  const r = runPlan(
+    [saved('grey skirt, black tights, black boots, white underwear')],
+    '她穿上白衬衫。',
+    ['white blouse'],
+    'white blouse',
+    undefined,
+    'upper body',
+  );
+  for (const k of ['grey skirt', 'black tights', 'black boots', 'white underwear'])
+    expect(r.entry.outfit).toContain(k);
+  expect(layerOrigin(r.entry, 'footwear').floor).toBe(0);
+});
+
+it('[G05] 制服衬衫和制服裤', () => {
+  const l = parseOutfit('navy uniform shirt, black uniform pants').layers;
+  expect(l.top?.tags).toContain('navy uniform shirt');
+  expect(l.bottom?.tags).toContain('black uniform pants');
+  expect(l.dress).toBeUndefined();
+});
+
+it('[G06] 纯 school uniform 与上下装已有', () => {
+  expect(
+    outfitText(mergeWardrobe(parseOutfit('white shirt, black pants'), parseOutfit('school uniform'))),
+  ).toContain('white shirt, black pants');
+});
+
+it('[G07] 连衣裙 → 上下装 → 连衣裙', () => {
+  const a = mergeWardrobe(parseOutfit('red dress'), parseOutfit('white shirt, blue skirt'));
+  expect(a.layers.dress?.state).toBe('cleared');
+  expect(outfitText(mergeWardrobe(a, parseOutfit('blue dress')))).toBe('blue dress');
+});
+
+it('[G08] F12 P118 抱被，帧中单独全局移除词', () => {
+  const r = runPlan([saved('white shirt, blue skirt')], '她抱被坐起。', ['nude, hugging blanket']);
+  expect(r.tags[0]).not.toMatch(/shirt|skirt/);
+  expect(r.entry.outfit).toBe('white shirt, blue skirt');
+});
+
+it('[G09] F12 P124 穿衣服，P135 已穿上衣，末态含裙靴', () => {
+  const r = runPlan(
+    [saved('nude')],
+    '林雪穿衣服。\n她在车里。',
+    ['smile', 'light blue shirt'],
+    'light blue shirt, grey skirt, brown boots',
+    undefined,
+    'upper body',
+  );
+  expect(r.entry.outfit).toContain('brown boots');
+  expect(r.entry.outfit).not.toContain('nude');
+});
+
+it('[G10] 此前明确只脱鞋，之后穿衣服，末态乱报旧鞋', () => {
+  const r = runPlan([saved('black boots')], '林雪脱下鞋。\n林雪穿衣服。', [], 'white shirt, black boots');
+  expect(r.entry.state.layers.footwear?.state).toBe('cleared');
+});
+
+it('[G11] 脱鞋后只给脸部特写，后面再全身', () => {
+  const a = runPlan(
+    [saved('white socks, black shoes')],
+    '林雪脱掉鞋。',
+    ['smile'],
+    undefined,
+    undefined,
+    'portrait',
+  );
+  expect(a.entry.outfit).toBe('white socks, no shoes');
+});
+
+it('[G12] 明确换装但下一帧不见新款', () => {
+  const r = runPlan([saved('blue shirt')], '林雪换上新上衣。', []);
+  expect(r.entry.state.layers.top?.state).toBe('stale');
+});
+
+it('[G13] P3 核验修正灰衣，P9 旧款无依据重复', () => {
+  const r = runPlan([], '她走。\n她看。', ['blue shirt', 'blue shirt'], 'blue shirt', [
+    'grey shirt',
+    'blue shirt',
+  ]);
+  expect(r.entry.outfit).toBe('grey shirt');
+});
+
+it('[G14] P3 改灰衣，P9 明确换红，P10 无图', () => {
+  expect(
+    runPlan([], '她坐着。\n林雪换上红色衬衫。', ['blue shirt'], 'red shirt', ['grey shirt']).entry.outfit,
+  ).toBe('red shirt');
+});
+
+it('[G15] 仅删错误衣物词未说脱除', () => {
+  const r = runPlan([saved('white shirt')], '她站着。', ['blue shirt'], undefined, ['standing']);
+  expect(r.entry.state.layers.top?.state).toBe('set');
+});
+
+it('[G16] 旧图只见鞋，分层对应 unknown、cleared、stale', () => {
+  for (const [item, expected] of [
+    ['black shoes', 'set'],
+    ['no shoes', 'cleared'],
+  ])
+    expect(latest([saved(item), legacy('blue boots', '她站着。')]).state.layers.footwear?.state).toBe(expected);
+  expect(latest([saved('blue boots'), aiMsg('次日。')]).state.layers.footwear?.state).toBe('stale');
+});
+
+it('[G17] wet coat + tearTrail，换上干外套', () => {
+  const a = mergeWardrobe(parseOutfit('wet blue coat, tear trails'), parseOutfit('red jacket'));
+  expect(a.conditions.tearTrail).toBeTruthy();
+  expect(a.layers.outer?.conditions.wet).toBeUndefined();
+});
+
+it('[G18] 脸上血迹，手上有灰，擦净手', () => {
+  const a = zoneFacts('甲', 'P1', '脸上血迹，手上灰尘，擦净手');
+  expect(a[0].condition).toBe('blood');
+  expect(a.findLast((x) => x.condition === 'dust')?.value).toBeNull();
+});
+
+it('[G19] sweat、stain、rolled、open、torn 跨特写', () => {
+  const r = runPlan(
+    [saved('sweat, open torn jacket, rolled-up sleeves, stained skirt')],
+    '她转头。',
+    ['smile'],
+    undefined,
+    undefined,
+    'portrait',
+  );
+  expect(r.entry.outfit).toMatch(/sweat/);
+  expect(r.entry.state.layers.outer?.conditions.torn).toBeTruthy();
+  expect(r.entry.state.layers.bottom?.conditions.stain).toBeTruthy();
+});
+
+it('[G20] dusty pink hoodie、button-down shirt、off-white cardigan', () => {
+  const a = parseOutfit('dusty pink hoodie, button-down shirt, off-white cardigan');
+  expect(a.layers.outer?.conditions.dust).toBeUndefined();
+  expect(a.layers.top?.conditions.lowered).toBeUndefined();
+  expect(a.layers.outer?.state).toBe('set');
+});
+
+it('[G21] 脏手、湿手、红肿、淤青、散发', () => {
+  const a = zoneFacts('甲', 'P1', 'dirty hands, wet hands, 眼角红肿, 脸上淤青, 头发凌乱');
+  expect(a.map((x) => x.condition)).toEqual(['stain', 'wet', 'swelling', 'bruise', 'disheveled']);
+});
+
+it('[G22] 跨日湿睡衣，随后公共场合无合适新衣', () => {
+  expect(runPlan([saved('wet pajamas')], '次日她走进公司。', ['wet pajamas'], 'wet pajamas').entry.outfit).toBe(
+    '',
+  );
+});
+
+it('[G23] F19 重置已有 stale、unknown、set、cleared', () => {
+  const old = latest([saved('white shirt, no shoes')]);
+  const delta = { v: 1 as const, swipe: 0, entries: {}, reset: 'day' as const };
+  expect(
+    wardrobeChanges([old], delta, '')[0]
+      .layers.filter((x) => x.previous !== 'unknown')
+      .map((x) => x.layer),
+  ).toEqual(['top', 'footwear']);
+});
+
+it('[G24] 旧 notes 含 holding handbag、short black hair、muscular', () => {
+  const state = parseOutfit('short black hair, muscular, holding handbag, blue shirt', true);
+  expect(state.notes?.length).toBe(3);
+  expect(safeOutfit(state)).toBe('blue shirt');
+});
+
+it('[G25] 明确换装只属于甲，乙同在场', () => {
+  const a = runPlan([saved('blue shirt')], '周雨换上白衬衫。', ['red shirt'], 'red shirt');
+  expect(a.entry.outfit).toBe('blue shirt');
+});
+
+import { collectEvidence } from './storyEvidence';
+import { materialize } from './wardrobePlan';
+import { packEvidence, storyKey } from './wardrobe';
+import { staleWardrobe } from './wardrobeLayers';
+function storedLine(text: string, chat: STMessage[] = []) {
+  const segments = prepareTargetText(text, []).segments;
+  const history = wardrobeHistory(chat, chat.length, null, [person]);
+  const tape = collectEvidence({
+    segments,
+    profiles: [person],
+    opening: history.opening,
+    continuing: history.continuing,
+  });
+  const delta = reconcileWardrobe({
+    history,
+    segments,
+    profiles: [person],
+    swipe: 0,
+    tape,
+    plan: { changes: [], images: [] },
+  });
+  return aiMsg(text, { [BBI_WARDROBE_EXTRA_KEY]: materialize(delta, tape, text, 0, false) });
+}
+const readOpening = (a: STMessage[]) => wardrobeHistory(a, a.length, null, [person]);
+it('[S01] 旧 v1 仅 entries 与旧图混合', () => {
+  const a = [legacy('girl, red skirt, green shirt'), saved('white shirt')];
+  const json = JSON.stringify(a);
+  expect(latest(a).outfit).toBe('white shirt, red skirt');
+  expect(JSON.stringify(a)).toBe(json);
+});
+
+it('[S02] states 为空及 localOnly 图签', () => {
+  const m = legacy('girl, yellow skirt');
+  m.extra = { [BBI_WARDROBE_EXTRA_KEY]: wardrobeDelta(new Map(), 0) };
+  expect(readOpening([m]).entries).toEqual([]);
+});
+
+it('[S03] F10 口头比较后仍有真实次日和穿着', () => {
+  const a = [saved('green shirt'), saved('red shirt', '这与想象中的不同。\n次日，林雪穿着红色衬衫。')];
+  expect(latest(a).outfit).toContain('red shirt');
+});
+
+it('[S04] F12 旧八层同词移除与明示穿回', () => {
+  const r = runPlan([saved('nude')], '林雪起身穿衣服。', ['looking back']);
+  expect(r.entry.outfit).not.toMatch(/nude|shoes/);
+});
+
+it('[S05] F20 旧记录 continuing 缺失，紧接普通开场', () => {
+  const m = storedLine('能一起读书，就算在梦里也没有奢望过。\n林雪穿着白衬衫。');
+  expect(readOpening([m]).continuing).toBe(false);
+  expect(latest([m]).outfit).toBe('white shirt');
+  const old = aiMsg(m.mes, { [BBI_WARDROBE_EXTRA_KEY]: { v: 1, entries: {}, states: {}, swipe: 0 } });
+  expect(latest([old]).outfit).toBe('white shirt');
+  expect(readWardrobeFloorDelta(old)?.states).toEqual({});
+});
+
+it('[S06] F20 真梦 carry 和旧 world 显式标记', () => {
+  const m = aiMsg('她闭上眼。', {
+    [BBI_WARDROBE_EXTRA_KEY]: { ...wardrobeDelta(new Map(), 0), continuing: true },
+  });
+  expect(readOpening([m, aiMsg('她走过街道。')]).continuing).toBe(true);
+  expect(readOpening([m, aiMsg('她醒来。')]).continuing).toBe(false);
+});
+
+it('[S07] 新 evidence 未知版本、损坏字段、sourceKey 失效', () => {
+  const m = storedLine('林雪拍摄用了黄发造型。');
+  const d = readWardrobeFloorDelta(m)!;
+  for (const change of [{ rev: 3 }, { sourceKey: 'expired' }, { facts: [{ p: '<x>' }] }]) {
+    const a = aiMsg(m.mes, { [BBI_WARDROBE_EXTRA_KEY]: { ...d, evidence: { ...d.evidence, ...change } } });
+    expect(readWardrobeFloorDelta(a)?.evidence).toBeUndefined();
+    expect(readWardrobeFloorDelta(a)?.v).toBe(1);
+  }
+});
+
+it('[S08] 两次跨日与中间换衣，楼末再穿新衣', () => {
+  const chat = [
+    legacy('girl, blue boots'),
+    saved('red shirt'),
+    saved('white shirt', '次日，林雪换了衣服。'),
+    saved('pink shirt', '次日，林雪换好衣服。'),
+  ];
+  expect(latest(chat).outfit).toBe('pink shirt');
+});
+
+it('[S09] 超过 32 个旧人和 16 个展示名', () => {
+  const states = new Map<string, ReturnType<typeof staleWardrobe>>(
+    Array.from({ length: 35 }, (_, i) => ['旧人' + i, staleWardrobe()] as const),
+  );
+  states.set('新人', parseOutfit('red shirt'));
+  const delta = wardrobeDelta(states, 0);
+  expect(Object.keys(delta.states!)).toHaveLength(32);
+  expect(delta.entries.新人).toBe('red shirt');
+  const a = Array.from({ length: 21 }, (_, i) => saved('white shirt', '她站着。', '来客' + i));
+  expect(buildRecentWardrobeBlock(a, a.length, null, []).match(/来客/g)).toHaveLength(16);
+});
+
+it('[S10] 手动整串覆盖，清一个层，最后清空', () => {
+  const ctx = { chat: [saved('white shirt, black boots')], chatMetadata: {}, saveMetadataDebounced: vi.fn() };
+  vi.stubGlobal('window', { SillyTavern: { getContext: () => ctx } });
+  try {
+    hydrateCharTags();
+    setManualWardrobeOverride('林雪', 'red blouse, green shoes');
+    removeManualWardrobeOverride('林雪', 'footwear');
+    expect(currentChatWardrobeEntries()[0].outfit).toBe('red blouse, black boots');
+    removeManualWardrobeOverride('林雪');
+    expect(currentChatWardrobeEntries()[0].outfit).toBe('white shirt, black boots');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('[S11] 读后切 swipe 再切回，手动别名变更', () => {
+  const a = [saved('blue shirt'), saved('pink shirt', '她等着。', '阿雪')];
+  expect(latest(a).outfit).toBe('pink shirt');
+  a[1].swipe_id = 1;
+  expect(latest(a).outfit).toBe('blue shirt');
+  a[1].swipe_id = 0;
+  expect(wardrobeHistory(a, 2, null, []).entries).toHaveLength(2);
+  expect(latest(a).floor).toBe(1);
+});
+
+it('[S12] 主线混入照片，楼末匿名衣着无锚点', () => {
+  const r = runPlan(
+    [saved('green skirt')],
+    '林雪等着。\n照片里她穿红裙。',
+    ['white shirt', 'red dress'],
+    'red dress, sweat',
+  );
+  expect(r.entry.outfit).not.toMatch(/dress|sweat/);
+  expect(r.entry.outfit).toContain('green skirt');
+});
+
+it('[S13] 体积超限且有临时造型终止记录', () => {
+  const text = '林雪摘下假发。';
+  const tape = collectEvidence({ segments: prepareTargetText(text, []).segments, profiles: [person] });
+  tape.points[0].facts = [
+    ...tape.points[0].facts,
+    ...Array.from({ length: 120 }, (_, i) => ({
+      p: 'P1',
+      kind: 'zone' as const,
+      who: '演员' + i,
+      site: 'hand' as const,
+      condition: 'dust' as const,
+      value: 'dusty',
+    })),
+  ];
+  const data = packEvidence(tape, text)!;
+  expect(data.limited).toBe(true);
+  expect(data.facts[0].value).toBeNull();
+  expect(new TextEncoder().encode(JSON.stringify(data)).length).toBeLessThanOrEqual(8192);
+});
+
+it('[S14] 新旧阅读同一 delta，临时造型跨楼后卸除', () => {
+  const m = storedLine('林雪拍摄用了黄发造型。\n林雪穿着白衬衫。');
+  const d = readWardrobeFloorDelta(m)!;
+  expect(d.entries.林雪).toBe('white shirt');
+  expect(d.evidence?.sourceKey).toBe(storyKey(m.mes));
+  expect(readOpening([m]).opening?.facts[0].value).toBe('blonde hair');
+  expect(readOpening([m, storedLine('林雪摘下假发。', [m])]).opening?.facts).toEqual([]);
+});

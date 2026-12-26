@@ -48,6 +48,16 @@ const shown = computed(() =>
   filter.value === 'all' ? records : records.filter(r => r.kind === filter.value),
 );
 
+const firstForRun=computed(()=>{
+  const seen=new Set<number>(),ids=new Set<number>();
+  for(const item of shown.value){
+    if(item.kind!=='llm'||!item.diagnostic)continue;
+    const id=item.diagnostic.runId??item.id;
+    if(!seen.has(id))ids.add(item.id);
+    seen.add(id);
+  }
+  return ids;
+});
 function time(ts: number): string {
   return new Date(ts).toLocaleTimeString();
 }
@@ -205,7 +215,7 @@ function copyAll(record: HistoryRecord): void {
         </div>
 
         <p v-if="record.error" class="bbi-hist-error">{{ record.error }}</p>
-        <ConsistencyDetails v-if="record.kind === 'llm' && record.diagnostic" :diagnostic="record.diagnostic" />
+        <ConsistencyDetails v-if="record.kind === 'llm' && record.diagnostic && firstForRun.has(record.id)" :diagnostic="record.diagnostic" />
 
         <p
           v-if="record.kind === 'llm' && record.tokensEstimated && record.promptTokens !== null"

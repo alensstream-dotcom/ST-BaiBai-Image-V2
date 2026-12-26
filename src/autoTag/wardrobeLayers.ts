@@ -9,13 +9,13 @@ const conditionRules = {
   sweat: /\b(?:sweat|sweating|sweaty|perspiration)\b/,
   tearTrail: /\b(?:tears?|tearful|tear[ -]?(?:trails?|streaks?|stains?|tracks?|marks?|streaked))\b/,
   blood: /\b(?:blood|bloody|bloodstained|bleeding)\b/,
-  dust: /\b(?:dust|dusty|mud|muddy)\b/,
+  dust: /\b(?:dust|dusty(?! (?:pink|rose|blue|green|purple))|mud|muddy)\b/,
   stain: /\b(?:stains?|stained|dirty|soiled)\b/,
   torn: /\b(?:torn|damaged|ripped|shredded|broken)\b/,
   rolled: /\b(?:rolled(?:[ -]up)?|sleeves up)\b/,
   open: /\b(?:open|unbuttoned|unzipped|undone)\b/,
   lifted: /\b(?:lift|lifted|pulled up|hiked up)\b/,
-  lowered: /\b(?:lowered|pulled down|slipped off|down|aside)\b/,
+  lowered: /\b(?:lowered|pulled down|slipped off|(?<!button[ -])down|aside)\b/,
 };
 export type Condition = keyof typeof conditionRules;
 const conditionKeys = Object.keys(conditionRules) as Condition[];
@@ -68,6 +68,10 @@ export function garmentLayer(token: string): GarmentLayer | undefined {
   if (RE_OUTER.test(t)) return 'outer';
   if (/\b(?:dress shirt|bikini top)\b/.test(t)) return 'top';
   if (/\b(?:dress pants|bikini bottom)\b/.test(t)) return 'bottom';
+  if (/\buniform\b/.test(t)) {
+    if (RE_BOTTOM.test(t)) return 'bottom';
+    if (RE_TOP.test(t)) return 'top';
+  }
   if (RE_DRESS.test(t)) return 'dress';
   if (RE_BOTTOM.test(t)) return 'bottom';
   if (RE_TOP.test(t)) return 'top';
@@ -207,6 +211,10 @@ export function layerTokens(item: LayerRecord): string[] {
   return [...new Set(tags)];
 }
 
+export const globalRemoval = (tag:string) => /^(?:nude|naked|undressed|fully undressed|no clothes|clothes removed)$/i.test(tokenKey(tag));
+export function safeOutfit(state:WardrobeState) {
+  return outfitText({...state, notes:undefined});
+}
 export function outfitText(state: WardrobeState): string {
   const tokens = [...(state.notes ?? [])];
   for (const layer of LAYER_ORDER) {
@@ -214,7 +222,8 @@ export function outfitText(state: WardrobeState): string {
     if (item && item.state !== 'stale') tokens.push(...layerTokens(item));
   }
   for (const tag of Object.values(state.conditions)) if (tag) tokens.push(tag);
-  return [...new Set(tokens)].join(', ');
+  const dressed = ['top','dress','bottom','outer'].some(k=>state.layers[k as GarmentLayer]?.state==='set');
+  return [...new Set(tokens)].filter(t=>!dressed || !globalRemoval(t)).join(', ');
 }
 
 /** 仅接受已知槽和状态，再从落盘的原子恢复附着状态，不信任旧聊天导入的任意对象。 */

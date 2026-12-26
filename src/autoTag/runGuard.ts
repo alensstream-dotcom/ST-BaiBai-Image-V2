@@ -1,3 +1,4 @@
+import type {TargetSegment} from './clean';
 import type { STContext, STMessage } from '@/st/context';
 import { BBI_CHAR_EXTRA_KEY } from '@/state/charTags';
 import { BBI_WARDROBE_EXTRA_KEY } from '@/autoTag/wardrobe';
@@ -98,4 +99,24 @@ export class RunGuard {
       }
     }
   }
+}
+
+/** A complete monotone match is required. Reject ambiguous or evidence-bearing insertions. */
+export function relocateProof(before: readonly TargetSegment[], after: readonly TargetSegment[]) {
+  const map = new Map<string, string>();
+  let n = 0;
+  for (const line of after) {
+    if (before[n]?.text === line.text) {
+      map.set(before[n++].id, line.id);
+      continue;
+    }
+    if (
+      before.some((p) => p.text === line.text) ||
+      /上车|车里|车内|坐进|出门|进门|进入|离开|走廊|室内|屋外|换|穿|脱|摘|衣|衫|裤|鞋|裙|靴|发色|造型|妆|梦|醒|幻想|照片|回忆|现实|次日|天后|周后|清晨|深夜|夜晚|白天|雨|雪|交给|递|放下|损坏|拿|握|抓|打碎|湿|擦|血|灯光|次晨|次晚|翌日|一早|day|night|dream|wear|car/i.test(
+        line.text,
+      )
+    )
+      return;
+  }
+  return n === before.length ? map : undefined;
 }

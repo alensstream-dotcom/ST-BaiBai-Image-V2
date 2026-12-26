@@ -1,3 +1,4 @@
+import { safeProfile } from './appearanceGuard';
 import { requestCompletion, requestViaMainApi, type ChatMsg } from '@/api/client';
 import {
   CHAR_TAG_FIELD_LABELS,
@@ -37,6 +38,7 @@ import { CharIdentityIndex } from '@/state/charIdentity';
 
 /** 把库条目渲染成给 AI 看的一行(字段式明细 + 占位符提示);锁定条目带 [locked] 标记。 */
 export function formatEntryForPrompt(entry: CharTagEntry, locked = false): string {
+  if (!locked) entry=safeProfile(entry);
   const parts: string[] = [];
   for (const f of CHAR_TAG_FIELDS) {
     const v = entry.fields[f]?.trim();
@@ -237,7 +239,7 @@ export function applyCharRefs(
     const entry = match.kind === 'bound' ? byName.get(match.name) : undefined;
     if (entry) {
       if (render) return render(entry) + suffix;
-      if (mode === 'nl' && entry.nl.trim()) return entry.nl.trim() + suffix;
+      if (mode === 'nl' && safeProfile(entry).nl.trim()) return safeProfile(entry).nl.trim() + suffix;
       return joinEntryTag(entry) + suffix;
     }
     if (!seen.has(name)) {

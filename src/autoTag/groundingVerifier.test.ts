@@ -292,3 +292,195 @@ describe('groundingVerifier', () => {
     expect(images[0].characters[0].nl).toBe('');
   });
 });
+
+import { collectEvidence } from './storyEvidence';
+import { copyFrames, vetFixes, previewFloor } from './frameDecision';
+import { parseOutfit } from './wardrobeLayers';
+const sample = (position = 'P1', tag = '1girl, full body', nl = 'She waits.'): ImageInsertion => ({
+  position,
+  tag,
+  nl,
+  negative: '',
+  size: 'portrait',
+  sourceLine: Number(position.slice(1)) - 1,
+  characters: [{ name: '林雪', tag: 'girl, red shirt', nl: '' }],
+});
+const parts = (...texts: string[]) => texts.map((text, i) => ({ text, id: 'P' + (i + 1), sourceLine: i }));
+function review(frames: ImageInsertion[], fixes: unknown[], line = '林雪等着。', nl = true, allowed = [0]) {
+  return vetFixes(
+    collectEvidence({ segments: parts(line, '林雪换上蓝色衬衫。') }),
+    frames,
+    copyFrames(frames),
+    JSON.stringify({ fixes }),
+    new Set(allowed),
+    nl,
+  );
+}
+const fixShirt = { index: 0, characters: [{ name: '林雪', tag: 'girl, green blouse' }] };
+it('[H01] 前楼尾部卷名、PS、横线，另有系统与纯图楼', () => {
+  const msg = (mes: string) => ({ mes, name: 'N', is_system: false, is_user: false });
+  expect(
+    previousSceneHandover(
+      [
+        msg('她进屋。\n她坐下。\n卷一\nPS：注\n-------'),
+        { ...msg('系统'), is_system: true, extra: { type: 'sys' } },
+        msg('<bbi_image>ink</bbi_image>'),
+      ],
+      3,
+    ),
+  ).toBe('她进屋。\n她坐下。');
+});
+
+it('[H02] F18 P131，关键证据在 P126 和 P128', () => {
+  const a = parts(...Array(131).fill('她看窗外。'));
+  a[125].text = '林雪已经坐上车。';
+  a[127].text = '她靠在车里。';
+  const win = buildGroundingWindow(a, 'P131', collectEvidence({ segments: a }));
+  expect(win).toContain('P126');
+  expect(win).toContain('P128');
+});
+
+it('[H03] F15 P143 临时色、F12 P135 穿衣', () => {
+  for (const [i, text] of [
+    [54, '林雪本次拍摄用黄发造型。'],
+    [124, '林雪起身穿衣服。'],
+  ] as const) {
+    const a = parts(...Array(143).fill('她点头。'));
+    a[i - 1].text = text;
+    expect(buildGroundingWindow(a, 'P143', collectEvidence({ segments: a, actors: ['林雪'] }))).toContain(text);
+  }
+});
+
+it('[H04] P3 截止，在 P4 正文、档案、事件、NL、范例扫描插哨兵', () => {
+  const segments = parts('第三章 开始', '她抬头', '她微笑', 'FUTURE');
+  const tape = collectEvidence({ segments, events: [{ op: 'scene', p: 'P4', q: 'FUTURE', value: 'FUTURE' }] });
+  const messages = buildGroundingVerifyMessages({
+    segments,
+    tape,
+    images: [sample('P3'), sample('P4', 'FUTURE', 'FUTURE')],
+    cutoff: 'P3',
+    profileUpdates: [{ position: 'P4', field: 'hair', value: 'FUTURE', name: 'FUTURE' }],
+    nlOn: true,
+    lockedSize: null,
+  });
+  expect(JSON.stringify(messages)).not.toMatch(/FUTURE|第三章/);
+  expect(JSON.stringify(messages)).toContain('她微笑');
+});
+
+it('[H05] 数组首帧 P8、次帧 P3、第三帧 P3', () => {
+  const messages = buildGroundingVerifyMessages({
+    segments: parts(...Array(8).fill('她走了')),
+    images: ['P8', 'P3', 'P3'].map((p) => sample(p)),
+    cutoff: 'P3',
+    nlOn: true,
+    lockedSize: null,
+  });
+  const user = messages.at(-1)!.content;
+  expect(user).toContain('"index":1');
+  expect(user).toContain('"index":2');
+  expect(user).not.toContain('"index":0');
+});
+
+it('[H06] 补丁含负数、小数、越界、未选 index 或冲突重复行', () => {
+  const r = review(
+    [sample(), sample(), sample()],
+    [-1, 0.1, 99, 0, 0, 1, 2].map((index) => ({ ...fixShirt, index })),
+    '林雪穿着绿色衬衫',
+    true,
+    [0, 1],
+  );
+  expect(r.reasons.map((x) => x.index)).toEqual([1]);
+  expect(r.rejected).toContain(0);
+});
+
+it('[H07] 补丁角色换序、漏人、改名、隐藏嵌套标签', () => {
+  const f = sample();
+  f.characters.push({ name: '周文', tag: 'boy', nl: '' });
+  const [a, b] = f.characters;
+  for (const characters of [[b, a], [a], [{ ...a, name: '林' }, b], [{ ...a, nl: '<size>bad</size>' }, b]])
+    expect(review([f], [{ index: 0, tag: 'unsafe', characters }]).images[0]).toEqual(f);
+});
+
+it('[H08] F18 P131 返回室内木窗和对应 NL', () => {
+  const f = sample('P1', '1girl, car interior', 'She sits in a car.');
+  const r = review(
+    [f],
+    [{ index: 0, tag: 'indoors, wooden windowsill', nl: 'She sits in a room.' }],
+    '她在车里。',
+  );
+  expect(r.rejected).toEqual([0]);
+  expect(r.images[0]).toEqual(f);
+});
+
+it('[H09] F14 P30 删除握拳，返回支持垮肩的无拳句', () => {
+  const f = sample('P1', '1girl, clenched fists', 'She clenches her fists.');
+  const nl = 'She lowers her shoulders with arms at her sides.';
+  expect(review([f], [{ index: 0, tag: '1girl, arms at sides', nl }], '她双手垂在身侧。').images[0]).toMatchObject(
+    { nl, tag: '1girl, arms at sides' },
+  );
+});
+
+it('[H10] 光线改夜晚但 NL 仍强烈晨光', () => {
+  const f = sample('P1', 'morning', 'Bright morning sunlight.');
+  expect(review([f], [{ index: 0, tag: 'night', nl: 'Strong morning sunlight.' }], '夜晚。').rejected).toContain(
+    0,
+  );
+});
+
+it('[H11] 只改衣色却附不相关新 NL', () => {
+  const r = review([sample()], [{ ...fixShirt, nl: 'She flies away.' }], '林雪换上绿色上衣。');
+  expect(r.appliedCount).toBe(1);
+  expect(r.images[0].nl).toBe('She waits.');
+});
+
+it('[H12] 补丁缺 NL、空 NL、超长 NL、nlOn=false', () => {
+  for (const nl of [undefined, '', 'x'.repeat(361)])
+    expect(review([sample()], [{ index: 0, tag: 'night', nl }], '夜晚。').images[0].nl).toBe('She waits.');
+  expect(review([sample()], [fixShirt], '林雪站着', false).images[0].nl).toBe('');
+});
+
+it('[H13] 核验删除被否决衣物，后文更晚真实换衣', () => {
+  const segments = parts('她换衣服。', '林雪换上蓝色衬衫。');
+  const tape = collectEvidence({ segments, actors: ['林雪'] });
+  const f = [sample(), sample('P2')];
+  f[1].characters[0].tag = 'girl, blue shirt';
+  const r = review(f, [fixShirt]);
+  const p = previewFloor(
+    tape,
+    { images: r.images, changes: [], wardrobe: { 林雪: 'red shirt' } },
+    { wardrobe: { history: { entries: [], continuing: false }, original: f, segments, swipe: 0, profiles: [] } },
+  );
+  expect(p.delta?.entries.林雪).toContain('blue shirt');
+});
+
+it('[H14] 补丁原样回显自动补词', () => {
+  const f = [sample()];
+  const shown = copyFrames(f);
+  shown[0].characters[0].tag += ', black boots';
+  const r = vetFixes(
+    collectEvidence({ segments: parts('她站着。') }),
+    f,
+    shown,
+    JSON.stringify({ fixes: [{ index: 0, characters: shown[0].characters }] }),
+    new Set([0]),
+  );
+  expect(r.images).toEqual(f);
+  expect(r.appliedCount).toBe(0);
+  expect(parseOutfit(r.images[0].characters[0].tag).layers.footwear).toBeUndefined();
+});
+
+it('[H15] 坏核验 JSON、无 fixes、空返回', () => {
+  for (const raw of ['bad', '{}', ''])
+    expect(
+      vetFixes(collectEvidence({ segments: parts('她站着') }), [sample()], [sample()], raw, new Set([0]))
+        .appliedCount,
+    ).toBe(0);
+});
+
+it('[H16] 第一帧补丁若生效会导致下一帧人物错乱', () => {
+  const a = [sample(), sample('P2')];
+  a[1].characters[0].name = '周文';
+  const r = review(a, [fixShirt]);
+  expect(r.images[1]).toEqual(a[1]);
+  expect(a[0].characters[0].tag).toContain('red shirt');
+});

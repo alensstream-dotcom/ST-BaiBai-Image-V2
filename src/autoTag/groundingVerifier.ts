@@ -1,3 +1,5 @@
+import {usableLine} from './wardrobeScene';
+import type { FloorEvidence } from './storyEvidence';
 import type { ChatMsg } from '@/api/client';
 import { prepareTargetText, type TargetSegment } from '@/autoTag/clean';
 import { isStoryMessage, type STMessage } from '@/st/context';
@@ -14,7 +16,8 @@ import { nameKey } from '@/state/charIdentity';
  * - 保留锚点前最多 2 段至锚点当段（P(idx-2) .. P(idx)）；
  * - 严格截断 P(idx+1) 及之后的所有段落，让核验模型无法看到后文并能立刻揪出提前剧透的动作/物件。
  */
-export function buildGroundingWindow(segments: TargetSegment[], position: string): string {
+export function buildGroundingWindow(segments: TargetSegment[], position: string, tape?:FloorEvidence): string {
+  if(tape)return evidenceWindow(segments,position,tape).text;
   if (!segments.length) return '';
   const idx = segments.findIndex(seg => seg.id === position);
   if (idx < 0) return '';
@@ -36,13 +39,17 @@ export function previousSceneHandover(chat: readonly STMessage[], floor: number,
   for (let i = Math.min(floor, chat.length) - 1; i >= 0; i--) {
     const msg = chat[i];
     if (!isStoryMessage(msg)) continue;
-    const tail = prepareTargetText(stripImageTags(msg.mes), stripTags).segments.slice(-2);
+    const tail = prepareTargetText(stripImageTags(msg.mes), stripTags).segments.filter(p=>usableLine(p.text)).slice(-2);
     if (tail.length) return tail.map(s => s.text).join('\n').slice(-600);
   }
   return '';
 }
 
 export interface GroundingVerifyBuildOptions {
+  tape?:FloorEvidence;
+  onEvidenceBytes?:(bytes:number)=>void;
+  allowedIndices?:ReadonlySet<number>;
+  constraints?: {index:number;code:string;proof:string}[];
   handover?: string;
   lintHints?: LintHint[];
   cutoff?: string;
@@ -116,9 +123,10 @@ export function buildGroundingVerifyMessages(options: GroundingVerifyBuildOption
   const end = segments.findIndex(p => p.id === cutoff);
   if (end < 0) return [];
   const prefix = segments.slice(0, end + 1);
-  const windowText = buildGroundingWindow(prefix, cutoff);
+  const evidence=options.tape?evidenceWindow(prefix,cutoff,options.tape):undefined;
+  const windowText = evidence?.text??buildGroundingWindow(prefix, cutoff);
   const frameBlocks = images.flatMap((img, index) => {
-    if (img.position !== cutoff) return [];
+    if (img.position !== cutoff || options.allowedIndices && !options.allowedIndices.has(index)) return [];
     const candidate = {
       index,
       position: img.position,
@@ -156,7 +164,16 @@ export function buildGroundingVerifyMessages(options: GroundingVerifyBuildOption
   }
   if (options.handover?.trim()) userParts.push('【前楼场景交接】\n' + options.handover.trim().slice(-600));
   userParts.push('【截至 ' + cutoff + ' 的局部原文窗口】\n' + windowText);
-  const selected = hints.filter(h => h.position === cutoff && images[h.index]?.position === cutoff);
+  const selected = hints.filter(h => h.position === cutoff && images[h.index]?.position === cutoff && (!options.allowedIndices||options.allowedIndices.has(h.index)));
+  const constraints=options.constraints?.filter(c=>images[c.index]?.position===cutoff && (!options.allowedIndices||options.allowedIndices.has(c.index))&&prefix.some(p=>p.id===c.proof));
+  let added=evidence?.addedBytes??0;
+  if(constraints?.length){
+    const facts=constraints.slice(0,6);
+    const line=()=> '核对方向、动作阶段与环境 '+JSON.stringify(facts);
+    while(facts.length&&bytes(line())+added>1440)facts.pop();
+    if(facts.length){userParts.push(line());added+=bytes(line())}
+  }
+  options.onEvidenceBytes?.(added);
   if (selected.length) userParts.push('【体检单 lintHints，仅供核对，以原文为准】\n' + JSON.stringify(selected.slice(0, 16)));
   userParts.push('保持候选原始 index，不重新编号。只在场景、时间、光照或核心动作确实改动时同步对应叙事句。');
   userParts.push(frameBlocks.join('\n\n'));
@@ -173,7 +190,7 @@ export function buildGroundingVerifyMessages(options: GroundingVerifyBuildOption
   return messages;
 }
 
-function extractVerifierJson(raw: string): unknown {
+export function extractVerifierJson(raw: string): unknown {
   const cleaned = raw
     .replace(/<thinking>[\s\S]*?<\/thinking>/gi, '')
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
@@ -242,7 +259,10 @@ function synchronizedNl(
   if (conflicts) return old.nl;
   const aligned = (terms: RegExp[], atoms: string[]) =>
     terms.some(re => re.test(nl) && atoms.some(t => re.test(t)));
-  return aligned(sceneTerms, base) || aligned(actionTerms, actions) ? nl : old.nl;
+  const removed=[...added(tag,old.tag), ...characters.flatMap((c,i)=>added(c.tag,old.characters[i].tag))];
+  const deleted=[...sceneTerms,...actionTerms,/\b(?:clench\w*|fists?|grabb\w*|block\w*|feeding)\b/i]
+    .some(re=>removed.some(t=>re.test(t))&&re.test(old.nl)&&!re.test(nl));
+  return deleted || aligned(sceneTerms, base) || aligned(actionTerms, actions) ? nl : old.nl;
 }
 
 /** 核验模型偶尔在改时间词时把其余词打乱。只恢复双方共有原子的先后，新增词留在补丁原位。 */
@@ -346,4 +366,43 @@ export function applyGroundingFixes(
   }
 
   return { appliedCount, reasons };
+}
+
+const bytes = (s: string) => new TextEncoder().encode(s).byteLength;
+function excerpt(text: string, limit: number) {
+  if (bytes(text) <= limit) return text;
+  const n = Math.floor((limit - 3) / 8);
+  const chars = Array.from(text);
+  return chars.slice(0, n).join('') + '…' + chars.slice(-n).join('');
+}
+export function evidenceWindow(segments: TargetSegment[], position: string, tape: FloorEvidence) {
+  const end = segments.findIndex((p) => p.id === position);
+  if (end < 0) return { text: '', addedBytes: 0, proof: [] as string[] };
+  const byId = new Map(segments.slice(0, end + 1).map((s) => [s.id, s.text]));
+  const prefix = tape.points.filter((p) => byId.has(p.id) && (p.usable || p.id === position));
+  const recent = prefix.slice(-3);
+  const extra = prefix.slice(0, -3).reverse();
+  const chosen = new Set<string>();
+  const add = (p?: (typeof prefix)[number]) => {
+    if (p && chosen.size < 5) chosen.add(p.id);
+  };
+  const last = prefix.at(-1);
+  const relevant = extra.filter((p) => p.world === last?.world && p.dayNumber === last.dayNumber);
+  const places = relevant.filter((p) => p.placeAt === p.id);
+  add(places[0]);
+  add(relevant.find((p) => p.facts.some((f) => f.kind === 'look')));
+  add(relevant.find((p) => p.change || p.events.some((e) => /wear|takeOff/.test(e.op))));
+  add(relevant.find((p) => p.links.length || p.props.length));
+  add(places[1]);
+  add(relevant.find((p) => /夜色|深夜|晨光|清晨|下雨|夜晚/.test(p.narrative)));
+  const citations = extra
+    .filter((p) => chosen.has(p.id))
+    .reverse()
+    .map((p) => excerpt(byId.get(p.id)!, 184) + ' ⟦' + p.id + '⟧');
+  const near = recent.map((p) => excerpt(byId.get(p.id)!, p === last ? 2400 : 1080) + ' ⟦' + p.id + '⟧');
+  return {
+    text: [...citations, ...near].join('\n\n'),
+    addedBytes: bytes(citations.join('\n\n')),
+    proof: [...chosen],
+  };
 }

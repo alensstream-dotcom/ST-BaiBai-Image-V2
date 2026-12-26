@@ -12,7 +12,7 @@ const silhouette = /^(?:(?:high|low|side|single|long|short|twin|double|braided|l
 const bangs = /^(?:(?:blunt|parted|curtain|wispy|short|long|straight|side|swept|asymmetrical|diagonal|side swept|uneven|choppy|no|crossed) )?bangs$|^(?:forehead|exposed forehead|hair over one eye)$/;
 const faceMark = /^(?:freckles|facial mark|mole|beauty mark|(?:mole|scar|birthmark|tattoo) (?:under|on|across|above) (?:the )?(?:left |right )?(?:eye|cheek|face|nose|lip|forehead)|pointy ears|elf ears|animal ears|cat ears|fox ears|horns|facial scar)$/;
 const eyeMark = /^(?:heterochromia|slit pupils|star-shaped pupils|multicolored eyes)$/;
-const transient = /\b(?:wearing|holding|carrying|grabbing|looking|standing|sitting|running|smil(?:e|ing)|crying|laughing|blush|angry|sad|grin|wink|closed eyes|rain|rainy|night|indoors|outdoors|bedroom|street|classroom|wet|soaked|dirty|sweaty|torn|shirt|skirt|jacket|dress|boots?|earrings?|necklace|choker|ribbon|handbag|bag)\b/i;
+const transient = /\b(?:wearing|holding|carrying|grabbing|looking|standing|sitting|running|smil(?:e|ing)|crying|laughing|blush|angry|sad|grin|wink|closed eyes|rain|rainy|night|indoors|outdoors|bedroom|street|classroom|wet|soaked|dirty|sweaty|torn|shirt|skirt|jacket|dress|boots?|earrings?|necklace|choker|hair[ -]?(?:clip|pin|band)|(?:sun)?glasses|bracelet|pendant|ribbon|handbag|bag)\b/i;
 
 type Part = 'color' | 'length' | 'texture' | 'style' | 'bangs';
 /** 拆解 long black hair 的语义以判断冲突，渲染仍复用原子原词。 */
@@ -53,8 +53,28 @@ export function cleanProfileField(field: CharTagField, raw: string): string {
   return split(raw).filter(t => validTrait(field, tokenKey(t))).join(', ');
 }
 
-function cleanProfileNl(raw: string): string {
+export function cleanProfileNl(raw: string): string {
   return transient.test(raw) || /[<>\r\n]/.test(raw) ? '' : raw.trim();
+}
+
+/** Filter old automatic notes only at read time. Never rewrite a user profile. */
+export function safeProfile(entry:CharTagEntry):CharTagEntry {
+  if (entry.source !== 'ai') return entry;
+  const nl = cleanProfileNl(entry.nl);
+  const fields={...entry.fields};
+  for(const key of ['extra','hair','eyes','skin','body'] as const)
+    fields[key]=split(fields[key]).filter(t=>!transient.test(tokenKey(t))).join(', ');
+  return {...entry,fields,nl};
+}
+
+export function withTemporaryHair(entry:CharTagEntry, color?:string):CharTagEntry {
+  if(!color || !isColorTrait(tokenKey(color),'hair')) return entry;
+  const permanent = split(entry.fields.hair).flatMap(t=>{
+    const parts = hairParts(tokenKey(t));
+    if (!parts?.color) return [t];
+    return [parts.length && parts.length+' hair',parts.texture && parts.texture+' hair'].filter((s):s is string=>!!s);
+  });
+  return {...entry,nl:'',fields:{...entry.fields,hair:[color,...permanent].join(', ')}};
 }
 
 /** 旧楼层的 set 没有保存发生段号。局部重写无法定时，只屏蔽有争议的字段。 */

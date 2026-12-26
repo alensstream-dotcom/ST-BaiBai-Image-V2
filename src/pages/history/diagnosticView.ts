@@ -18,12 +18,21 @@ export function diagnosticView(d: ConsistencyDiagnostic) {
   const title = ['第 ' + d.floor + ' 楼', modeNames[d.mode], d.saved ? '本轮已写入' : '本轮未写入'].join(' · ');
   const calls = '整轮写词 ' + total + ' 次（规划 ' + planning + '，核验 ' + verification + '）';
   const count = d.appearance.reduce((sum, item) => sum + item.count, 0);
+  const stages={protocol:'协议',scope:'世界线',profile:'档案',wardrobe:'衣着',verify:'核验',commit:'保存',coverage:'选帧'};
+  const outcomes={boundary:'场景边界',away:'隔离',resume:'返回主线',ambiguous:'歧义',filtered:'已过滤',masked:'不可见',projected:'已投影',
+    rejected:'补丁已拒绝',applied:'已采纳',deferred:'未选中',unresolved:'未解决',budget:'预算不足',timeout:'超时',saved:'已保存',stale:'未提交',pov:'视点',discarded:'已降级'};
   const sections = [
+    ...(d.trace?.length?[{label:'处理路径',items:[
+      [d.cutoff?'截止 '+d.cutoff:'',d.elapsedMs!==undefined?d.elapsedMs+' ms':'',d.addedBytes!==undefined?'附加证据 '+d.addedBytes+' B':''].filter(Boolean).join(' · '),
+      ...d.trace.map(t=>[stages[t.stage],t.p,t.index!==undefined&&t.index>=0?'帧 '+(t.index+1):'',outcomes[t.code],t.proof?.join('、')].filter(Boolean).join(' · ')),
+      ...Object.entries(d.overflow??{}).map(([stage,n])=>stage+' 另 '+n+' 项')
+    ].filter(Boolean)}]:[]),
+    ...(d.risks?.length?[{label:'风险与依据',items:d.risks.map(r=>[r.position,r.code,'依据 '+r.proof,r.resolved?'已解决':'待核对'].join(' · '))}]:[]),
     { label: '体检命中 ' + d.lintHints.length + ' 项', items: d.lintHints.map(h =>
       '帧 ' + (h.index + 1) + ' · ' + h.position + ' · ' + h.code + '　' + h.message) },
     { label: '外貌守卫修正 ' + count + ' 个角色块', items: d.appearance.map(a => a.name + ' × ' + a.count) },
     { label: '衣着与附着状态变化', items: d.wardrobe.map(w => w.name + ' · ' + [
-      ...w.layers.map(l => [layerNames[l.layer], l.state === 'set' ? '更新' : statusNames[l.state], physical(l)]
+      ...w.layers.map(l => [layerNames[l.layer], l.previous==='unknown'?'原未知':'', l.state === 'set' ? '更新' : statusNames[l.state], physical(l)]
         .filter(Boolean).join(' ')), physical(w),
     ].filter(Boolean).join('，')) },
     { label: '核验修正', items: d.reasons.map(f =>

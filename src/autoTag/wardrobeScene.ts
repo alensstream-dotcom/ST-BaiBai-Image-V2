@@ -3,8 +3,8 @@ import type { ImageInsertion, StoryEvent } from './protocol';
 import { outfitText, type WardrobeState } from './wardrobeLayers';
 
 const alternate = /回忆(?:中|里|起|画面|片段|往事|当年|开始|[：:，。])|陷入回忆|记忆[中里]|闪回|梦(?:境|里|中|见|到)|做了个梦|幻想[中里]|想象[中里]|想象着|脑海中浮现|(?:照片|相片|旧照|合照|相册|照片上|相片上|相框|手机屏幕|录像)[中里上内的]|旧照|翻看.{0,6}(?:照片|相册)|\b(?:flashback|dream(?:ing| sequence)?|memory scene|daydream|imagined scene|in (?:the |a )?(?:photo|photograph|memory)|old photo(?:graph)?|photo inset|photo within a photo|picture in picture)\b/i;
-const resume = /回到(?:了)?(?:现实|眼前|现在|当下)|现实(?:中|里|的她|的他|时间|[，：:])|(?:梦|惊|猛然|忽然|终于)醒|醒来|睁开眼|从梦中醒|回过神|(?:回忆|梦境|闪回|幻想)结束|(?:放下|收起|合上|移开|关掉|熄灭).{0,5}(?:手机|相册|照片|屏幕|相片)|\b(?:back to (?:reality|the present)|woke up|wakes up|present day|end of flashback)\b/i;
-const crossDay = /次(?:日|晨)|翌(?:日|晨)|隔(?:天|日)|第二天|第[三四五六七八九十\d]+天|[一二两三四五六七八九十几数多\d]+(?:天|日|周|星期|个月|年)(?:之|以)?后|一夜过去|过了(?:一夜|几天)|\b(?:next (?:day|morning)|following (?:day|morning)|(?:days?|weeks?|months?|years?) later|overnight)\b/i;
+const resume = /回到(?:了)?(?:现实|眼前|现在|当下)|现实[中里]|(?:梦|惊|猛然|忽然|终于)醒|醒来|从梦中醒|(?:回忆|梦境|闪回|幻想)结束|\b(?:back to (?:reality|the present)|woke up|wakes up|present day|end of flashback)\b/i;
+const crossDay = /(?<!首|每|上|这|第)次(?:日(?!本)|晨)|翌[日晨]|隔[天日]|第二天|第[三四五六七八九十\d]+天|[一二两三四五六七八九十几数多\d]+(?:个多?|多)?(?:天|日|周|星期|个月|年)(?:(?:之|以)?后|过去了)|一夜过去|过了(?:一夜|几天|[一二两三四五六七八九十几数多\d]+天)|日上三竿|住了一晚|\b(?:next (?:day|morning)|following (?:day|morning)|(?:days?|weeks?|months?|years?) later|overnight)\b/i;
 const sameOutfit = /(?:仍(?:然|旧)?|还|依旧|一直)穿|(?:没|未|不曾|没有)换(?:过)?(?:衣|装)|还是(?:昨晚|昨天|原来)那|still wearing|same (?:clothes|outfit)|without changing/i;
 const publicScene = /(?:到了?|走进|进入|来到|抵达|踏进|站在|身处|赶往|走上|前往|回到).{0,8}(?:公司|办公室|学校|校园|教室|会场|大街|街上|街道|商场|餐厅|宴会|车站|机场)|出门(?:上班|上学|见客)|(?:arrived at|entered|walked into) (?:the )?(?:office|school|classroom|street)/i;
 const incompatible = /\b(?:sleepwear|nightgown|p[ay]jamas|pyjamas|pajama|bathrobe|robe|swimsuit|bikini|wet|soaked|drenched|nude|naked|barefoot|undressed)\b/i;
@@ -21,7 +21,72 @@ export function nonRealFrame(frame: Pick<ImageInsertion, 'tag' | 'nl' | 'world'>
     frame.tag.split(',').some(t => isOtherWorld(t) || /^(?:phone screen photo|photo on phone|fantasy scene)$/i.test(t.trim().replace(/_/g, ' ')));
 }
 
+/** Keep the same high-confidence rule for old empty ledgers and current drafts. */
+export function shirtEvidence(text: string) {
+  const shirt = text.match(/(红|白|黑|蓝|灰|绿|黄)色?(长袖|短袖)?衬[衫衣]/);
+  if (!shirt || !/穿着|身穿/.test(text)) return;
+  const colors: Record<string, string> = {
+    红: 'red',
+    白: 'white',
+    黑: 'black',
+    蓝: 'blue',
+    灰: 'grey',
+    绿: 'green',
+    黄: 'yellow',
+  };
+  const length = /长袖/.test(text) ? ' long-sleeve' : /短袖/.test(text) ? ' short-sleeve' : '';
+  const shade = /浅蓝/.test(text) ? 'light blue' : /深蓝/.test(text) ? 'dark blue' : colors[shirt[1]];
+  return shade + length + ' shirt';
+}
+export type StoryWorld = 'main' | 'dream' | 'memory' | 'photo' | 'imagined' | 'uncertain';
+export const pending =
+  /正要|差点|还没|未曾|即将|悬停|险些|刚要|准备|尚未|将要|打算|没有|并未|假如|要是|如果|不曾|未能|拒绝|(?:就算|哪怕|即使).{0,8}梦|almost|about to|not yet|did not/i;
+export function usableLine(text: string): boolean {
+  return (
+    !!text.trim() &&
+    !/^(?:【第.{1,100}】|第[零一二两三四五六七八九十百千万\d]+[章节卷回](?:\s.*)?|卷[一二三四五六七八九十\d]+|[-—=_*·\s]+|(?:PS|作者有话说|作者注)\s*[：:].*)$/i.test(
+      text.trim(),
+    )
+  );
+}
+export function factualText(raw: string) {
+  if (!usableLine(raw)) return '';
+  return raw
+    .replace(/[“「『《][^”」』》]*[”」』》]|"[^"]*"/gu, '')
+    .split(/[，。！？；,;!]/)
+    .filter((t) => !pending.test(t) && !/将于|预告|计划|曾经|曾住过|新闻|希望见到/.test(t))
+    .join('，');
+}
+function worldCue(text: string, event?: StoryEvent): StoryWorld | undefined {
+  const label = event?.value ?? event?.what;
+  if (label && !isOtherWorld(label)) return 'main';
+  if (resume.test(text)) return 'main';
+  const t = label ?? text;
+  if (/就算|即便|即使|哪怕|仿佛|好像|好似|似乎|回忆.{0,5}(神情|神色|表情)|梦里.{0,6}没/.test(t)) return;
+  if (/梦见|梦到|做了个梦|进入梦境|梦境开始|【梦境】|\bdream(?: sequence)?\b/i.test(t) || label === '梦境')
+    return 'dream';
+  if (
+    /闪回开始|回忆开始|陷入回忆|【回忆】|flashback begins/i.test(t) ||
+    (label && /memory|flashback|past|回忆/i.test(t))
+  )
+    return 'memory';
+  if (label && /photo|picture|照片|旧照/i.test(label)) return 'photo';
+  if (label) return 'imagined';
+  if (
+    /^(?:在)?(?:手机|旧)?(?:照片|相片|相册|旧照|录像)[中里上](?!的|人物|[^，。]{0,12}下落)|(?:照片|旧照)[中里上][，：]|翻出旧照|【(?:旧照|照片)】|photo inset/i.test(
+      t.trim(),
+    )
+  )
+    return 'photo';
+  if (
+    /^(?:在)?(?:回忆[中里]|记忆[中里]|闪回|梦[中里]|幻想[中里]|想象[中里])|脑海中浮现|^flashback/i.test(t.trim())
+  )
+    return 'imagined';
+}
 export interface ScenePoint {
+  world: StoryWorld;
+  narrative: string;
+  keepOutfit: boolean;
   line: number;
   text: string;
   away: boolean;
@@ -33,42 +98,66 @@ export interface ScenePoint {
 
 /** 段落按物理行推进；旧照只约束本楼，跨楼仅延续明确开启的梦境/回忆段。 */
 export function wardrobeScene(
-  segments: readonly TargetSegment[], initialAway = false, events: readonly StoryEvent[] = [],
+  segments: readonly TargetSegment[],
+  initialAway = false,
+  events: readonly StoryEvent[] = [],
+  initialWorld?: 'dream' | 'memory',
 ) {
-  let away = initialAway;
-  let continuing = initialAway;
+  let carry: StoryWorld = initialAway ? (initialWorld ?? 'dream') : 'main';
   const points: ScenePoint[] = [];
-  for (const segment of segments) {
-    const text = segment.text;
-    const here = events.filter(e => e.p === segment.id);
-    const world = here.filter(e => e.op === 'world').at(-1);
-    const changes = here.filter(e => e.op === 'scene').map(e => [e.what, e.value].filter(Boolean).join(' ')).join(' ').replace(/_/g, ' ');
-    const end = resume.test(text);
-    const start = alternate.test(text.replace(resume, '')) ||
-      /(?:翻出|打开|看着|看向|盯着|展示|屏幕上是).{0,8}(?:旧照|照片|相片|合影)|(?:旧照片|照片|合影)[中里上]|【(?:回忆|梦境|旧照|照片|幻想)】/.test(text);
-    if (start) {
-      away = true;
-      if (/进入梦境|梦见|梦中|梦里|陷入回忆|回忆开始|闪回开始|\b(?:dream sequence|flashback begins)\b/i.test(text)) continuing = true;
-    }
-    if (end) continuing = away = false;
-    if (world) {
-      const label = world.value ?? world.what;
-      away = isOtherWorld(label) || (start && !end);
-      continuing = away && !/photo|picture|照片|旧照/i.test(label ?? '');
-    }
-    const active = !away && !start;
-    const transition = active && !sameOutfit.test(text);
-    const factual = !/(?:要是|如果|等到|计划|打算|约好|想象).{0,6}(?:第二天|次日|翌日|隔天)|(?:还没|尚未|没有|并未|正要|打算|即将).{0,6}(?:走进|进入|到达|来到|抵达|到公司|到学校)/.test(text);
+  const buckets = new Map<string, StoryEvent[]>();
+  for (const event of events) {
+    const bucket = buckets.get(event.p) ?? [];
+    bucket.push(event);
+    buckets.set(event.p, bucket);
+  }
+  for (const { text, id, sourceLine } of segments) {
+    const narrative = factualText(text);
+    const here = (buckets.get(id) ?? []).filter((e) => !pending.test(text) || (!!e.q && narrative.includes(e.q)));
+    const cue = worldCue(narrative, here.filter((e) => e.op === 'world').at(-1));
+    if (cue === 'main' || cue === 'dream' || cue === 'memory') carry = cue;
+    const world = cue ?? carry;
+    const active = world === 'main';
+    const changes = here
+      .filter((e) => e.op === 'scene')
+      .map((e) => [e.what, e.value].join(' '))
+      .join(' ')
+      .replace(/_/g, ' ');
+    const keepOutfit = sameOutfit.test(text);
+    const clothes =
+      /外[套衣]|上衣|短袖|长袖|裙|裤|衬[衫衣]|衣服|毛衣|风衣|夹克|制服|袜|鞋|靴|帽子|围巾|手套|耳环|项链|领带|眼镜|袖子|浴袍|礼服|内衣|大衣|背心|T恤|西装|开衫|卫衣|睡衣|一套|换衣|换装/i;
+    const wearing = narrative
+      .split('，')
+      .some(
+        (clause) =>
+          clothes.test(clause) &&
+          /换[上了下成好回掉衣装]|穿[上着了回好衣]|脱[掉了下去]|戴[着上好]|摘[掉下]|取下|披上|身穿|一件|卷起|解开|系上|拉下/.test(
+            clause,
+          ),
+      );
     points.push({
-      line: segment.sourceLine, text, away: !active, events: here,
-      day: transition && factual && (crossDay.test(text) || crossDay.test(changes)),
-      publicScene: transition && factual && (publicScene.test(text) ||
-        /\b(?:office|school|classroom|public|street)\b|公司|学校|教室|街上/.test(changes)),
-      change: transition && change.test(text) &&
-        !/(?:正要|准备|想要|差点|打算|并未|还没|没有|不用|不想|即将).{0,5}(?:穿|脱|换|摘|戴)|about to|almost|did not/i.test(text),
+      line: sourceLine,
+      text,
+      narrative,
+      world,
+      keepOutfit,
+      away: !active,
+      events: here,
+      day: active && (crossDay.test(narrative) || crossDay.test(changes)),
+      publicScene:
+        active &&
+        !keepOutfit &&
+        (publicScene.test(narrative) ||
+          /\b(?:office|school|classroom|public|street)\b|公司|学校|教室|街上/.test(changes)),
+      change:
+        active &&
+        !keepOutfit &&
+        (wearing ||
+          /弄湿|淋湿|撕破|擦干|洗净|擦掉|擦去/.test(narrative) ||
+          (/[A-Za-z]/.test(narrative) && change.test(narrative.replace(/[\u3400-\u9fff]/g, '')))),
     });
   }
-  return { points, continuing, mixed: points.some(p => p.away) };
+  return { points, carry, continuing: carry !== 'main', mixed: points.some((p) => p.away) };
 }
 
 export function incompatibleOutfit(s: WardrobeState): boolean {
@@ -76,5 +165,7 @@ export function incompatibleOutfit(s: WardrobeState): boolean {
 }
 
 export function invalidates(point: Pick<ScenePoint, 'day' | 'publicScene'>, s: WardrobeState): boolean {
-  return point.day || (point.publicScene && incompatibleOutfit(s));
+  return (
+    !('keepOutfit' in point && point.keepOutfit) && (point.day || (point.publicScene && incompatibleOutfit(s)))
+  );
 }

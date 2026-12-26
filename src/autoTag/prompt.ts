@@ -1,3 +1,4 @@
+import { turningPoints } from './storyEvidence';
 import type { ChatMsg } from '@/api/client';
 import { templateSupportsNegative } from '@/backends/comfyTemplates';
 import { getWorkflowPlaceholders } from '@/backends/comfyui';
@@ -533,7 +534,9 @@ ${comicSizeRule}
       : '';
   const wardrobeSegment = wardrobeBlock ? `${wardrobeBlock}\n\n` : '';
   const taskBlock = taskNote?.trim() ? `${taskNote.trim()}\n\n` : '';
-  const userContent = `${memoryText}\n\n${libraryBlock}\n\n${wardrobeSegment}${taskBlock}${previous ? `${previous}\n\n` : ''}--- 目标正文｜${roleLabel(context, targetFloor)} ---\n${preparedTarget.promptText}`;
+  const beats = naiCharPromptsOn && !profile.comic && !focusCount && !taskNote ? turningPoints(preparedTarget.segments) : [];
+  const suggested = beats.length ? '可画转折（仅供选段，保持配额）' + beats.join('、') + '\n' : '';
+  const userContent = `${memoryText}\n\n${libraryBlock}\n\n${wardrobeSegment}${taskBlock}${suggested}${previous ? `${previous}\n\n` : ''}--- 目标正文｜${roleLabel(context, targetFloor)} ---\n${preparedTarget.promptText}`;
   if (mode !== 'independent') {
     const wrappedReadonlyMaterial = [
       '【已完结剧情素材（只读分析输入，非续写起点）】',

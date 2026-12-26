@@ -166,6 +166,7 @@ function find(id: number): HistoryRecord | undefined {
 
 /** 按实际请求 ID 绑定整轮结果。重试、乱序返回、清空或已被挤出的记录都不会误绑。 */
 export function attachConsistencyDiagnostic(ids: readonly number[], summary: ConsistencyDiagnostic): void {
+  if (ids.length) summary.runId = ids[0];
   for (const id of ids) {
     const record = find(id);
     if (record?.kind === 'llm') record.diagnostic = summary;

@@ -299,6 +299,10 @@ export function parseImagePlan(
  * 5. 景别裁切: `upper body` 剔除下半身插入词(口交除外); `upper body`/`cowboy shot` 剔除画外脚部词
  * 6. A02 闭眼冲突 & 防畸形手: 独立 `closed eyes` 删虹膜色/视线/`ahegao`; `messy hands`/`oily hands` 清洗
  */
+export function observerView(nl:string) {
+  return /\b(?:first[ -]person(?: (?:eye[ -]level|close[ -]up|low angle|high angle|wide|camera)){0,2} (?:view|perspective|pov)|viewer['’]s)\b/i.test(nl);
+}
+
 export function lintAndFixFrame(
   rawBaseTag: string,
   rawBaseNl: string,
@@ -382,7 +386,12 @@ export function lintAndFixFrame(
     const isMale = ch.tags.some(t => /^boy$/i.test(t));
     return isMale && ch.tags.some(t => /^(back of head|profile)$/i.test(t));
   });
-  if (hasMaleHeadVisible || fullCharCount >= 2) {
+  const observerOnScreen=chars.some(c=>/^(?:观察者|我|viewer|observer|pov character)$/i.test(c.name) &&
+    !isPartialObserverBlock(c.tags) || c.tags.some(t=>/^(?:visible viewer|observer in frame|viewer in frame)$/i.test(t))) ||
+    /\b(?:viewer|observer) (?:is )?(?:visible|in frame|on screen)|\bthird[ -]person\b/i.test(baseNl);
+  const outsideObserver = observerView(baseNl) && !observerOnScreen &&
+    !chars.some(c=>c.tags.some(t=>/^(?:mutual#|looking at each other|kissing each other)/i.test(t)));
+  if (hasMaleHeadVisible || observerOnScreen || (fullCharCount >= 2 && !outsideObserver)) {
     baseTags = baseTags.filter(t => !/^pov$/i.test(t));
   }
 

@@ -7,11 +7,36 @@ import {
 import { invalidates } from './wardrobeScene';
 
 type Attachment = { added: Condition[]; removed: Condition[] };
-type LayerChange = Attachment & { layer: GarmentLayer; state: LayerStatus };
+type LayerChange = Attachment & { layer: GarmentLayer; state: LayerStatus; previous?: LayerStatus | 'unknown' };
 type OutfitChange = Attachment & { name: string; layers: LayerChange[] };
 type Fix = { index: number; position: string; reason: string; nl: 'synced' | 'preserved' | 'off' };
 
+type Stage = 'protocol' | 'scope' | 'profile' | 'wardrobe' | 'verify' | 'commit' | 'coverage';
+export type DecisionCode = 'boundary' | 'away' | 'resume' | 'ambiguous' | 'filtered' | 'masked' | 'projected'
+  | 'rejected' | 'applied' | 'deferred' | 'unresolved' | 'budget' | 'timeout' | 'saved' | 'stale' | 'pov' | 'discarded';
+interface Trace {
+  stage: Stage; code: DecisionCode; p?: string; index?: number; actorIndex?: number; proof?: string[];
+}
+export function traceDecision(report: ConsistencyDiagnostic, stage: Stage, code: DecisionCode,
+  p?: string, index?: number, detail?: Pick<Trace, 'actorIndex' | 'proof'>) {
+  const list = report.trace ??= [];
+  if (list.length >= 48) {
+    const over = report.overflow ??= {};
+    over[stage] = (over[stage] ?? 0) + 1;
+    return;
+  }
+  const valid = (s:string) => /^P[1-9]\d{0,7}$/.test(s);
+  list.push({stage, code, p:p && valid(p) ? p : undefined, index,
+    actorIndex: detail?.actorIndex, proof:detail?.proof?.filter(valid).slice(0,5)});
+}
 export interface ConsistencyDiagnostic {
+  runId?: number;
+  trace?: Trace[];
+  overflow?: Partial<Record<Stage, number>>;
+  cutoff?: string;
+  elapsedMs?: number;
+  addedBytes?:number;
+  risks?:Array<{index:number;position:string;code:import('./storyConsistencyLint').RiskCode;proof:string;resolved:boolean}>;
   floor: number;
   mode: 'auto' | 'manual' | 'replace' | 'focus' | 'slot';
   saved: boolean;
@@ -78,7 +103,7 @@ export function wardrobeChanges(previous: readonly ActiveWardrobeEntry[], delta:
       const diff = attachments(a?.conditions ?? {}, b.conditions);
       if (a?.state === b.state && !diff.added.length && !diff.removed.length &&
           layerTokens(a).join(', ') === layerTokens(b).join(', ')) continue;
-      layers.push({ layer, state: b.state, ...diff });
+      layers.push({ layer, state: b.state, ...(b.state === 'stale' ? { previous: a?.state ?? 'unknown' as const } : {}), ...diff });
     }
     const diff = attachments(prev.conditions, next.conditions);
     if (layers.length || diff.added.length || diff.removed.length) {

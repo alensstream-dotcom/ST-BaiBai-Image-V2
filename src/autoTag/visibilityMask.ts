@@ -77,7 +77,7 @@ export function visibilityMask(base: string, character: string): VisibilityMask 
     if (has(/^upper body$/)) exempt.add('bottom');
   }
   for (const atom of all) {
-    const token = atom.replace(/-/g, ' ');
+    const token = atom.replace(/-/g, ' ').replace(/\boff (white|shoulder)\b/g,'$1').replace(/\bbutton down\b/g,'button');
     const layers = CLOTHING_LAYERS.filter(layer => layerWords[layer].test(token));
     const global = !layers.length && /\b(?:clothes|clothing|outfit|nude|naked|undressed|undressing|disrobing)\b/.test(token);
     if (!global && !layers.length) continue;
@@ -98,4 +98,38 @@ export function visibilityMask(base: string, character: string): VisibilityMask 
     body: clearHead && torso && !close,
     exemptLayers: exempt, modifiers,
   };
+}
+
+export type MaskField = ClothingLayer | 'hair' | 'face' | 'iris' | 'length' | 'body';
+export interface MaskCell {
+  readonly fill: boolean;
+  readonly removeConflict: boolean;
+  readonly observe: boolean;
+  readonly reason: 'ambiguous' | 'crop' | 'modified' | 'hidden' | 'visible';
+}
+export interface FrameMask extends VisibilityMask {
+  cells: ReadonlyMap<MaskField, MaskCell>;
+}
+/** Raw camera + one actor only. Explicit narration can still update a cropped layer. */
+export function buildMask(base: string, tag: string, bound = true): FrameMask {
+  const mask = visibilityMask(base, tag);
+  const cells = new Map<MaskField, MaskCell>();
+  const cell = (key: MaskField, visible: boolean, modified = false, hidden = false) => {
+    const fill = bound && visible && !modified && !hidden;
+    cells.set(key, {
+      fill,
+      removeConflict: fill,
+      observe: bound && (visible || modified),
+      reason: !bound ? 'ambiguous' : modified ? 'modified' : !visible ? 'crop' : hidden ? 'hidden' : 'visible',
+    });
+  };
+  for (const k of ['hair', 'face', 'iris', 'length', 'body'] as const) cell(k, mask[k]);
+  for (const k of CLOTHING_LAYERS)
+    cell(
+      k,
+      !mask.exemptLayers.has(k),
+      mask.modifiers.has(k),
+      k === 'accessory' || k === 'innerwear' || (k === 'top' && /\b(?:jacket|coat|cardigan|hoodie)\b/i.test(tag)),
+    );
+  return { ...mask, cells };
 }
