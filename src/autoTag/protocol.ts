@@ -337,7 +337,11 @@ export function lintAndFixFrame(
 
   const chars = rawCharacters.map(ch => ({
     ...ch,
-    tags: splitTags(ch.tag),
+    tags: splitTags(ch.tag).map(t => {
+      if (/^1girl$/i.test(t)) return 'girl';
+      if (/^1boy$/i.test(t)) return 'boy';
+      return t;
+    }),
   }));
 
   const isPartialObserverBlock = (tags: string[]) =>
@@ -616,6 +620,26 @@ export function lintAndFixFrame(
     // 单脚光脚防词污染：当角色块明确写 barefoot/bare foot 时，严禁同块混写 single shoe/sock/sneaker（NAI 会把鞋画到光脚上！）
     if (cTags.some(t => /^(?:barefoot|bare foot|barefoot on one foot)$/i.test(t))) {
       cTags = cTags.filter(t => !/^(?:single\s+)?(?:white\s+|black\s+)?(?:ankle\s+)?(?:socks?|running shoes?|sneakers?|shoes?)$/i.test(t));
+    }
+    // 互斥体位防 4 条腿（F6_1 实图验证）：leg lock（双腿盘腰夹紧）与 spread legs / m legs 物理互斥，同帧必生两套腿
+    if (cTags.some(t => /^leg lock$/i.test(t))) {
+      cTags = cTags.filter(t => !/^(?:spread legs|m legs|legs spread)$/i.test(t));
+    }
+    // POV 俯拍口交防头顶长“悬浮黑屁股”（F5_1 实图验证）：俯拍跪姿口交时画外裤子/长裙词会被模型硬塞进女角脑后上方
+    const isHighAnglePovOral = stillPov
+      && baseTags.some(t => /^(?:from above|high angle|pov crotch)$/i.test(t))
+      && (isFellatio || baseTags.some(t => /^(?:oral|licking penis|imminent oral)$/i.test(t)));
+    if (isHighAnglePovOral && !isMale && !isPartialObserverBlock(cTags)) {
+      const offFrameOralBottomRe = /^(?:unbuttoned pants|pants down|(?:\w+\s+){0,3}(?:pants|trousers|jeans|shorts|slacks|leggings|long skirt|pleated skirt|knee-length skirt|pencil skirt|miniskirt))$/i;
+      cTags = cTags.filter(t => !offFrameOralBottomRe.test(t));
+    }
+    // 小胸/平胸全裸 + 液体防 NAI 4.5 乳头贴纸/胶带幻觉（F10_4 实图验证）：无遮胸且非背影时显式补 nipples
+    const isUnobstructedNudeFront = !isMale
+      && cTags.some(t => /^(?:nude|topless)$/i.test(t))
+      && !baseTags.some(t => /^(?:from behind|back|pussy focus|crotch focus)$/i.test(t))
+      && !cTags.some(t => /^(?:covered nipples|pasties|arm covering breasts|hands on own breasts|from behind|lying on stomach)$/i.test(t));
+    if (isUnobstructedNudeFront && !cTags.some(t => /^nipples$/i.test(t))) {
+      cTags.push('nipples');
     }
     let cleanedNl = ch.nl
       ? ch.nl.replace(/\b(messy|oily|greasy)\s+hands\b/gi, 'raised hands')

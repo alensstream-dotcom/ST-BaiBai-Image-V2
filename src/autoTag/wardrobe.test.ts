@@ -893,3 +893,12 @@ it('[S14] 新旧阅读同一 delta，临时造型跨楼后卸除', () => {
   expect(readOpening([m]).opening?.facts[0].value).toBe('blonde hair');
   expect(readOpening([m, storedLine('林雪摘下假发。', [m])]).opening?.facts).toEqual([]);
 });
+
+it('换上全新连衣裙时自动让旧套装的贴身束腰马甲(corset vest)退场，不再死赖在新裙子外面', () => {
+  const prev = parseOutfit('cream puff-sleeve blouse, brown lace-up corset vest, green knee-length skirt');
+  const next = mergeWardrobe(prev, parseOutfit('light cream floral print sundress, square neckline, short puffy sleeves'));
+  expect(next.layers.dress?.state).toBe('set');
+  expect(next.layers.outer?.state).toBe('stale');
+  expect(outfitText(next)).not.toContain('corset vest');
+  expect(outfitText(next)).toContain('light cream floral print sundress');
+});

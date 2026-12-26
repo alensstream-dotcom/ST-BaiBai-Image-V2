@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { DIRECTOR_EXEMPLARS, scanDirectorExemplars } from './directorExemplarLibrary';
 
-describe('directorExemplarLibrary (49 single-prototype cards)', () => {
-  it('ships 49 distinct single-prototype director exemplars with unique ids', () => {
-    expect(DIRECTOR_EXEMPLARS).toHaveLength(49);
+describe('directorExemplarLibrary (52 single-prototype cards)', () => {
+  it('ships 52 distinct single-prototype director exemplars with unique ids', () => {
+    expect(DIRECTOR_EXEMPLARS).toHaveLength(52);
     const ids = new Set(DIRECTOR_EXEMPLARS.map(e => e.id));
-    expect(ids.size).toBe(49);
+    expect(ids.size).toBe(52);
   });
 
   it('matches compound actions (single-hand pin + grope, face-to-face hug + grope + kiss, behind hug + grope + neck)', () => {
@@ -109,5 +109,31 @@ describe('directorExemplarLibrary (49 single-prototype cards)', () => {
     expect(res.text).toContain('选帧隔离');
     expect(res.matchedIds).not.toContain('D24_tern_sword_at_throat');
     expect(res.matchedIds).not.toContain('D31_space_bath_onsen_wet');
+  });
+
+  it('matches live-audit cards D50 (clothed fingering/masturbation), D51 (cracked door peeking), and D52 (shield guard)', () => {
+    const fingering = scanDirectorExemplars({
+      targetStoryText: '她掀开裙摆，将手指伸进内裤里轻轻揉搓阴蒂自慰起来。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(fingering.matchedIds).toContain('D50_clothed_fingering_masturbation');
+    expect(fingering.text).toContain('panties aside');
+
+    const peeking = scanDirectorExemplars({
+      targetStoryText: '她悄悄走到虚掩的房门前，透过门缝望进去看到床上两人正在交合。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(peeking.matchedIds).toContain('D51_cracked_door_peeking');
+    expect(peeking.text).toContain('foreground focus');
+
+    const shield = scanDirectorExemplars({
+      targetStoryText: '哥布林扑过来时，他挡在她面前举起发光的魔法圆盾护住身后。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(shield.matchedIds).toContain('D52_shield_guard_combat');
+    expect(shield.text).toContain('right hand empty');
   });
 });

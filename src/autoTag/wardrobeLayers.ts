@@ -192,6 +192,14 @@ export function mergeWardrobe(old: WardrobeState, patch: WardrobeState): Wardrob
   if (dress?.state === 'set' && !umbrella(dress.tags)) {
     next.layers.top = record('cleared');
     next.layers.bottom = record('cleared');
+    // 换上全新连衣裙/睡衣且未再提旧束腰马甲时，贴身配套束腰/马甲随旧套装退场，不再死赖在新裙子外面
+    if (
+      !patch.layers.outer &&
+      old.layers.outer?.state === 'set' &&
+      old.layers.outer.tags.some(t => /\b(?:corset vest|waistcoat|lace-up vest)\b/i.test(tokenKey(t)))
+    ) {
+      next.layers.outer = record('stale');
+    }
   } else if ((patch.layers.top?.state === 'set' || patch.layers.bottom?.state === 'set') &&
     next.layers.dress?.state === 'set' && !umbrella(next.layers.dress.tags)) {
     next.layers.dress = record('cleared');

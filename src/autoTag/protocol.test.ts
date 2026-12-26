@@ -758,5 +758,44 @@ describe('lintAndFixFrame deterministic post-processing', () => {
     const win = parseImagePlan(winRaw, segments, 1).images[0];
     expect(win.characters[0].tag).not.toContain('looking at reflection');
     expect(win.characters[0].nl).not.toContain('reflection');
+
+    // F5_1: POV 俯拍口交自动剥离跪姿女角块中的画外裤子/裙子词，防脑后长出“悬浮黑屁股”
+    const oralPantsRaw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        size: 'portrait',
+        tag: '1girl, 1boy, hetero, fellatio, pov, pov crotch, from above, high angle, cowboy shot',
+        nl: 'POV high-angle oral.',
+        characters: [
+          { name: '申雅娜', tag: '1girl, blonde hair, white ruffled blouse, black tailored pants, unbuttoned pants, kneeling, source#fellatio', nl: '' },
+          { name: '甘管家', tag: '1boy, head out of frame, pov crotch, penis, target#fellatio', nl: '' },
+        ],
+      }],
+    });
+    const oralPants = parseImagePlan(oralPantsRaw, segments, 1).images[0];
+    expect(oralPants.characters[0].tag).toMatch(/^girl,/);
+    expect(oralPants.characters[1].tag).toMatch(/^boy,/);
+    expect(oralPants.characters[0].tag).not.toContain('black tailored pants');
+    expect(oralPants.characters[0].tag).not.toContain('unbuttoned pants');
+    expect(oralPants.characters[0].tag).toContain('white ruffled blouse');
+
+    // F6_1: leg lock 自动剔除互斥的 spread legs / m legs，防 NAI 4.5 长出 4 条腿
+    const legLockRaw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        size: 'landscape',
+        tag: '1girl, 1boy, hetero, missionary, sex, vaginal, pov, from above',
+        nl: 'POV missionary leg lock.',
+        characters: [
+          { name: '阿姨', tag: 'girl, brown hair, nude, lying on back, leg lock, spread legs, target#sex', nl: '' },
+          { name: '男主', tag: 'boy, head out of frame, pov crotch, penis, source#sex', nl: '' },
+        ],
+      }],
+    });
+    const legLock = parseImagePlan(legLockRaw, segments, 1).images[0];
+    expect(legLock.characters[0].tag).toContain('leg lock');
+    expect(legLock.characters[0].tag).not.toContain('spread legs');
+    // F10_4: 正面无遮挡全裸自动补 nipples 防小胸贴纸/胶带幻觉
+    expect(legLock.characters[0].tag).toContain('nipples');
   });
 });

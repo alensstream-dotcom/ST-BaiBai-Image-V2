@@ -793,6 +793,68 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
       '右女: girl, <固定外貌与强对比衣色>, leaning closely from right side toward viewer, half-closed eyes, blush, teasing smile, leaning on elbow, looking straight at viewer',
     ],
   },
+
+  // ===================== 十、实测高发精准防雷补强（3 套） =====================
+  {
+    id: 'D50_clothed_fingering_masturbation',
+    title: '穿衣指交 / 掀裙自慰（拨开内裤防手指穿模掉在裤裆外）',
+    priority: 12,
+    anyMatchers: [
+      /(?:手伸进|伸进|探进).{0,6}(?:内裤|裤子|裤腰|裙底)/,
+      /(?:揉搓|抚弄|轻揉).{0,6}(?:阴蒂|花瓣|蜜穴|私处)/,
+      /(?:掀开|掀起|撩起).{0,6}(?:裙摆|裙子).{0,10}(?:自慰|抚慰|手指)/,
+      /(?:正在自慰|自己摸|自慰起来)/,
+    ],
+    cooccurMatchers: [
+      [/(?:内裤|裤腰|拉链|纽扣|裙摆)/, /(?:手指|指交|阴蒂|蜜穴|自慰)/],
+    ],
+    size: 'portrait',
+    directorNote: 'NAI 4.5 正面直拍封闭裤裆/内裤时用 hand in panties 极易把手指画穿布料掉在裤裆外面！穿裙自慰必写 skirt lift, panties aside, pussy, female masturbation, fingering, hand between legs（显式拨开内裤+原生自慰指交词让手指准确落到私处且不穿模）；穿长裤被指交必先写 pants pulled down, panties aside 或三四分侧斜角，严禁让整只手硬插进紧身拉链口！',
+    baseTag: '1girl, solo, pov, female masturbation, fingering, eye level, cowboy shot, indoors, luxury room, sunlit window, warm daylight',
+    baseNl: 'First-person eye-level view looking at the flushed girl standing in the sunlit room as she lifts her skirt hem with one hand and pulls her white panties aside while fingering herself with the other hand.',
+    chars: [
+      '女主: girl, <固定外貌与可见上衣裙子>, standing, skirt lift, white panties, panties aside, pussy, female masturbation, fingering, hand between legs, one hand lifting skirt, blush, parted lips, looking at viewer',
+    ],
+  },
+  {
+    id: 'D51_cracked_door_peeking',
+    title: '门缝/走廊偷看室内床戏（前景门框纵深防 3 人广角画风塌方）',
+    priority: 13,
+    anyMatchers: [
+      /(?:虚掩的房门|虚掩的门|门缝里|透过门缝|门缝中|推开一条缝|悄悄偷看|躲在门外)/,
+    ],
+    cooccurMatchers: [
+      [/(?:房门|门缝|门口|门框|走廊)/, /(?:偷看|窥见|望进去|看到|床|呻吟|交合|做爱)/],
+    ],
+    size: 'landscape',
+    directorNote: '严禁用 wide shot 同时画 3 个完整全身角色（会严重稀释画师串导致画风退化、门全敞开且人物肢体打结）！改用前景门框纵深构图（cracked wooden door foreground, peeking through doorway, depth of field, medium shot）：前景偷看者半身紧贴门缝（绝不写鞋靴），背景床上两人只写极简剪影/局部拥抱，锁死画风与前后纵深！',
+    baseTag: '2girls, 1boy, hetero, doorway, cracked door, peeking, depth of field, foreground focus, medium shot, indoors, dark hallway, dim bedroom inside, warm bedside lamp light',
+    baseNl: 'Shot from the shadowy hallway past a half-open wooden door in the left foreground, the shocked girl peeks through the narrow crack gripping the door edge while the couple on the dimly lit bed are softly visible in the background.',
+    chars: [
+      '偷看者(前景左): girl, <固定外貌与可见上半身衣物>, upper body, foreground, peeking around cracked door, hand gripping wooden door edge, wide-eyed, shocked, looking inside',
+      '床上女方(背景右): girl, <极简发色>, nude, background, out of focus, lying on bed, arched back, blush, closed eyes',
+      '床上男方(背景右): boy, short dark hair, nude, background, out of focus, leaning over another on bed',
+    ],
+  },
+  {
+    id: 'D52_shield_guard_combat',
+    title: '举盾护人 / 防御魔法战斗（写死左右手分工防三手与刷出多余武器）',
+    priority: 11,
+    anyMatchers: [
+      /(?:举盾|圆盾|护盾|盾牌|圣盾|魔法盾|挡在.{0,6}面前|护在身后)/,
+    ],
+    cooccurMatchers: [
+      [/(?:护盾|盾牌|圆盾|防御)/, /(?:挡在|护住|闪光|怪物|哥布林|袭击)/],
+    ],
+    size: 'landscape',
+    directorNote: '举盾护人必须锁死施盾者左右手各自去向（left arm holding glowing round shield raised in front, right hand empty lowered at side），严禁漏写空手导致模型凭空多长第三只手或刷出未提及的宝剑！被护者站其后侧双手收胸前（hands clasped near chest），绝不穿过施盾者躯干！',
+    baseTag: '1girl, 1boy, dynamic angle, three-quarter view, cowboy shot, outdoors, rocky dirt road, glowing golden magic shield, bright light flash, daylight',
+    baseNl: 'On a rocky dirt road in daylight, the boy steps firmly in front on the right raising a glowing round golden shield with his left arm while keeping his right hand empty at his side, shielding the startled girl behind him on the left.',
+    chars: [
+      '被护者(后左): girl, <固定外貌与可见衣物>, standing behind another on left, hands clasped near chest, worried, wide-eyed, looking forward',
+      '持盾者(前右): boy, <极简短发与可见衣物>, standing in front on right, left arm raised holding glowing round shield, right hand empty at side, braced stance, determined expression',
+    ],
+  },
 ];
 
 export interface DirectorExemplarScanOptions {
