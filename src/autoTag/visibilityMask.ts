@@ -1,4 +1,8 @@
 /** 只决定本帧是否允许补全，不修改档案或衣着账本。 */
+// Shared by all pure stages without importing the runner or creating a cycle.
+export const projectionPolicy: { nextMode: 'off' | 'shadow' | 'enforced' } = { nextMode: 'enforced' };
+export const nextEnabled = () => projectionPolicy.nextMode === 'enforced';
+
 export const HEADLESS_CROP_TOKENS = Object.freeze([
   'head out of frame', 'head outside frame', 'head cropped', 'cropped head', 'headless', 'lower body', 'feet only', 'hands only',
   'pov hands', 'pov hand', 'pov arms', 'pov crotch', 'pov penis',
@@ -61,10 +65,23 @@ export function visibilityMask(base: string, character: string): VisibilityMask 
     || (detail && !headCue);
   const eyesOnly = has(/^eyes? focus$/);
   const hairOnly = has(/^hair focus$/);
-  const close = eyesOnly || hairOnly || has(/^(?:(?:extreme )?close[ -]?up|portrait|face focus|head focus|detail shot)$/);
-  const back = has(/^(?:from behind|view from behind|back view|back of head|facing away|back to viewer|rear view)$/);
-  const face = !hairOnly && !has(/^(?:faceless|face (?:hidden|covered|obscured|out of frame|buried.*)|hidden face)$/);
-  const eyeHidden = has(/\b(?:closed eyes|eyes (?:tightly )?closed|eyes shut|shut eyes|one eye closed|wink|sunglasses|blindfold(?:ed)?|over (?:both )?eyes|eyes (?:hidden|covered|obscured)|opaque glasses|eyepatch)\b/);
+  const close =
+    eyesOnly || hairOnly || has(/^(?:(?:extreme )?close[ -]?up|portrait|face focus|head focus|detail shot)$/);
+  const back = has(
+    /^(?:from behind|view from behind|back view|back of head|facing away|back to viewer|rear view)$/,
+  );
+  const buried =
+    nextEnabled() &&
+    has(
+      /\b(?:head (?:buried|hidden|tucked) (?:in|between|against)|covering (?:her |his )?face|face down in)\b/,
+    );
+  const face =
+    !buried &&
+    !hairOnly &&
+    !has(/^(?:faceless|face (?:hidden|covered|obscured|out of frame|buried.*)|hidden face)$/);
+  const eyeHidden = has(
+    /\b(?:closed eyes|eyes (?:tightly )?closed|eyes shut|shut eyes|one eye closed|wink|sunglasses|blindfold(?:ed)?|over (?:both )?eyes|eyes (?:hidden|covered|obscured)|opaque glasses|eyepatch)\b/,
+  );
   const torso = has(/^(?:upper body|medium shot|cowboy shot|full body|wide shot)$/);
   const clearHead = !headless && !detail && !back && (close || headCue || torso);
   const hair = clearHead && !eyesOnly && !has(/\b(?:wig|hair hidden|hidden hair|hood up|bald|helmet|hat|temporary hairstyle)\b/);
@@ -95,8 +112,13 @@ export function visibilityMask(base: string, character: string): VisibilityMask 
     length: hair && !close && torso && !has(/^(?:hair bun|braided bun|updo|tied hair)$/),
     face: face && clearHead && !eyesOnly,
     iris: face && clearHead && !eyeHidden && !has(/\b(?:colored contacts|contact lenses|heterochromia)\b/),
-    body: clearHead && torso && !close,
-    exemptLayers: exempt, modifiers,
+    body:
+      clearHead &&
+      torso &&
+      !close &&
+      !(nextEnabled() && has(/\b(?:heavy coat|thick coat|bulky|oversized|covered body|blanket)\b/)),
+    exemptLayers: exempt,
+    modifiers,
   };
 }
 
@@ -132,4 +154,34 @@ export function buildMask(base: string, tag: string, bound = true): FrameMask {
       k === 'accessory' || k === 'innerwear' || (k === 'top' && /\b(?:jacket|coat|cardigan|hoodie)\b/i.test(tag)),
     );
   return { ...mask, cells };
+}
+
+/** A proposal cannot grant itself permission by dropping a camera constraint. */
+export function revisionRights(
+  base: string,
+  actor: string,
+  nextBase: string,
+  nextActor: string,
+  field: MaskField,
+) {
+  const before = buildMask(base, actor).cells.get(field)!;
+  const after = buildMask(nextBase, nextActor).cells.get(field)!;
+  return {
+    fill: before.fill && after.fill,
+    observe: before.observe && after.observe,
+    removeConflict: before.removeConflict && after.removeConflict,
+  };
+}
+export function visibleRegion(base: string, tag: string, region: string) {
+  const shot = tokenKey(base + ', ' + tag);
+  if (/covered|out of frame|hidden|behind back/.test(shot)) return false;
+  const site = region.replace(/^(left|right) /, '');
+  if (/^(left|right) /.test(region) && !shot.includes(region)) return false;
+  return [region, site].some(
+    (s) =>
+      shot.includes('bare ' + s) ||
+      shot.includes('visible ' + s) ||
+      shot.includes(s + ' focus') ||
+      shot.includes(s + ' visible'),
+  );
 }

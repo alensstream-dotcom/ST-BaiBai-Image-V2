@@ -1,0 +1,523 @@
+{
+  "revision": 1,
+  "usage": "匿名最小输入，不是现场原文或协议原包。p 的数值键转成 P#，sourceLine 取同值。images 以数组顺序从 0 编号。用空变更/空事件补齐计划。不经线上服务。control 为实际对照或后续变体。observed 描述已见现象，expect 才是新方案验收目标。",
+  "samples": [
+    {
+      "id": "T16",
+      "spec": [
+        "C2-01",
+        "C2-02",
+        "C4-01",
+        "X-01"
+      ],
+      "type": "匿名复现+现场近似",
+      "names": [
+        "甲方",
+        "乙方"
+      ],
+      "history": {
+        "乙方": "black sequined cropped jacket, black pleated miniskirt"
+      },
+      "p": {
+        "103": "甲方转头看向乙方换装的车，车门打开，乙方穿了一身紧身红色皮衣，走下了车。",
+        "106": "乙方摇摆着，展示紧身皮衣，看向场中打斗，推高音量。",
+        "135": "两个人抬头看流星。"
+      },
+      "images": [
+        {
+          "position": "P103",
+          "sourceLine": 103,
+          "tag": "1girl, cowboy shot",
+          "nl": "",
+          "characters": [
+            {
+              "name": "乙方",
+              "tag": "girl, tight red leather jacket, matching tight red leather pants",
+              "nl": ""
+            }
+          ]
+        },
+        {
+          "position": "P106",
+          "sourceLine": 106,
+          "tag": "1girl, solo, medium shot",
+          "nl": "",
+          "characters": [
+            {
+              "name": "乙方",
+              "tag": "girl, tight red leather jacket, swaying hips, looking at viewer, right hand pushing volume slider on mixer",
+              "nl": ""
+            }
+          ]
+        },
+        {
+          "position": "P135",
+          "sourceLine": 135,
+          "tag": "1girl, 1boy, wide shot",
+          "nl": "",
+          "characters": [
+            {
+              "name": "乙方",
+              "tag": "girl, tight red leather jacket, matching tight red leather pants",
+              "nl": ""
+            },
+            {
+              "name": "甲方",
+              "tag": "boy, standing",
+              "nl": ""
+            }
+          ]
+        }
+      ],
+      "proposed": {
+        "index": 1,
+        "characters": [
+          {
+            "name": "乙方",
+            "tag": "girl, tight red leather suit, right hand on fader, looking at another",
+            "nl": ""
+          }
+        ]
+      },
+      "control": "匿名最小对照删去P135和图3，用同样的medium shot及红夹克配红裤作为两帧。分别在profiles声明乙方或甲乙双方。",
+      "observed": "旧路径两人登记回补黑衣，单人登记保留红色。现场补丁后黑衣重现。",
+      "expect": {
+        "actor": "乙方",
+        "ban": [
+          "black sequined cropped jacket, black pleated miniskirt",
+          "looking at viewer"
+        ],
+        "preserve": [
+          "red leather",
+          "sway",
+          "fader"
+        ],
+        "end": "无旧黑装，下装细化不得标成正文事实"
+      }
+    },
+    {
+      "id": "T18",
+      "spec": [
+        "C2-11",
+        "C4-02",
+        "S11-03"
+      ],
+      "type": "匿名复现+现场近似",
+      "names": [
+        "甲方",
+        "乙方"
+      ],
+      "history": {
+        "乙方": "tailored charcoal blazer"
+      },
+      "p": {
+        "4": "乙方穿着长袖白衬衫。",
+        "88": "甲方迅速伸手拉住了他的手臂。乙方的力道带得她撞在桌角上，甲方急急求恳。"
+      },
+      "images": [
+        {
+          "position": "P88",
+          "sourceLine": 88,
+          "tag": "1girl, 1boy, medium shot, classroom aisle",
+          "nl": "The woman pulls the man’s white-sleeved arm.",
+          "characters": [
+            {
+              "name": "甲方",
+              "tag": "girl, grabbing another’s sleeve",
+              "nl": ""
+            },
+            {
+              "name": "乙方",
+              "tag": "boy, white collared long-sleeve shirt, dark pants, standing, leaning forward, clenched fist, angry, glaring, looking at another",
+              "nl": ""
+            }
+          ]
+        }
+      ],
+      "proposed": {
+        "index": 0,
+        "characters": [
+          {
+            "name": "甲方",
+            "tag": "girl, grabbing another’s sleeve",
+            "nl": ""
+          },
+          {
+            "name": "乙方",
+            "tag": "boy, white collared long-sleeve shirt, dark pants, standing, leaning forward, one arm pulled back, other arm forward, clenched fists, angry, glaring, looking at another",
+            "nl": ""
+          }
+        ]
+      },
+      "control": "仅改变拟修订的拳数，固定旧核验输入中已有 clenched fist 和旧西装，直接比较 contradiction。",
+      "observed": "单数 false，复数 true。现场整帧拒绝。",
+      "expect": {
+        "suppressOnFrame": "tailored charcoal blazer",
+        "noNewFist": true,
+        "noPermanentRemoval": true,
+        "edges": [
+          "甲手→乙臂",
+          "乙动势→甲位移",
+          "甲侧身→桌角"
+        ]
+      }
+    },
+    {
+      "id": "T17",
+      "spec": [
+        "S11-01",
+        "Q-05",
+        "R-04",
+        "Y-04"
+      ],
+      "type": "现场近似",
+      "names": [
+        "甲方",
+        "乙方",
+        "丙方",
+        "丁方"
+      ],
+      "aliases": {
+        "乙方": [
+          "danee"
+        ]
+      },
+      "p": {
+        "3": "一行人住了一晚。",
+        "4": "早餐时大家坐在桌旁。",
+        "5": "甲方揉了揉旁边danee的脑袋。",
+        "6": "丙方吃着蛋糕举手赞同。"
+      },
+      "images": [
+        {
+          "position": "P5",
+          "sourceLine": 5,
+          "tag": "3girls, 1boy, medium shot, breakfast table",
+          "nl": "The man pats the straight black-haired girl while the blue-haired girl raises her hand.",
+          "characters": [
+            {
+              "name": "丁方",
+              "tag": "girl, black hair, ponytail",
+              "nl": "Left"
+            },
+            {
+              "name": "乙方",
+              "tag": "girl, straight black hair, white top",
+              "nl": "Center left, being headpatted."
+            },
+            {
+              "name": "丙方",
+              "tag": "girl, blue hair, grey hoodie, holding fork",
+              "nl": "Center right"
+            },
+            {
+              "name": "甲方",
+              "tag": "boy, hand on another’s head",
+              "nl": "Right"
+            }
+          ]
+        }
+      ],
+      "proposed": {
+        "index": 0,
+        "nl": "The man pats the girl's head at breakfast."
+      },
+      "control": "别名绑定是假设。再跑未绑定版本，不能创建持久别名。替换 P6 为其他动作，核验前缀不得携带举手。",
+      "expect": {
+        "allowed": [
+          "P3",
+          "P4",
+          "P5"
+        ],
+        "exclude": [
+          "raises her hand",
+          "P6"
+        ],
+        "required": "甲手→乙头",
+        "wrong": "甲手→丙头",
+        "visual": "按外观代理识别受事，身份不清算未决"
+      }
+    },
+    {
+      "id": "SIBLING",
+      "spec": [
+        "C1-04",
+        "X-06"
+      ],
+      "type": "匿名复现",
+      "names": [
+        "甲方",
+        "乙方"
+      ],
+      "history": {},
+      "p": {
+        "1": "乙方穿着一件长袖白衬衫。",
+        "2": "乙方走了。"
+      },
+      "images": [
+        {
+          "position": "P1",
+          "sourceLine": 1,
+          "tag": "1girl, solo, medium shot",
+          "nl": "",
+          "characters": [
+            {
+              "name": "乙方",
+              "tag": "girl, white collared long-sleeve shirt",
+              "nl": ""
+            }
+          ]
+        },
+        {
+          "position": "P1",
+          "sourceLine": 1,
+          "tag": "1girl, solo, medium shot",
+          "nl": "",
+          "characters": [
+            {
+              "name": "乙方",
+              "tag": "girl, white linen long-sleeve shirt",
+              "nl": ""
+            }
+          ]
+        },
+        {
+          "position": "P2",
+          "sourceLine": 2,
+          "tag": "1girl, solo, medium shot",
+          "nl": "",
+          "characters": [
+            {
+              "name": "乙方",
+              "tag": "girl, standing",
+              "nl": ""
+            }
+          ]
+        }
+      ],
+      "control": "交换前两帧，另两次替换为 girl, sweat 和 girl, blood on face。",
+      "observed": "前者顺序决定三帧衬衣词和楼末。后者楼末只保留首帧条件。",
+      "expect": {
+        "end": "白长袖确定，collared 和 linen 未证实。无依据条件不自动入库",
+        "invariant": "排列不改变下一段、下一楼状态"
+      }
+    },
+    {
+      "id": "MASK",
+      "spec": [
+        "V-07",
+        "V-08",
+        "V-09"
+      ],
+      "type": "匿名复现+反例",
+      "names": [
+        "甲方",
+        "乙方"
+      ],
+      "p": {
+        "1": "乙方把头埋进膝盖。",
+        "2": "乙方闭上了眼睛。",
+        "3": "乙方戴墨镜，甲方抬头。"
+      },
+      "images": [
+        {
+          "position": "P1",
+          "sourceLine": 1,
+          "tag": "1girl, solo, medium shot",
+          "nl": "",
+          "characters": [
+            {
+              "name": "乙方",
+              "tag": "girl, head buried in knees, grey eyes",
+              "nl": ""
+            }
+          ]
+        },
+        {
+          "position": "P2",
+          "sourceLine": 2,
+          "tag": "1girl, close-up",
+          "nl": "",
+          "characters": [
+            {
+              "name": "乙方",
+              "tag": "girl, closed eyes, bright emerald eyes",
+              "nl": ""
+            }
+          ]
+        },
+        {
+          "position": "P3",
+          "sourceLine": 3,
+          "tag": "1girl, 1boy, upper body",
+          "nl": "",
+          "characters": [
+            {
+              "name": "甲方",
+              "tag": "boy, looking up",
+              "nl": ""
+            },
+            {
+              "name": "乙方",
+              "tag": "girl, sunglasses",
+              "nl": ""
+            }
+          ]
+        }
+      ],
+      "observed": "P1 目前 iris=true。P2/P3 为保护对照。",
+      "expect": {
+        "iris": [
+          false,
+          false,
+          [
+            true,
+            false
+          ]
+        ],
+        "frame2Remove": [
+          "bright emerald eyes"
+        ]
+      }
+    },
+    {
+      "id": "PROP",
+      "spec": [
+        "S6-01",
+        "S6-02",
+        "S6-03",
+        "S4-01"
+      ],
+      "type": "匿名复现+合成",
+      "names": [
+        "甲方",
+        "乙方"
+      ],
+      "p": {
+        "1": "甲方拿着手机，把手机放乙方面前。",
+        "2": "乙方后来在车内接到电话。",
+        "3": "甲方左手拿着面具，右手拿着一把道具刀。",
+        "4": "甲方被乙方拉住了手臂。"
+      },
+      "images": [],
+      "observed": "旧函数 P1 输出 held。被动拉住反向。",
+      "expect": {
+        "p1": "placed",
+        "p2": "同一性未知",
+        "p3": "两个物件分别占手",
+        "p4": "乙方→甲方"
+      }
+    },
+    {
+      "id": "STYLE",
+      "spec": [
+        "A2-05",
+        "S10-06",
+        "X-02"
+      ],
+      "type": "匿名复现+合成",
+      "names": [
+        "乙方"
+      ],
+      "p": {
+        "1": "乙方为了拍摄戴上了红色假发。",
+        "2": "乙方卸妆的动作顿了顿。",
+        "3": "乙方摘下假发。"
+      },
+      "images": [],
+      "observed": "单独的卸妆停顿会产生 look=null。",
+      "expect": {
+        "p1": "临时红发",
+        "p2": "继续红发",
+        "p3": "恢复永久色"
+      }
+    },
+    {
+      "id": "WORLD",
+      "spec": [
+        "S10-05",
+        "S10-07",
+        "C3-05"
+      ],
+      "type": "合成",
+      "names": [
+        "乙方"
+      ],
+      "history": {
+        "乙方": "white jacket, brown boots"
+      },
+      "p": {
+        "1": "乙方梦见自己穿着红夹克，脱掉了靴子。",
+        "2": "梦里她看向一张旧照，照片中自己穿蓝裙。",
+        "3": "乙方从梦中醒来。"
+      },
+      "images": [],
+      "expect": {
+        "child": "照片不改梦中衣着",
+        "end": "白外套和棕靴，梦中移除不影响现实"
+      }
+    },
+    {
+      "id": "LOAD",
+      "spec": [
+        "S12-01",
+        "S12-02",
+        "S12-03",
+        "Y-01",
+        "Y-02",
+        "Y-03"
+      ],
+      "type": "用户给定合成。未认定为F1–F19截图",
+      "names": [
+        "甲方",
+        "乙方"
+      ],
+      "p": {
+        "1": "甲方正要把乙方扛起来。",
+        "2": "甲方已经把乙方扛在肩上，向前走了几步。",
+        "3": "甲方把乙方放回地面。"
+      },
+      "images": [],
+      "labels": [
+        [
+          "P1",
+          "尚未接触",
+          "notApplicable"
+        ],
+        [
+          "P2",
+          "明确躯干受肩部支撑",
+          "pass"
+        ],
+        [
+          "P2",
+          "可见空隙且无其他合理支撑",
+          "fail"
+        ],
+        [
+          "P2",
+          "关键支撑点被遮",
+          "occluded"
+        ],
+        [
+          "P2",
+          "看不清是谁承载",
+          "uncertain"
+        ],
+        [
+          "P3",
+          "双脚落地不再扛",
+          "notApplicable"
+        ]
+      ],
+      "expect": {
+        "p2": "肩→躯干支撑，动作正确不代表像素正确",
+        "contrast": [
+          "背负",
+          "横抱",
+          "搀扶"
+        ]
+      }
+    }
+  ]
+}

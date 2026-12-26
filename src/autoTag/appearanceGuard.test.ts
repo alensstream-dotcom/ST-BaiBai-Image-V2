@@ -289,3 +289,181 @@ it('[I15] 旧聊天两个同名 new 且字段冲突', () => {
   duplicate.fields.hair = 'green hair';
   expect(guardProfileOps([{ op: duplicate, sourceLine: 0 }], [person], new Set())).toEqual([]);
 });
+
+import { safeProfile, admitAppearance, withTemporaryHair } from './appearanceGuard';
+import { computeLockedCharTagNames, mergeCharTagSeed } from '@/state/charTags';
+const s4Person = (fields: Partial<CharTagEntry['fields']>) => ({
+  ...person,
+  fields: { ...person.fields, ...fields },
+});
+const s4New = (s: string, visible: boolean) =>
+  admitAppearance(
+    [{ op: born(), sourceLine: 0 }],
+    [{ sourceLine: 0, text: s }],
+    visible ? [{ sourceLine: 0, characters: [person] }] : [],
+    [],
+  );
+
+import { projectionPolicy as s4Policy } from './visibilityMask';
+import { beforeEach as beforeS4 } from 'vitest';
+beforeS4(({ task }) => {
+  if (!/^\[[A-Z]\d*-\d+\]/.test(task.name)) return;
+  const prior = s4Policy.nextMode;
+  s4Policy.nextMode = 'enforced';
+  return () => {
+    s4Policy.nextMode = prior;
+  };
+});
+
+it('[A1-01] 可见全身且无遮挡，档案黑长直绿瞳，帧中金卷蓝瞳', () => {
+  const tag = guardAppearance(
+    'full body',
+    'ink, curly hair, gold hair, blue eyes, rim light',
+    s4Person({ hair: 'long straight black hair', eyes: 'green eyes' }),
+  );
+  expect(tag).toContain('ink, rim light');
+  expect(tag).not.toMatch(/gold|blue|curly/);
+  expect(tag.match(/green eyes/g)).toHaveLength(1);
+  expect(tag).toContain('long straight black hair');
+});
+
+it('[A1-02] 复合 long straight black hair，近景 portrait', () => {
+  expect(guardAppearance('portrait', 'girl', s4Person({ hair: 'long straight black hair' }))).toContain(
+    'black hair',
+  );
+  expect(guardAppearance('portrait', 'girl', s4Person({ hair: 'long straight black hair' }))).not.toContain(
+    'long',
+  );
+});
+
+it('[A1-03] 同楼 P1 短发 P3 明确剪得更短 P4 正面', () => {
+  const ops = [{ op: createCharTagSetOp('林雪', 'hair', 'very short hair')!, sourceLine: 3 }];
+  const base = [s4Person({ hair: 'short hair' })];
+  expect(profilesAt(base, ops, 1)[0].fields.hair).toBe('short hair');
+  for (let i = 0; i < 2; i++) expect(profilesAt(base, ops, 4)[0].fields.hair).toBe('very short hair');
+});
+
+it('[A1-04] 明确肌肉轮廓、可见左臂标记且身份唯一', () => {
+  const t = guardAppearance(
+    'full body',
+    'boy, bare left arm',
+    s4Person({ body: 'muscular', extra: 'scar on left arm, scar on right arm' }),
+  );
+  expect(t).toContain('muscular');
+  expect(t).toContain('scar on left arm');
+  expect(t).not.toContain('right arm');
+});
+
+it('[A1-05] 全身厚大衣且霓虹染色', () => {
+  expect(
+    guardAppearance('full body, neon', 'boy, heavy coat', s4Person({ skin: 'pale skin', body: 'muscular' })),
+  ).not.toMatch(/pale|muscular/);
+});
+
+it('[A1-06] 异色瞳+一只眼遮挡', () => {
+  expect(
+    guardAppearance(
+      'portrait',
+      'girl, one eye closed',
+      s4Person({ eyes: 'heterochromia, blue eyes, green eyes' }),
+    ),
+  ).not.toMatch(/green eyes|blue eyes/);
+});
+
+it('[A2-01] new 中 hair=smile eyes=rain', () => {
+  const op = createCharTagNewOp(s4Person({ hair: 'smile', eyes: 'rain' }))!;
+  expect(guardProfileOps([{ op, sourceLine: 0 }], [], new Set())).toHaveLength(0);
+});
+
+it('[A2-02] set extra 为 scar on left arm、holding bag、pearl hairpin', () => {
+  expect(cleanProfileField('extra', 'scar on left arm, holding bag, pearl hairpin')).toBe('scar on left arm');
+});
+
+it('[A2-03] 通话中首次叫出姓名，同时计划给发眼和眼镜', () => {
+  expect(s4New('通话中喊了一声林雪。', false)).toEqual([]);
+});
+
+it('[A2-04] 首次可见且无明确发色，模型给红发', () => {
+  const s = s4New('她走来了。', true);
+  let t = applyCharTagOps(
+    [],
+    s.map((x) => x.op),
+    1,
+  );
+  for (let i = 0; i < 2; i++)
+    t = applyCharTagOps(
+      t,
+      s.map((x) => x.op),
+      2,
+    );
+  expect(t).toHaveLength(1);
+  expect(t[0].provisional).toBe(true);
+});
+
+it('[A2-05] 临时假发红色与永久深色发并存', () => {
+  const temp = withTemporaryHair(person, 'red hair');
+  expect(temp.fields.hair).toContain('red hair');
+  expect(person.fields.hair).toContain('blonde');
+  expect(temp.nl).toBe('');
+});
+
+it('[A2-06] only legacy 脏字段与手工条目', () => {
+  const e = s4Person({ extra: 'holding bag, freckles' });
+  expect(safeProfile({ ...e, source: 'ai' }).fields.extra).toBe('freckles');
+  expect(safeProfile(e)).toBe(e);
+  expect(e.fields.extra).toContain('holding');
+});
+
+it('[A3-01] 全角大小写混合 danee 与已声明别名', () => {
+  const db = new CharIdentityIndex([{ name: '金岱妮', aliases: ['danee'] }]);
+  expect(db.resolve('ＤａＮｅＥ')).toEqual({ kind: 'bound', name: '金岱妮' });
+});
+
+it('[A3-02] 无声明 danee 与金岱妮', () => {
+  expect(new CharIdentityIndex([{ name: '金岱妮' }]).resolve('danee').kind).toBe('unknown');
+});
+
+it('[A3-03] 两个队长、简称撞正式名', () => {
+  const names = new CharIdentityIndex([
+    { name: '甲', aliases: ['队长', '乙'] },
+    { name: '乙', aliases: ['队长'] },
+  ]);
+  for (const s of ['乙', '队长']) expect(names.resolve(s).kind).toBe('ambiguous');
+});
+
+it('[A3-04] 长名林雪与单名雪仅出现林雪', () => {
+  const t = collectEvidence({
+    actors: ['雪', '林雪'],
+    segments: [{ sourceLine: 0, id: 'P1', text: '林雪走来，林雪走了。' }],
+  });
+  expect(t.points[0].subjects).toEqual(['林雪']);
+});
+
+it('[A3-05] 全局锁经别名送入 new/set/raw/nl 及历史增量', () => {
+  const ops = [
+    born('阿雪'),
+    ...(['raw', 'hair', 'nl'] as const).map((k) => createCharTagSetOp('阿雪', k, 'black hair')!),
+  ];
+  const lock = new Set([person.name]);
+  expect(
+    guardProfileOps(
+      ops.map((op) => ({ op, sourceLine: 0 })),
+      [person],
+      lock,
+    ),
+  ).toEqual([]);
+  expect(applyCharTagOps([person], ops, 1, lock)).toEqual([person]);
+});
+
+it('[A3-06] 用户显式复制全局到聊天后只改副本', () => {
+  const prior = JSON.stringify(person);
+  const seed = mergeCharTagSeed([structuredClone(person)], [person]);
+  const updated = applyCharTagOps(
+    seed,
+    [createCharTagSetOp('林雪', 'eyes', 'pink eyes')!],
+    1,
+    computeLockedCharTagNames(seed, [person]),
+  );
+  expect(updated[0].fields.eyes).toBe('pink eyes');
+  expect(JSON.stringify(person)).toBe(prior);
+});

@@ -169,7 +169,14 @@ export function attachConsistencyDiagnostic(ids: readonly number[], summary: Con
   if (ids.length) summary.runId = ids[0];
   for (const id of ids) {
     const record = find(id);
-    if (record?.kind === 'llm') record.diagnostic = summary;
+    if (record?.kind === 'llm')
+      record.diagnostic = summary.projection
+        ? {
+            ...summary,
+            projection: { ...summary.projection },
+            trace: summary.trace?.map((row) => ({ ...row })),
+          }
+        : summary;
   }
 }
 

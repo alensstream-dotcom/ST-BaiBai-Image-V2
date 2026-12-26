@@ -978,3 +978,195 @@ describe('active branch · enforced', () => {
     expect(diagnosticView(reports()[0]).text).not.toContain('PRIVATE_TEXT');
   });
 });
+
+import { previewFloor as project4 } from './frameDecision';
+import { previousSceneHandover as handover4 } from './groundingVerifier';
+import { candidateAt as s4Safe, planningEvidence as s4Advice } from './storyEvidence';
+const auditInput = (lines: string[], images: ImageInsertion[]) => {
+  const segments = lines.map((text, i) => ({ text, id: 'P' + (i + 1), sourceLine: i }));
+  const tape = collectEvidence({ segments, actors: ['甲方', '乙方'] });
+  const messages = buildGroundingVerifyMessages({
+    segments,
+    tape,
+    images,
+    cutoff: 'P1',
+    nlOn: true,
+    lockedSize: null,
+  });
+  return { tape, messages, safe: s4Safe(tape, images[0]).image, segments };
+};
+
+import { projectionPolicy as s4Policy } from './visibilityMask';
+import { beforeEach as beforeS4 } from 'vitest';
+beforeS4(({ task }) => {
+  if (!/^\[[A-Z]\d*-\d+\]/.test(task.name)) return;
+  const prior = s4Policy.nextMode;
+  s4Policy.nextMode = 'enforced';
+  return () => {
+    s4Policy.nextMode = prior;
+  };
+});
+
+it('[Q-01] 原稿和终稿无风险且无变更', async () => {
+  config.groundingVerify = true;
+  ask.mockResolvedValueOnce(budgetPlan());
+  await requestFloorTags(0);
+  expect(reports()[0].path).toBe('L0');
+  expect(ask).toHaveBeenCalledTimes(1);
+});
+
+it('[Q-02] 有动作反向及低风险换场', () => {
+  const r = chooseVerification(
+    [candidate(), candidate('1girl', 1, 2)],
+    [
+      { index: 0, position: 'P1', level: 1, code: 'TRANSITION', proof: 'P1', weight: 40 },
+      { index: 1, position: 'P2', level: 2, code: 'ACTION_REVERSED', proof: 'P2', weight: 100 },
+    ],
+  );
+  expect(r).toMatchObject({ path: 'L2', indices: [1] });
+});
+
+it('[Q-03] 两个危险帧同 P 不同拍', () => {
+  const s = auditInput(['甲方举手，接着握拳。'], [candidate('hand raised'), candidate('clenched fists')]);
+  expect(JSON.stringify(s.messages)).not.toMatch(/握拳|fists|候选帧 #1/);
+  const early = candidate('upper body, hand raised');
+  early.characters[0] = { name: '甲方', tag: 'girl, white shirt', nl: '' };
+  const late = candidate('upper body, clenched fist');
+  late.characters[0] = { ...early.characters[0], tag: 'girl, green shirt' };
+  const t = auditInput(['甲方举手，随后甲方穿着绿色衬衫，接着握拳。'], [early, late]);
+  const view = project4(
+    t.tape,
+    { images: [early, late], changes: [] },
+    {
+      wardrobe: { segments: t.segments, history: { entries: [], continuing: false }, profiles: [], swipe: 0 },
+    },
+  );
+  expect(view.images[0].characters[0].tag).toContain('white shirt');
+  expect(view.images[1].characters[0].tag).toContain('green shirt');
+  expect(view.delta?.entries.甲方).toContain('green shirt');
+  const high = chooseVerification(
+    [early, late],
+    [{ index: 1, position: 'P1', level: 2, code: 'ACTION_REVERSED', proof: 'P1', weight: 100 }],
+    true,
+    t.tape,
+  );
+  expect(high.indices).toEqual([1]);
+});
+
+it('[Q-04] 同截止点两帧，原始下标不相邻', () => {
+  const s = auditInput(['甲方举手。', '她走开。'], [candidate(), candidate('1girl', 1, 2), candidate()]);
+  const t = JSON.stringify(s.messages);
+  expect(t).toContain('候选帧 #2');
+  expect(t).not.toContain('候选帧 #1');
+});
+
+it('[Q-05] F17 P5 英文 NL 带举手，P6 才举手。再变异后文、长名与物件', () => {
+  const f = candidate('3girls, 1boy', 4);
+  f.nl = 'He pats the black-haired girl while the other girl raises her hand.';
+  f.characters[1].nl = 'Being headpatted.';
+  f.characters[1].tag = 'girl, black hair';
+  const run = (suffix: string) => auditInput(['甲方揉了揉乙方的脑袋。', suffix], [f]);
+  const a = run('丙方举手。'),
+    b = run('后续长名拿着相机。');
+  expect(a.messages).toEqual(b.messages);
+  expect(a.safe).toEqual(b.safe);
+  expect(JSON.stringify(a.messages)).not.toContain('raises her hand');
+  expect(JSON.stringify(a.messages)).toContain('black hair');
+});
+
+it('[Q-06] 前楼末尾纯图、系统、作者说明', () => {
+  expect(
+    handover4(
+      [
+        message('在教室。\n她坐下。\nPS：结束'),
+        message('<bbi_image>ink</bbi_image>'),
+        { ...message('系统'), is_system: true, extra: { type: 'sys' } },
+      ],
+      3,
+    ),
+  ).toBe('在教室。\n她坐下。');
+});
+
+it('[Q-07] 关键换装在旧证据第 184 字之后', () => {
+  const a = auditInput(
+    ['铺垫'.repeat(150) + '，甲方穿着红色皮衣。', '她说话。', '她坐下。', '她等着。'],
+    [candidate()],
+  );
+  expect(evidenceWindow(a.segments, 'P4', a.tape).text).toContain('甲方穿着红色皮衣');
+});
+
+it('[Q-08] 新增证据超预算', () => {
+  const a = auditInput(Array(60).fill('甲方拉住乙方的手臂。'), [candidate()]);
+  let n = 0;
+  buildGroundingVerifyMessages({
+    ...a,
+    images: [candidate('1girl', 1, 60)],
+    cutoff: 'P60',
+    nlOn: true,
+    lockedSize: null,
+    onEvidenceBytes: (x) => (n = x),
+  });
+  expect(new TextEncoder().encode(s4Advice(a.segments)).length).toBeLessThanOrEqual(768);
+  expect(n).toBeGreaterThan(0);
+  expect(n).toBeLessThanOrEqual(1536);
+});
+
+it('[Q-09] groundingVerify=false 或单槽', async () => {
+  config.groundingVerify = false;
+  ask.mockResolvedValueOnce(budgetPlan([candidate('3girls', 3)]));
+  await requestFloorTags(0);
+  expect(ask).toHaveBeenCalledTimes(1);
+  expect(strategy([candidate()], undefined, false).path).toBe('off');
+});
+
+it('[Q-10] 失败重试五次后规划成功', async () => {
+  config.retryCount = 5;
+  config.groundingVerify = true;
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  for (let i = 0; i < 5; i++) ask.mockResolvedValueOnce('bad');
+  ask.mockResolvedValueOnce(budgetPlan([candidate('3girls', 3)])).mockResolvedValueOnce('{"fixes":[]}');
+  await requestFloorTags(0);
+  expect(ask).toHaveBeenCalledTimes(7);
+  expect(reports().some((s) => s?.calls.total === 7)).toBe(true);
+});
+
+it('[Q-11] 核验模拟 108 秒成功', async () => {
+  vi.useFakeTimers();
+  try {
+    const d = deferred<string>();
+    const job = withDeadline(new AbortController().signal, deadlineMs('L2'), () => d.promise);
+    await vi.advanceTimersByTimeAsync(108000);
+    d.finish('ok');
+    expect(await job).toBe('ok');
+    expect(deadlineMs('L1', 240)).toBe(180000);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('[Q-12] 渠道更小超时或用户取消', async () => {
+  expect(deadlineMs('L1', 12)).toBe(12000);
+  const parent = new AbortController();
+  const d = deferred<string>();
+  const job = withDeadline(parent.signal, 12000, () => d.promise);
+  parent.abort();
+  d.finish('late');
+  await expect(job).rejects.toMatchObject({ name: 'AbortError' });
+});
+
+it('[Q-13] 同渠道两楼并发', async () => {
+  config.groundingVerify = true;
+  const d = deferred<string>();
+  ask
+    .mockResolvedValueOnce(budgetPlan([candidate('3girls', 3)]))
+    .mockReturnValueOnce(d.promise)
+    .mockResolvedValueOnce(budgetPlan());
+  const a = requestFloorTags(0);
+  await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
+  const b = requestFloorTags(1);
+  await Promise.resolve();
+  expect(ask).toHaveBeenCalledTimes(2);
+  d.finish('{"fixes":[]}');
+  await Promise.all([a, b]);
+  expect(ask).toHaveBeenCalledTimes(3);
+});

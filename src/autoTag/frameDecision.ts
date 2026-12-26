@@ -1,15 +1,24 @@
 import type { FrameRisk } from './storyConsistencyLint';
 import { applyGroundingFixes, extractVerifierJson } from './groundingVerifier';
-import { garmentLayer } from './wardrobeLayers';
+import { garmentLayer, type GarmentLayer } from './wardrobeLayers';
 import { reconcileWardrobe, type WardrobePlanInput } from './wardrobePlan';
 import type { Orientation } from '@/backends/size';
 import type { ImagePlan, ImageInsertion } from './protocol';
-import { type Zone, activeProfiles, atPoint, profilesAt, type FloorEvidence } from './storyEvidence';
+import {
+  beatSlice,
+  carryAtFrame,
+  inferBeat,
+  type Zone,
+  activeProfiles,
+  atPoint,
+  profilesAt,
+  type FloorEvidence,
+} from './storyEvidence';
 import type { CharTagEntry } from '@/state/charTags';
 import type { PositionedCharOp } from './charAnchors';
 import { bindFrameCharacters, guardAppearance } from './appearanceGuard';
 import { nonRealFrame } from './wardrobeScene';
-import { buildMask } from './visibilityMask';
+import { revisionRights, buildMask, projectionPolicy, nextEnabled } from './visibilityMask';
 
 export interface ProjectionOptions {
   wardrobe?: Pick<WardrobePlanInput, 'history' | 'segments' | 'swipe' | 'original' | 'profiles'>;
@@ -19,11 +28,34 @@ export interface ProjectionOptions {
 }
 
 export const continuityPolicy: {
+  nextMode: typeof projectionPolicy.nextMode;
   mode: 'legacy' | 'shadow' | 'enforced';
   reviewPolicy: boolean;
   deadlineExperiment: boolean;
-} = { mode: 'enforced', reviewPolicy: true, deadlineExperiment: false };
+} = {
+  get nextMode() {
+    return projectionPolicy.nextMode;
+  },
+  set nextMode(value) {
+    projectionPolicy.nextMode = value;
+  },
+  mode: 'enforced',
+  reviewPolicy: true,
+  deadlineExperiment: false,
+};
 
+// Scope nextMode to this pure calculation only. No async callback or shared output.
+export function compareProjection(run: () => number): number | undefined {
+  if (continuityPolicy.nextMode !== 'shadow') return;
+  try {
+    continuityPolicy.nextMode = 'enforced';
+    return run();
+  } catch {
+    return undefined;
+  } finally {
+    continuityPolicy.nextMode = 'shadow';
+  }
+}
 export function copyFrames(images: readonly ImageInsertion[]) {
   return images.map((frame) => ({ ...frame, characters: frame.characters.map((c) => ({ ...c })) }));
 }
@@ -39,6 +71,7 @@ export function previewFloor(tape: FloorEvidence, clean: Readonly<ImagePlan>, op
     groups.set(image.position, group);
   }
   const profilesByPosition = new Map<string, CharTagEntry[]>();
+  const profilesByFrame = new Map<number, CharTagEntry[]>();
   const appearance: Array<{ index: number; actorIndex: number; name: string }> = [];
   for (const [p, group] of groups) {
     const point = tape.points[tape.index.get(p)!];
@@ -47,15 +80,30 @@ export function previewFloor(tape: FloorEvidence, clean: Readonly<ImagePlan>, op
     profilesByPosition.set(p, projected);
     for (const index of group) {
       const image = images[index];
-      const bound = bindFrameCharacters(
-        image.characters,
-        nonRealFrame(image) || clean.world ? profiles : projected,
-      );
+      const earlier = beatSlice(point, image);
+      const available = earlier
+        ? profilesAt(
+            options.profiles ?? [],
+            (options.ops ?? []).filter(
+              (x) => x.sourceLine !== point.line || (x.op.kind === 'new' && earlier.includes(x.op.name)),
+            ),
+            point.line,
+            options.locked,
+          )
+        : profiles;
+      const visible =
+        nonRealFrame(image) || clean.world
+          ? available
+          : earlier
+            ? activeProfiles(available, carryAtFrame(tape, image))
+            : projected;
+      profilesByFrame.set(index, visible);
+      const bound = bindFrameCharacters(image.characters, visible);
       image.characters.forEach((actor, actorIndex) => {
         const entry = bound[actorIndex];
         if (!entry) return;
         const mask = buildMask(image.tag, actor.tag);
-        if (!mask.hair && !mask.face && !mask.iris) return;
+        if (!nextEnabled() && !mask.hair && !mask.face && !mask.iris) return;
         const after = guardAppearance(image.tag, actor.tag, entry);
         if (after !== actor.tag) appearance.push({ index, actorIndex, name: entry.name });
         actor.tag = after;
@@ -67,8 +115,8 @@ export function previewFloor(tape: FloorEvidence, clean: Readonly<ImagePlan>, op
     : null;
   // A projected zone word must never seed its own history.
   for (const [p, group] of groups) {
-    const facts = atPoint(tape, p).facts;
     for (const i of group) {
+      const facts = carryAtFrame(tape, clean.images[i]).facts;
       const f = images[i];
       if (clean.world || nonRealFrame(f)) continue;
       for (const c of f.characters) {
@@ -94,17 +142,27 @@ export function previewFloor(tape: FloorEvidence, clean: Readonly<ImagePlan>, op
       }
     }
   }
-  return { images, groups, profilesByPosition, appearance, delta };
+  return { images, groups, profilesByPosition, profilesByFrame, appearance, delta };
 }
 
-export function chooseVerification(images: ImageInsertion[], risks: FrameRisk[], enabled = true) {
+export function chooseVerification(
+  images: ImageInsertion[],
+  risks: FrameRisk[],
+  enabled = true,
+  tape?: FloorEvidence,
+) {
   const groups = new Map<
     string,
     { position: string; indices: number[]; level: number; weight: number; hard: Set<string> }
   >();
+  const key = (i: number) => {
+    const f = images[i];
+    const p = tape?.points[tape.index.get(f?.position)!];
+    return nextEnabled() && p ? f.position + '/' + inferBeat(p, f) : f?.position;
+  };
   images.forEach((image, i) => {
     const position = image.position;
-    const g = groups.get(position) ?? {
+    const g = groups.get(key(i)) ?? {
       position,
       indices: [] as number[],
       level: 0,
@@ -112,10 +170,10 @@ export function chooseVerification(images: ImageInsertion[], risks: FrameRisk[],
       hard: new Set<string>(),
     };
     g.indices.push(i);
-    groups.set(position, g);
+    groups.set(key(i), g);
   });
   for (const risk of risks) {
-    const group = groups.get(risk.position);
+    const group = groups.get(key(risk.index));
     if (!group || !group.indices.includes(risk.index)) continue;
     group.level = Math.max(group.level, risk.level);
     group.weight = Math.max(group.weight, risk.weight);
@@ -218,7 +276,13 @@ function contradiction(tape: FloorEvidence, before: ImageInsertion, next: ImageI
   const prefix = tape.points
     .slice(0, tape.index.get(next.position)! + 1)
     .filter((x) => x.world === p.world && x.dayNumber === p.dayNumber);
-  const text = prefix.map((x) => x.narrative).join(' ');
+  const lastBoundary = nextEnabled()
+    ? prefix.findLastIndex((x) => /离开|离校|走进|走出|坐上车|到达|回到/.test(x.narrative))
+    : 0;
+  const text = prefix
+    .slice(Math.max(0, lastBoundary))
+    .map((x) => x.narrative)
+    .join(' ');
   const night = /\bnight(?:time)?\b|moonlight/,
     day = /morning|sunlight|daylight/;
   if (
@@ -256,6 +320,7 @@ function contradiction(tape: FloorEvidence, before: ImageInsertion, next: ImageI
     [/beach/, /海边|沙滩/],
     [/hospital/, /医院/],
   ];
+  if (nextEnabled() && /离校|离开学校/.test(p.narrative) && /classroom/.test(added)) return true;
   if (places.some(([atom, proof]) => atom.test(added) && !proof.test(text))) return true;
   const state = atPoint(tape, p.id);
   for (const [j, c] of next.characters.entries()) {
@@ -272,7 +337,13 @@ function contradiction(tape: FloorEvidence, before: ImageInsertion, next: ImageI
       return true;
     for (const atom of split(c.tag).filter((t) => !split(old.tag).includes(t))) {
       const layer = garmentLayer(atom);
-      if (layer && !mask.cells.get(layer)?.fill) return true;
+      if (
+        layer &&
+        (nextEnabled()
+          ? !revisionRights(before.tag, old.tag, next.tag, c.tag, layer).fill
+          : !mask.cells.get(layer)?.fill)
+      )
+        return true;
       if (
         (!mask.iris && /\beyes$/.test(atom) && !/closed eyes/.test(atom)) ||
         (!mask.hair && /\bhair$/.test(atom))
@@ -280,6 +351,10 @@ function contradiction(tape: FloorEvidence, before: ImageInsertion, next: ImageI
         return true;
       if (/clench|fist/.test(atom) && !/(握拳|攥紧)/.test(p.narrative)) return true;
       if (
+        !(
+          nextEnabled() &&
+          state.props.some((o) => atom.includes(o.item) && o.status === 'held' && o.owner === c.name)
+        ) &&
         state.props.some(
           (o) =>
             atom.includes(o.item) &&
@@ -315,6 +390,8 @@ export function vetFixes(
   const rows = (extractVerifierJson(raw) as { fixes?: unknown[] } | null)?.fixes;
   const reasons: Array<{ index: number; position: string; reason: string }> = [];
   const rejected = new Set<number>();
+  const partial = new Set<number>();
+  const targets = new Map<number, ImageInsertion>();
   if (Array.isArray(rows)) {
     const candidates = rows.filter(
       (r): r is Record<string, unknown> => !!r && typeof r === 'object' && !Array.isArray(r),
@@ -341,6 +418,26 @@ export function vetFixes(
       const i = reason.index,
         b = shown[i],
         a = revised[i];
+      if (nextEnabled()) {
+        if (targets.size >= 8) {
+          rejected.add(i);
+          continue;
+        }
+        const point = tape.points[tape.index.get(b.position)!];
+        if (!point || !protectRelations(point, b, a)) {
+          rejected.add(i);
+          continue;
+        }
+        if (contradiction(tape, b, a)) {
+          const independent = clothingOnly(b, a);
+          if (!independent || contradiction(tape, b, independent)) {
+            rejected.add(i);
+            continue;
+          }
+          Object.assign(a, independent);
+          partial.add(i);
+        }
+      }
       if (contradiction(tape, b, a)) {
         rejected.add(i);
         continue;
@@ -352,9 +449,13 @@ export function vetFixes(
         characters: a.characters.map((c, j) => ({
           ...c,
           tag: undoEcho(clean[i].characters[j].tag, b.characters[j].tag, c.tag),
+          ...(nextEnabled() ? historyVeto(clean[i].characters[j].tag, b.characters[j].tag, c.tag) : {}),
         })),
       };
-      if (JSON.stringify(images[i]) !== JSON.stringify(clean[i])) reasons.push(reason);
+      if (JSON.stringify(images[i]) !== JSON.stringify(clean[i])) {
+        reasons.push(reason);
+        targets.set(i, a);
+      }
     }
     for (const fix of fixes)
       if (!report.reasons.some((r) => r.index === fix.index)) rejected.add(Number(fix.index));
@@ -364,5 +465,143 @@ export function vetFixes(
       f.nl = '';
       for (const c of f.characters) c.nl = '';
     }
-  return { images, reasons, rejected: [...rejected], appliedCount: reasons.length };
+  return {
+    images,
+    reasons,
+    rejected: [...rejected],
+    appliedCount: reasons.length,
+    targets,
+    partial: [...partial],
+  };
+}
+
+/** A dropped projected garment is a frame-scoped veto, not evidence of undressing. */
+function historyVeto(clean: string, shown: string, fixed: string) {
+  const veto = new Set<GarmentLayer>();
+  for (const atom of split(shown)) {
+    const layer = garmentLayer(atom);
+    if (layer && !split(clean).includes(atom) && !split(fixed).some((t) => garmentLayer(t) === layer))
+      veto.add(layer);
+  }
+  return veto.size ? { suppressHistory: [...veto] } : {};
+}
+
+/** Extract an independent clothing transaction without adopting new pose or prose. */
+function clothingOnly(before: ImageInsertion, after: ImageInsertion) {
+  const [draft] = copyFrames([before]);
+  let changed = false;
+  for (const [i, c] of draft.characters.entries()) {
+    const old = split(c.tag),
+      proposed = split(after.characters[i].tag);
+    const allowed = (atom: string) => {
+      const layer = garmentLayer(atom);
+      return !!layer && revisionRights(before.tag, c.tag, after.tag, after.characters[i].tag, layer).fill;
+    };
+    const kept = old.filter((x) => !allowed(x) || proposed.includes(x));
+    kept.push(...proposed.filter((x) => allowed(x) && !old.includes(x)));
+    if (kept.length && kept.join(', ') !== old.join(', ')) {
+      c.tag = kept.join(', ');
+      changed = true;
+    }
+  }
+  return changed ? draft : undefined;
+}
+
+function protectRelations(
+  point: FloorEvidence['points'][number],
+  before: ImageInsertion,
+  after: ImageInsertion,
+) {
+  if (
+    before.characters.length >= 3 &&
+    /(?:black|red|blue|blond|dark|white)[ -]hair/i.test(before.nl) &&
+    /pat.*head/i.test(before.nl) &&
+    /(?:the|a) girl's head/i.test(after.nl) &&
+    !/hair/i.test(after.nl)
+  )
+    return false;
+  for (const [i, c] of before.characters.entries()) {
+    const updated = after.characters[i];
+    const beforeMask = buildMask(before.tag, c.tag);
+    const afterMask = buildMask(after.tag, updated.tag);
+    // Removing the occlusion itself must not let the next projection fill hidden traits.
+    if (
+      ['hair', 'face', 'iris', 'body', 'length'].some((key) => {
+        const field = key as 'hair' | 'face' | 'iris' | 'body' | 'length';
+        return !beforeMask[field] && afterMask[field];
+      })
+    )
+      return false;
+    for (const layer of beforeMask.exemptLayers) {
+      if (afterMask.cells.get(layer)?.fill) return false;
+    }
+    const original = split(c.tag);
+    for (const [story, word] of [
+      [/摇摆/, /swaying/],
+      [/推.{0,5}(?:音量|音响|推子)/, /fader|slider/],
+      [/拉住|抓住/, /grabbing|holding another/],
+      [/揉了揉|摸头/, /headpat/],
+    ] as const) {
+      if (!story.test(point.narrative) || word.test(updated.tag)) continue;
+      const lost = original.filter((t) => word.test(t));
+      if (lost.length) updated.tag += ', ' + lost.join(', ');
+    }
+  }
+  return true;
+}
+
+export function newConflicts(before: readonly FrameRisk[], after: readonly FrameRisk[]) {
+  return after.filter(
+    (r) =>
+      r.level === 2 &&
+      !before.some(
+        (x) =>
+          x.index === r.index &&
+          x.code === r.code &&
+          (!nextEnabled() ||
+            (x.position === r.position &&
+              x.actor === r.actor &&
+              x.edge === r.edge &&
+              x.proof === r.proof &&
+              x.level >= r.level)),
+      ),
+  );
+}
+
+// A repaired atom may be lost (or resurrected) when history is projected again.
+// Verify only the requested edits. Other legitimate projection changes are independent.
+export function failedRevisions(
+  clean: ImageInsertion[],
+  before: ImageInsertion[],
+  targets: ReadonlyMap<number, ImageInsertion>,
+  final: ImageInsertion[],
+) {
+  const failed = new Set<number>();
+  if (!nextEnabled()) return failed;
+  for (const [index, wanted] of targets) {
+    const old = before[index],
+      now = final[index];
+    const lost = (draft: { tag: string; nl: string }, a: typeof draft, b: typeof draft, c: typeof draft) => {
+      if (a.nl !== b.nl && b.nl !== c.nl) return true;
+      const orig = new Set(split(a.tag)),
+        target = new Set(split(b.tag)),
+        result = new Set(split(c.tag));
+      // A verifier need not echo immutable appearance supplied by the guard.
+      const authored = new Set(split(draft.tag));
+      return (
+        [...orig].some((t) => (authored.has(t) || garmentLayer(t)) && !target.has(t) && result.has(t)) ||
+        [...target].some((t) => !orig.has(t) && !result.has(t))
+      );
+    };
+    if (
+      !now ||
+      lost(clean[index], old, wanted, now) ||
+      wanted.characters.some(
+        (c, j) =>
+          !now.characters[j] || lost(clean[index].characters[j], old.characters[j], c, now.characters[j]),
+      )
+    )
+      failed.add(index);
+  }
+  return failed;
 }

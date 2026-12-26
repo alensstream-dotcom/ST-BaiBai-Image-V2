@@ -1,6 +1,7 @@
+import { nextEnabled } from '@/autoTag/visibilityMask';
 import { getContext, type STMessage } from '@/st/context';
 import { reactive } from 'vue';
-import { CharIdentityIndex, normalizeAliases } from '@/state/charIdentity';
+import { branchKeys, wrongBranch, CharIdentityIndex, normalizeAliases } from '@/state/charIdentity';
 
 /**
  * 角色固定外貌库。
@@ -52,6 +53,7 @@ export interface CharTagChangeRecord {
 }
 
 export interface CharTagEntry {
+  provisional?: true;
   name: string;
   /** 仅手工种子支持。AI 变更不能声明别名或接管他人档案。 */
   aliases?: string[];
@@ -64,6 +66,7 @@ export interface CharTagEntry {
 }
 
 export interface CharTagNewOp {
+  provisional?: true;
   kind: 'new';
   name: string;
   fields: Record<CharTagField, string>;
@@ -274,6 +277,7 @@ function normalizeAutoOp(raw: unknown): CharTagAutoOp | null {
       name,
       fields,
       raw: rawTag,
+      ...(value.provisional === true ? { provisional: true as const } : {}),
       nl: typeof value.nl === 'string' ? value.nl.trim() : '',
       source: value.source === 'book' ? 'book' : 'ai',
       desc: typeof value.desc === 'string' ? value.desc : '',
@@ -365,6 +369,7 @@ export function applyCharTagOps(
       if (out.some(entry => entry.name === op.name)) continue;
       const entry: CharTagEntry = {
         name: op.name,
+        ...(op.provisional ? { provisional: true as const } : {}),
         fields: { ...op.fields },
         raw: op.raw,
         nl: op.nl,
@@ -418,8 +423,10 @@ export function deriveCharTags(
 ): CharTagEntry[] {
   let entries = seedEntries.map(cloneEntry);
   const end = Math.min(Math.max(0, upToExclusive), chat.length);
+  const keys = nextEnabled() ? branchKeys(chat, end) : undefined;
   for (let floor = 0; floor < end; floor += 1) {
     const message = chat[floor];
+    if (keys && wrongBranch(message, keys[floor])) continue;
     const delta = readCharTagFloorDelta(message);
     if (!delta || delta.swipe !== activeSwipe(message)) continue;
     entries = applyCharTagOps(entries, delta.ops, floor, locked, aliases);

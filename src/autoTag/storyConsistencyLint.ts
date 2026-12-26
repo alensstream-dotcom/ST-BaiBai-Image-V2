@@ -1,4 +1,13 @@
-import {activeProfiles,atPoint,turningPoints,type FloorEvidence} from './storyEvidence';
+import {
+  inferBeat,
+  beatSlice,
+  carryAtFrame,
+  candidateAt,
+  activeProfiles,
+  atPoint,
+  turningPoints,
+  type FloorEvidence,
+} from './storyEvidence';
 import { observerView } from './protocol';
 import { CharIdentityIndex, nameKey } from '@/state/charIdentity';
 import type { CharTagEntry } from '@/state/charTags';
@@ -6,7 +15,7 @@ import { guardAppearance } from './appearanceGuard';
 import { entriesAtPosition, type PositionedCharOp } from './charAnchors';
 import type { TargetSegment } from './clean';
 import type { ImageInsertion, ImagePlan } from './protocol';
-import { HEADLESS_CROP_TOKENS, isColorTrait, tokenKey, visibilityMask } from './visibilityMask';
+import { nextEnabled, HEADLESS_CROP_TOKENS, isColorTrait, tokenKey, visibilityMask } from './visibilityMask';
 import type { WardrobeHistory } from './wardrobe';
 import { LAYER_ORDER, parseOutfit, type WardrobeState } from './wardrobeLayers';
 import { nonRealFrame, wardrobeScene } from './wardrobeScene';
@@ -157,11 +166,29 @@ export function lintStoryConsistency({
     }
     const here = plan.images.flatMap((image, index) => image.position === position ? [{ image, index }] : []);
     if (!here.length) continue;
-    const baseProfiles = entriesAtPosition(profiles, ops.filter(o => o.sourceLine <= point.line), point.line);
-    const state=tape && atPoint(tape,position);
-    const entries=state?activeProfiles(baseProfiles,state):baseProfiles;
-    if(state) for(const prop of state.props)props.set(prop.item,{owner:prop.owner && canonical(prop.owner),broken:prop.status==='broken'});
+    const baseProfiles = entriesAtPosition(
+      profiles,
+      ops.filter((o) => o.sourceLine <= point.line),
+      point.line,
+    );
+    const snapshot = tape && atPoint(tape, position);
+    if (snapshot && !nextEnabled())
+      for (const prop of snapshot.props)
+        props.set(prop.item, {
+          owner: prop.owner && canonical(prop.owner),
+          broken: prop.status === 'broken',
+        });
     for (const { image, index } of here) {
+      const early = tape && beatSlice(point, image);
+      const state = early && tape ? carryAtFrame(tape, image) : snapshot;
+      const available = early
+        ? entriesAtPosition(
+            profiles,
+            ops.filter((o) => o.sourceLine < point.line),
+            point.line,
+          )
+        : baseProfiles;
+      const entries = state ? activeProfiles(available, state) : available;
       const add = (code: LintCode, message: string) => {
         if (!lintHints.some(h => h.index === index && h.code === code)) lintHints.push({ index, position, code, message });
       };
@@ -212,12 +239,41 @@ export function lintStoryConsistency({
           if (/^(?:no |without |looking at |sharing |shared |under )|\b(?:removed|discarded|on floor|camera angle)\b/.test(atom)) continue;
           const prop = propOf(atom);
           if (!prop) continue;
-          if (owners.has(prop) && owners.get(prop) !== name &&
-            !/共同撑|一起撑|合撑|共用|各自|各拿|一人一|两(?:把|件|台|部)|同款|分别拿|each (?:has|holds)/i.test(point.text)) {
+          const evidenceForItem =
+            nextEnabled() && state && !away ? state.props.filter((o) => o.item === prop) : [];
+          const separate = evidenceForItem.some((o) => o.instance && o.owner && canonical(o.owner) === name);
+          const shared = evidenceForItem.some(
+            (o) => o.status === 'shared' && (!o.holders || o.holders.some((h) => canonical(h) === name)),
+          );
+          if (
+            !separate &&
+            !shared &&
+            owners.has(prop) &&
+            owners.get(prop) !== name &&
+            !/共同撑|一起撑|合撑|共用|各自|各拿|一人一|两(?:把|件|台|部)|同款|分别拿|each (?:has|holds)/i.test(
+              point.text,
+            )
+          ) {
             add('SHARED_ITEM', '多人同时持有或穿戴 ' + prop + '，核对数量与归属。');
           }
           owners.set(prop, name);
-          const event = !away && props.get(prop);
+          if (nextEnabled() && state && !away) {
+            const held = evidenceForItem.filter((o) =>
+              separate ? o.owner && canonical(o.owner) === name : !o.instance,
+            );
+            if (held.length === 1) {
+              const evidence = held[0];
+              if (evidence.status === 'broken' && !/broken|shattered|cracked/.test(atom))
+                add('PROP_BROKEN', '道具已破损。');
+              if (
+                (evidence.owner && canonical(evidence.owner) !== name) ||
+                evidence.status === 'hidden' ||
+                (evidence.status === 'placed' && /holding|carrying/.test(atom))
+              )
+                add('PROP_OWNER', '检查物件所在位置与当前持有人。');
+            }
+          }
+          const event = !away && !early && !evidenceForItem.length && props.get(prop);
           if (event && event.owner && event.owner !== name) add('PROP_OWNER', '交接后物件仍在原持有者处，核对递出与接收方向。');
           if (event && event.broken && !/\b(?:broken|shattered|damaged|cracked)\b/.test(atom)) {
             add('PROP_BROKEN', '已损坏物件仍像完好可用，核对物件状态。');
@@ -246,6 +302,12 @@ export function lintStoryConsistency({
 
 export type RiskCode =
   | LintCode
+  | 'CONTACT_MISSING'
+  | 'TARGET_UNCLEAR'
+  | 'HAND_BUSY'
+  | 'REMOTE_ACTOR'
+  | 'SOFT_LIGHT'
+  | 'MATERIAL_CONFLICT'
   | 'ACTION_REVERSED'
   | 'PHASE_CONFLICT'
   | 'WORLD_AMBIGUOUS'
@@ -263,8 +325,16 @@ export interface FrameRisk {
   weight: number;
   level: 1 | 2;
   proof: string;
+  actor?: string;
+  edge?: string;
 }
 const weights: Record<RiskCode, number> = {
+  CONTACT_MISSING: 95,
+  TARGET_UNCLEAR: 90,
+  HAND_BUSY: 90,
+  REMOTE_ACTOR: 90,
+  SOFT_LIGHT: 25,
+  MATERIAL_CONFLICT: 75,
   ACTION_REVERSED: 100,
   PHASE_CONFLICT: 100,
   PROP_OWNER: 95,
@@ -292,12 +362,28 @@ const weights: Record<RiskCode, number> = {
 function frameRisks(tape: FloorEvidence, plan: ImagePlan, hints: LintHint[]) {
   const out: FrameRisk[] = [];
   const seen = new Set<string>();
-  const push = (index: number, position: string, code: RiskCode, proof = position) => {
-    const key = index + position + code;
+  const push = (
+    index: number,
+    position: string,
+    code: RiskCode,
+    proof = position,
+    actor?: string,
+    edge?: string,
+  ) => {
+    const key = JSON.stringify([index, position, code, actor, edge]);
     if (seen.has(key)) return;
     seen.add(key);
     const weight = weights[code];
-    out.push({ index, position, code, weight, level: weight >= 70 ? 2 : 1, proof });
+    out.push({
+      index,
+      position,
+      code,
+      weight,
+      level: weight >= 70 ? 2 : 1,
+      proof,
+      ...(actor ? { actor } : {}),
+      ...(edge ? { edge } : {}),
+    });
   };
   for (const h of hints) push(h.index, h.position, h.code);
   let lastRoom = '';
@@ -332,7 +418,106 @@ function frameRisks(tape: FloorEvidence, plan: ImagePlan, hints: LintHint[]) {
           (p.place === 'threshold' && /indoors/.test(visual) && /没进|未进|门外/.test(p.text))
         )
           add('SCENE_CONFLICT', p.placeAt);
-        if (room) lastRoom = room;
+        if (room && !nextEnabled()) lastRoom = room;
+      }
+      if (nextEnabled() && !p.away && !plan.world && !nonRealFrame(f)) {
+        const issue = (code: RiskCode, actor?: string, edge?: string) =>
+          push(index, p.id, code, p.id, actor, edge);
+        if (
+          /扛|承重|抬着/.test(p.narrative) &&
+          /独自|独占/.test(p.narrative) &&
+          f.characters.filter((c) => /carrying|supporting/.test(c.tag)).length > 1
+        )
+          issue('HAND_BUSY', p.subjects[0], 'exclusive');
+        if (candidateAt(tape, f).blocked) issue('PHASE_CONFLICT');
+        // A completed walk does not justify a seated pose unless the actor subsequently sits down.
+        if (
+          p.subjects.length === 1 &&
+          /走进|走出|站起|起身|迈步/.test(p.narrative) &&
+          !/坐下|坐到|坐进|坐回|落座|坐着|轮椅/.test(p.narrative)
+        ) {
+          const mover = f.characters.find((c) => nameKey(c.name) === nameKey(p.subjects[0]));
+          if (mover && /\b(?:sitting|seated|kneeling)\b/.test(tokenKey(mover.tag)))
+            issue('PHASE_CONFLICT', mover.name, 'posture');
+        }
+        if (p.ambiguous) issue('TARGET_UNCLEAR');
+        if (p.light && time(visual) && p.light !== time(visual)) issue('SCENE_CONFLICT');
+        if (/早餐/.test(p.text) && /night|moonlight/.test(visual) && !p.light) issue('SOFT_LIGHT');
+        if (p.materialOf === '桌' && p.material === '木质' && /glass table/.test(visual))
+          issue('MATERIAL_CONFLICT');
+        if (p.room === '门外' && /indoors|bedroom/.test(visual)) issue('SCENE_CONFLICT');
+        if (/已经离开|离开学校|离校/.test(p.narrative) && /classroom/.test(visual)) issue('SCENE_CONFLICT');
+        for (const c of f.characters) if (p.remote?.includes(c.name)) issue('REMOTE_ACTOR', c.name);
+        if (/一起入镜|同时入镜|并肩合影/.test(p.text))
+          for (const name of p.subjects)
+            if (!f.characters.some((c) => c.name === name)) issue('CAST_COUNT', name);
+        for (const aff of p.emotions ?? []) {
+          const actor = f.characters.find((c) => c.name === aff.who);
+          if (!actor) continue;
+          const expression = tokenKey(actor.tag);
+          if (
+            /恐惧|害怕|强忍|忍住|讽刺|冷笑|反瞪|冷战/.test(aff.cue) &&
+            /happy|expressionless|smil|grin/.test(expression) &&
+            !/forced smile|smirk|wry smile|sarcastic|bitter smile|nervous smile|teary smile/.test(expression)
+          )
+            issue('EMOTION_CONFLICT', aff.who);
+        }
+        if (/冷战/.test(p.text) && /happy|cheerful/.test(visual)) issue('EMOTION_CONFLICT');
+        const cutoff = inferBeat(p, f);
+        const hands = new Map<string, string>();
+        for (const e of p.edges ?? []) {
+          if (e.beat > cutoff) continue;
+          const key = e.beat + '-' + e.verb + '-' + (e.to ?? '');
+          if (e.phase === 'intent' || e.phase === 'failed') continue;
+          if (e.hand) {
+            const site = e.who + e.hand;
+            if (e.phase === 'release') hands.delete(site);
+            else if (hands.has(site) && hands.get(site) !== e.verb) issue('HAND_BUSY', e.who, key);
+            else hands.set(site, e.verb);
+          }
+          if (e.kind === 'support' && contactVisible(visual)) {
+            // A support relation must involve this pair. A bystander's pose cannot satisfy it.
+            const relevant = f.characters.filter((c) => c.name === e.who || c.name === e.to);
+            const pair = tokenKey([f.tag, f.nl, ...relevant.flatMap((c) => [c.tag, c.nl])].join(' '));
+            const support = /扛/.test(e.verb)
+              ? /(?:over|on) (?:his |her |the )?shoulder|shoulder carry/
+              : /背/.test(e.verb)
+                ? /piggyback|on (?:his |her |the )?back|carrying .*back/
+                : /横抱/.test(e.verb)
+                  ? /bridal carry|princess carry|in (?:his |her |the )?arms|cradl/
+                  : /supporting|helping|arm around|holding (?:his |her |the )?arm/;
+            const observable = /full body|visible (?:back|arms|torso)|both arms/.test(pair);
+            if ((/扛/.test(e.verb) || observable) && !support.test(pair))
+              issue('CONTACT_MISSING', e.who, key);
+            const bearer = relevant.find((c) => c.name === e.who);
+            const passenger = relevant.find((c) => c.name === e.to);
+            if (
+              bearer &&
+              passenger &&
+              /being carried|carried by/.test(bearer.tag) &&
+              /carrying|supporting/.test(passenger.tag)
+            )
+              issue('ACTION_REVERSED', e.who, key);
+          }
+          if (e.kind === 'act' && e.site === 'head' && /揉|拍|摸/.test(e.verb) && f.characters.length > 2) {
+            const target = f.characters.find((c) => c.name === e.to);
+            if (
+              !target ||
+              !/headpat|patt(?:ed|ing)/i.test(target.tag + ' ' + target.nl) ||
+              /(?:the|a) girl's head/i.test(f.nl)
+            )
+              issue('TARGET_UNCLEAR', e.who, key);
+          }
+          if (
+            e.verb === '塞进' &&
+            /苹果/.test(p.text) &&
+            !/fork.*(?:mouth|viewer|camera|foreground)|feed/.test(visual)
+          )
+            issue('CONTACT_MISSING', e.who, key);
+        }
+        if (/手.*下巴|挑起.*下巴/.test(p.text) && !/hand.*chin|chin.*hand/.test(visual))
+          issue('CONTACT_MISSING');
+        if (/喂完|咽下/.test(p.text) && /feeding|fork.*toward/.test(visual)) issue('PHASE_CONFLICT');
       }
       for (const link of p.links) {
         const a = f.characters.find((c) => nameKey(c.name) === nameKey(link.who))?.tag ?? '';
@@ -350,7 +535,11 @@ function frameRisks(tape: FloorEvidence, plan: ImagePlan, hints: LintHint[]) {
         (/喂完|喂过|咽下|已经喂/.test(p.narrative) && /about to|feeding|spoon to/.test(visual))
       )
         add('PHASE_CONFLICT');
-      if (/忍.{0,4}泪|讽刺|恐惧|害怕|冷战/.test(p.narrative) && /smil|happy|expressionless/.test(visual))
+      if (
+        (!nextEnabled() || !p.emotions?.length) &&
+        /忍.{0,4}泪|讽刺|恐惧|害怕|冷战/.test(p.narrative) &&
+        /smil|happy|expressionless/.test(visual)
+      )
         add('EMOTION_CONFLICT');
       for (const fn of [time, space])
         if (fn(f.tag) && fn(f.nl.toLowerCase()) && fn(f.tag) !== fn(f.nl.toLowerCase())) add('NL_CONFLICT');
@@ -359,4 +548,10 @@ function frameRisks(tape: FloorEvidence, plan: ImagePlan, hints: LintHint[]) {
   for (const id of turningPoints(tape.points.map((p) => ({ id: p.id, text: p.text, sourceLine: p.line }))))
     if (!plan.images.some((f) => f.position === id)) push(-1, id, 'COVERAGE_GAP');
   return out;
+}
+
+export function contactVisible(shot: string) {
+  return !/(?:shoulder|torso|contact point)s? (?:occluded|hidden|out of frame)|close[ -]up|face focus|hands only|feet focus|foot focus|hand focus|eyes focus/.test(
+    tokenKey(shot),
+  );
 }

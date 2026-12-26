@@ -1,4 +1,4 @@
-import { CLOTHING_LAYERS, tokenKey, visibilityMask, type ClothingLayer } from './visibilityMask';
+import { nextEnabled, CLOTHING_LAYERS, tokenKey, visibilityMask, type ClothingLayer } from './visibilityMask';
 import { FORBIDDEN_SUBTAG } from '@/st/imageTagRegex';
 
 export type GarmentLayer = ClothingLayer;
@@ -65,6 +65,7 @@ export function garmentLayer(token: string): GarmentLayer | undefined {
   if (RE_INNER.test(t)) return 'innerwear';
   if (RE_FOOTWEAR.test(t)) return 'footwear';
   if (RE_LEGWEAR.test(t)) return 'legwear';
+  if (nextEnabled() && /\bleather (?:suit|outfit|ensemble)\b/.test(t)) return 'outer';
   if (RE_OUTER.test(t)) return 'outer';
   if (/\b(?:dress shirt|bikini top)\b/.test(t)) return 'top';
   if (/\b(?:dress pants|bikini bottom)\b/.test(t)) return 'bottom';

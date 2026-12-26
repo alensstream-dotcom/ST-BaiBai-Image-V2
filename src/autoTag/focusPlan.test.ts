@@ -185,3 +185,46 @@ describe('injectFocusedTags', () => {
     expect(injectFocusedTags(MES, [image('P1', 0, 'x</bbi_image>y')])).toBeNull();
   });
 });
+
+import { turningPoints as turns4, throughBeat, collectEvidence as tape4 } from './storyEvidence';
+import { prepareTargetText as prep4 } from './clean';
+
+import { projectionPolicy as s4Policy } from './visibilityMask';
+import { beforeEach as beforeS4 } from 'vitest';
+beforeS4(({ task }) => {
+  if (!/^\[[A-Z]\d*-\d+\]/.test(task.name)) return;
+  const prior = s4Policy.nextMode;
+  s4Policy.nextMode = 'enforced';
+  return () => {
+    s4Policy.nextMode = prior;
+  };
+});
+
+it('[S9-01] 开头六次普通转身，末段决定性救人', () => {
+  expect(turns4(prep4('突然转身。\n'.repeat(6) + '救下她。', []).segments)[0]).toBe('P7');
+});
+
+it('[S9-02] 两张重复沙发电话与重要突发', () => {
+  expect(turns4(prep4('沙发电话。\n沙发电话。\n突然冲进来。', []).segments)).toEqual(['P3']);
+});
+
+it('[S9-03] F19 指令以后拍照', () => {
+  expect(turns4(prep4('以后记得拍下一张照片。', []).segments)).toEqual([]);
+});
+
+it('[S9-04] F11 踢门无图且配额为零', () => {
+  const s = prep4('他踹开门。', []);
+  expect(turns4(s.segments)).toEqual(['P1']);
+  expect(parseImageTags('他踹开门。')).toHaveLength(0);
+});
+
+it('[S9-05] 选段两组各有核心动作', () => {
+  const r = injectFocusedTags('甲救人。\n乙离开。', [image('P1', 0, 'save'), image('P2', 1, 'leave')]);
+  expect(r!.text.indexOf('save')).toBeLessThan(r!.text.indexOf('乙离开'));
+  expect(r!.text.indexOf('leave')).toBeGreaterThan(r!.text.indexOf('乙离开'));
+});
+
+it('[S9-06] 一个 P 多个拍点，只有早拍可送审', () => {
+  const t = tape4({ segments: prep4('她正要举手，后来握拳。', []).segments });
+  expect(throughBeat(t.points[0], 0)).toBe('她正要举手，');
+});

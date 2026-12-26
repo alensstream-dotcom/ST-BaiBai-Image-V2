@@ -799,3 +799,98 @@ describe('lintAndFixFrame deterministic post-processing', () => {
     expect(legLock.characters[0].tag).toContain('nipples');
   });
 });
+
+import { collectEvidence as collectS4, atPoint as readS4 } from './storyEvidence';
+import { parseStoryEvents as eventsS4 } from './protocol';
+import { reconcileWardrobe as clothesS4 } from './wardrobePlan';
+import { emptyCharFields as blankS4 } from '@/state/charTags';
+const eventsRun = (raw: unknown, text = '甲方站着。') => {
+  const seg = [{ ...segments[0], text }, segments[1]];
+  const events = eventsS4(raw, seg);
+  const profiles = ['甲方', '乙方', '丙方'].map((name) => ({
+    name,
+    aliases: name === '甲方' ? ['小甲'] : [],
+    fields: blankS4(),
+    source: 'manual' as const,
+    nl: '',
+    desc: '',
+    history: [],
+    raw: '',
+  }));
+  const tape = collectS4({ segments: seg, events, profiles });
+  const delta = clothesS4({
+    history: { entries: [], continuing: false },
+    profiles,
+    segments: seg,
+    plan: { changes: [], images: [], events },
+    swipe: 0,
+    tape,
+  });
+  return { events, tape, delta, end: readS4(tape, 'P2') };
+};
+const wear4 = { p: 'P1', op: 'wear', who: '小甲', what: 'blue shirt' };
+const hand4 = { p: 'P1', op: 'handoff', who: '甲方', to: '乙方', what: 'camera' };
+
+import { projectionPolicy as s4Policy } from './visibilityMask';
+import { beforeEach as beforeS4 } from 'vitest';
+beforeS4(({ task }) => {
+  if (!/^\[[A-Z]\d*-\d+\]/.test(task.name)) return;
+  const prior = s4Policy.nextMode;
+  s4Policy.nextMode = 'enforced';
+  return () => {
+    s4Policy.nextMode = prior;
+  };
+});
+
+it('[W-01] 规划根本没有 events', () => {
+  expect(eventsRun(undefined)).toEqual(eventsRun([]));
+  expect(parseImagePlanWithRange('{"images":[],"changes":[]}', segments, 0, 6).images).toEqual([]);
+});
+
+it('[W-02] 非法 P、错误 q、超长字符串混合法行', () => {
+  expect(
+    eventsRun([
+      wear4,
+      { ...wear4, p: 'P99' },
+      { ...wear4, q: '并不存在' },
+      { ...wear4, value: 'a'.repeat(97) },
+    ]).events,
+  ).toHaveLength(1);
+});
+
+it('[W-03] wear 与 takeOff 使用角色别名', () => {
+  const r = eventsRun([wear4, { ...wear4, p: 'P2', op: 'takeOff', what: 'shoes' }]);
+  expect(r.delta?.states?.甲方.layers.footwear?.state).toBe('cleared');
+  expect(r.delta?.entries.甲方).toContain('blue shirt');
+});
+
+it('[W-04] handoff 与 break 指向同一单件', () => {
+  const r = eventsRun([hand4, { op: 'break', p: 'P2', what: 'camera' }]);
+  expect(readS4(r.tape, 'P1').props[0].owner).toBe('乙方');
+  expect(r.end.props).toMatchObject([{ status: 'broken' }]);
+});
+
+it('[W-05] condition 指定衣物或身体区域', () => {
+  const r = eventsRun([wear4, { op: 'condition', who: '小甲', p: 'P2', what: 'top', value: 'wet' }]);
+  expect(r.delta?.states?.甲方.layers.top?.conditions.wet).toBeTruthy();
+  expect(r.delta?.states?.甲方.layers.bottom).toBeUndefined();
+});
+
+it('[W-06] scene 与 world 切走再恢复', () => {
+  const r = eventsRun([
+    { op: 'world', p: 'P1', what: 'dream' },
+    { op: 'scene', p: 'P1', what: 'office' },
+    wear4,
+    { op: 'world', p: 'P2', what: 'main' },
+  ]);
+  expect(r.tape.points.map((p) => p.away)).toEqual([true, false]);
+  expect(r.delta?.entries.甲方).toBeUndefined();
+});
+
+it('[W-07] 同一物件冲突交付及自己给自己', () => {
+  expect(eventsRun([hand4, { ...hand4, to: '丙方' }, { ...hand4, to: '甲方' }]).end.props).toHaveLength(0);
+});
+
+it('[W-08] 规划声称已做但正文明确否定', () => {
+  expect(eventsRun([hand4], '甲方没有把相机交给乙方。').end.props).toHaveLength(0);
+});

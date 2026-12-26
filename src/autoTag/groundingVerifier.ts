@@ -1,10 +1,10 @@
-import {usableLine} from './wardrobeScene';
-import type { FloorEvidence } from './storyEvidence';
+import { usableLine } from './wardrobeScene';
+import { candidateAt, throughBeat, boundedFacts, type FloorEvidence } from './storyEvidence';
 import type { ChatMsg } from '@/api/client';
 import { prepareTargetText, type TargetSegment } from '@/autoTag/clean';
 import { isStoryMessage, type STMessage } from '@/st/context';
 import { selectGroundingGroup, type LintHint } from './storyConsistencyLint';
-import { tokenKey } from './visibilityMask';
+import { tokenKey, nextEnabled } from './visibilityMask';
 import { lintAndFixFrame, type ImageCharacterPrompt, type ImageInsertion } from '@/autoTag/protocol';
 import type { Orientation } from '@/backends/size';
 import { FORBIDDEN_SUBTAG, stripImageTags } from '@/st/imageTagRegex';
@@ -123,10 +123,19 @@ export function buildGroundingVerifyMessages(options: GroundingVerifyBuildOption
   const end = segments.findIndex(p => p.id === cutoff);
   if (end < 0) return [];
   const prefix = segments.slice(0, end + 1);
-  const evidence=options.tape?evidenceWindow(prefix,cutoff,options.tape):undefined;
-  const windowText = evidence?.text??buildGroundingWindow(prefix, cutoff);
-  const frameBlocks = images.flatMap((img, index) => {
-    if (img.position !== cutoff || options.allowedIndices && !options.allowedIndices.has(index)) return [];
+  const at = images.findIndex(
+    (img, i) => img.position === cutoff && (!options.allowedIndices || options.allowedIndices.has(i)),
+  );
+  const first = options.tape && at >= 0 ? candidateAt(options.tape, images[at]) : undefined;
+  const evidence = options.tape ? evidenceWindow(prefix, cutoff, options.tape, first?.beat) : undefined;
+  const windowText = evidence?.text ?? buildGroundingWindow(prefix, cutoff);
+  const included = new Set<number>();
+  const frameBlocks = images.flatMap((raw, index) => {
+    const safe = options.tape ? candidateAt(options.tape, raw) : undefined;
+    if (safe?.beat !== first?.beat) return [];
+    const img = safe?.image ?? raw;
+    if (img.position !== cutoff || (options.allowedIndices && !options.allowedIndices.has(index))) return [];
+    included.add(index);
     const candidate = {
       index,
       position: img.position,
@@ -164,14 +173,52 @@ export function buildGroundingVerifyMessages(options: GroundingVerifyBuildOption
   }
   if (options.handover?.trim()) userParts.push('【前楼场景交接】\n' + options.handover.trim().slice(-600));
   userParts.push('【截至 ' + cutoff + ' 的局部原文窗口】\n' + windowText);
-  const selected = hints.filter(h => h.position === cutoff && images[h.index]?.position === cutoff && (!options.allowedIndices||options.allowedIndices.has(h.index)));
-  const constraints=options.constraints?.filter(c=>images[c.index]?.position===cutoff && (!options.allowedIndices||options.allowedIndices.has(c.index))&&prefix.some(p=>p.id===c.proof));
-  let added=evidence?.addedBytes??0;
-  if(constraints?.length){
-    const facts=constraints.slice(0,6);
-    const line=()=> '核对方向、动作阶段与环境 '+JSON.stringify(facts);
-    while(facts.length&&bytes(line())+added>1440)facts.pop();
-    if(facts.length){userParts.push(line());added+=bytes(line())}
+  const selected = hints.filter(
+    (h) =>
+      included.has(h.index) &&
+      h.position === cutoff &&
+      images[h.index]?.position === cutoff &&
+      (!options.allowedIndices || options.allowedIndices.has(h.index)),
+  );
+  const constraints = options.constraints?.filter(
+    (c) =>
+      included.has(c.index) &&
+      images[c.index]?.position === cutoff &&
+      (!options.allowedIndices || options.allowedIndices.has(c.index)) &&
+      prefix.some((p) => p.id === c.proof),
+  );
+  let added = evidence?.addedBytes ?? 0;
+  if (constraints?.length) {
+    const facts = constraints.slice(0, 6);
+    const line = () => '核对方向、动作阶段与环境 ' + JSON.stringify(facts);
+    while (facts.length && bytes(line()) + added > 1440) facts.pop();
+    if (facts.length) {
+      userParts.push(line());
+      added += bytes(line());
+    }
+  }
+  if (nextEnabled() && options.tape && first) {
+    const p = options.tape.points[options.tape.index.get(cutoff)!];
+    const facts = (p?.edges ?? [])
+      .filter((e) => e.beat <= (first.beat ?? Infinity))
+      .map((e) => JSON.stringify({ from: e.who, to: e.to, action: e.verb, phase: e.phase, site: e.site }));
+    for (const c of first.image.characters)
+      if (/headpatted/i.test(c.nl + ' ' + c.tag))
+        facts.unshift(
+          '保留受事 ' +
+            c.name +
+            ' ' +
+            c.tag
+              .split(',')
+              .filter((t) => /hair/.test(t))
+              .slice(0, 2)
+              .join(','),
+        );
+    const block = boundedFacts(facts, Math.max(0, 1440 - added));
+    if (block) {
+      userParts.push(block);
+      added += bytes(block);
+    }
   }
   options.onEvidenceBytes?.(added);
   if (selected.length) userParts.push('【体检单 lintHints，仅供核对，以原文为准】\n' + JSON.stringify(selected.slice(0, 16)));
@@ -197,6 +244,12 @@ export function extractVerifierJson(raw: string): unknown {
     .trim();
   const fenced = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const body = (fenced ? fenced[1] : cleaned).trim();
+  if (nextEnabled()) {
+    if (fenced && fenced[0].trim() !== cleaned) return null;
+    if (/<\/?tool_call|<\/?function_call/i.test(body)) return null;
+    const envelope = body.match(/^<content>\s*([\s\S]*)\s*<\/content>$/i);
+    if (/[<>{}]/.test(body.slice(0, body.indexOf('{'))) && !envelope) return null;
+  }
   const start = body.indexOf('{');
   const end = body.lastIndexOf('}');
   if (start < 0 || end <= start) return null;
@@ -375,11 +428,18 @@ function excerpt(text: string, limit: number) {
   const chars = Array.from(text);
   return chars.slice(0, n).join('') + '…' + chars.slice(-n).join('');
 }
-export function evidenceWindow(segments: TargetSegment[], position: string, tape: FloorEvidence) {
+export function evidenceWindow(
+  segments: TargetSegment[],
+  position: string,
+  tape: FloorEvidence,
+  beat?: number,
+) {
   const end = segments.findIndex((p) => p.id === position);
   if (end < 0) return { text: '', addedBytes: 0, proof: [] as string[] };
   const byId = new Map(segments.slice(0, end + 1).map((s) => [s.id, s.text]));
   const prefix = tape.points.filter((p) => byId.has(p.id) && (p.usable || p.id === position));
+  const active = prefix.at(-1);
+  if (active && beat !== undefined) byId.set(active.id, throughBeat(active, beat));
   const recent = prefix.slice(-3);
   const extra = prefix.slice(0, -3).reverse();
   const chosen = new Set<string>();
@@ -387,7 +447,14 @@ export function evidenceWindow(segments: TargetSegment[], position: string, tape
     if (p && chosen.size < 5) chosen.add(p.id);
   };
   const last = prefix.at(-1);
-  const relevant = extra.filter((p) => p.world === last?.world && p.dayNumber === last.dayNumber);
+  const relevant = extra.filter(
+    (p) =>
+      p.world === last?.world && p.dayNumber === last.dayNumber && (!nextEnabled() || p.scope === last.scope),
+  );
+  if (nextEnabled() && last) {
+    for (const actor of last.subjects)
+      add(relevant.find((p) => p.subjects.includes(actor) && (p.change || p.links.length || p.props.length)));
+  }
   const places = relevant.filter((p) => p.placeAt === p.id);
   add(places[0]);
   add(relevant.find((p) => p.facts.some((f) => f.kind === 'look')));
@@ -398,11 +465,32 @@ export function evidenceWindow(segments: TargetSegment[], position: string, tape
   const citations = extra
     .filter((p) => chosen.has(p.id))
     .reverse()
-    .map((p) => excerpt(byId.get(p.id)!, 184) + ' ⟦' + p.id + '⟧');
+    .flatMap((p) => {
+      const text = proofExcerpt(byId.get(p.id)!);
+      if (!text) {
+        chosen.delete(p.id);
+        return [];
+      }
+      return [text + ' ⟦' + p.id + '⟧'];
+    });
   const near = recent.map((p) => excerpt(byId.get(p.id)!, p === last ? 2400 : 1080) + ' ⟦' + p.id + '⟧');
   return {
     text: [...citations, ...near].join('\n\n'),
     addedBytes: bytes(citations.join('\n\n')),
     proof: [...chosen],
   };
+}
+
+function proofExcerpt(text: string) {
+  if (nextEnabled() && bytes(text) > 184) {
+    const clause = text.split(/[，。；！？]/).find((s) => /穿着|换上|皮衣|换装|假发|脱下|摘下/.test(s));
+    if (clause) return bytes(clause) <= 184 ? clause : '';
+    return (
+      text
+        .split(/[。；！？]/)
+        .find((s) => bytes(s) <= 184 && /交给|握住|下雨|夜晚|坐[进上]车|离开|门外|教室|走廊|拿着/.test(s)) ??
+      ''
+    );
+  }
+  return excerpt(text, 184);
 }

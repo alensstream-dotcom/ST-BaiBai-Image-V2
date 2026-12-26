@@ -1,7 +1,7 @@
 import { validateComicLayout, type ComicLayout } from '@/backends/mossLayout';
 import { normalizeOrientation, type Orientation } from '@/backends/size';
 import type { TargetSegment } from '@/autoTag/clean';
-import { isColorTrait, tokenKey } from '@/autoTag/visibilityMask';
+import { nextEnabled, isColorTrait, tokenKey } from '@/autoTag/visibilityMask';
 import { isOtherWorld } from '@/autoTag/wardrobeScene';
 import { FORBIDDEN_SUBTAG, serializeImageTag } from '@/st/imageTagRegex';
 import {
@@ -11,6 +11,8 @@ import {
 } from '@/state/charTags';
 
 export interface ImageCharacterPrompt {
+  /** Local projection veto only. Not part of the image protocol or a takeOff event. */
+  suppressHistory?: readonly import('./wardrobeLayers').GarmentLayer[];
   name: string;
   tag: string;
   nl: string;
@@ -390,13 +392,22 @@ export function lintAndFixFrame(
     const isMale = ch.tags.some(t => /^boy$/i.test(t));
     return isMale && ch.tags.some(t => /^(back of head|profile)$/i.test(t));
   });
-  const observerOnScreen=chars.some(c=>/^(?:观察者|我|viewer|observer|pov character)$/i.test(c.name) &&
-    !isPartialObserverBlock(c.tags) || c.tags.some(t=>/^(?:visible viewer|observer in frame|viewer in frame)$/i.test(t))) ||
-    /\b(?:viewer|observer) (?:is )?(?:visible|in frame|on screen)|\bthird[ -]person\b/i.test(baseNl);
-  const outsideObserver = observerView(baseNl) && !observerOnScreen &&
-    !chars.some(c=>c.tags.some(t=>/^(?:mutual#|looking at each other|kissing each other)/i.test(t)));
-  if (hasMaleHeadVisible || observerOnScreen || (fullCharCount >= 2 && !outsideObserver)) {
-    baseTags = baseTags.filter(t => !/^pov$/i.test(t));
+  const observerOnScreen =
+    chars.some(
+      (c) =>
+        (/^(?:观察者|我|viewer|observer|pov character)$/i.test(c.name) && !isPartialObserverBlock(c.tags)) ||
+        c.tags.some((t) => /^(?:visible viewer|observer in frame|viewer in frame)$/i.test(t)),
+    ) || /\b(?:viewer|observer) (?:is )?(?:visible|in frame|on screen)|\bthird[ -]person\b/i.test(baseNl);
+  const outsideObserver =
+    observerView(baseNl) &&
+    !observerOnScreen &&
+    !chars.some((c) => c.tags.some((t) => /^(?:mutual#|looking at each other|kissing each other)/i.test(t)));
+  if (
+    (hasMaleHeadVisible && (!nextEnabled() || !outsideObserver)) ||
+    observerOnScreen ||
+    (fullCharCount >= 2 && !outsideObserver)
+  ) {
+    baseTags = baseTags.filter((t) => !/^pov$/i.test(t));
   }
 
   // 3. 保留 POV 时移除冲突外部视角词,并清理局部男块的全身/头部泄漏词

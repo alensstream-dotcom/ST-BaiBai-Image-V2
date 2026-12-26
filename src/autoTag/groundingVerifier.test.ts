@@ -484,3 +484,160 @@ it('[H16] 第一帧补丁若生效会导致下一帧人物错乱', () => {
   expect(r.images[1]).toEqual(a[1]);
   expect(a[0].characters[0].tag).toContain('red shirt');
 });
+
+import { newConflicts } from './frameDecision';
+import { extractVerifierJson } from './groundingVerifier';
+const splitFix = () => {
+  const raw = sample();
+  raw.characters[0].tag = 'boy, white shirt, clenched fist';
+  const corrected = review(
+    [{ ...raw, characters: [{ ...raw.characters[0], tag: raw.characters[0].tag + ', black blazer' }] }],
+    [
+      {
+        index: 0,
+        characters: [{ name: '林雪', tag: 'boy, white shirt, clenched fists' }],
+        nl: 'She clenches both fists.',
+      },
+    ],
+    '林雪穿着白衬衫。',
+  );
+  return corrected;
+};
+
+import { projectionPolicy as s4Policy } from './visibilityMask';
+import { beforeEach as beforeS4 } from 'vitest';
+beforeS4(({ task }) => {
+  if (!/^\[[A-Z]\d*-\d+\]/.test(task.name)) return;
+  const prior = s4Policy.nextMode;
+  s4Policy.nextMode = 'enforced';
+  return () => {
+    s4Policy.nextMode = prior;
+  };
+});
+
+it('[R-01] F16 去掉投影黑衣，改红套装', () => {
+  const raw = [sample()];
+  raw[0].characters[0].tag = 'girl, red leather jacket';
+  const shown = copyFrames(raw);
+  shown[0].characters[0].tag = 'girl, black jacket, black skirt';
+  const t = collectEvidence({ segments: parts('林雪穿了一身红皮衣。'), actors: ['林雪'] });
+  const f = vetFixes(
+    t,
+    raw,
+    shown,
+    JSON.stringify({ fixes: [{ index: 0, characters: [{ name: '林雪', tag: 'girl, red leather suit' }] }] }),
+    new Set([0]),
+  );
+  expect(f.images[0].characters[0].suppressHistory).toContain('bottom');
+  expect(f.images[0].characters[0].tag).not.toContain('black');
+});
+
+it('[R-02] 去衣有效但新 NL 依赖被拒手部动作', () => {
+  const r = splitFix();
+  expect(r.partial).toEqual([0]);
+  expect(r.images[0].characters[0].tag).not.toMatch(/blazer|fists/);
+  expect(r.images[0].nl).toBe('She waits.');
+});
+
+it('[R-03] 同一风险码同一帧从甲移到乙', () => {
+  const r = {
+    index: 0,
+    position: 'P1',
+    level: 2 as const,
+    code: 'CONTACT_MISSING' as const,
+    proof: 'P1',
+    actor: '甲',
+    weight: 95,
+  };
+  expect(newConflicts([r], [{ ...r, actor: '乙' }])).toHaveLength(1);
+});
+
+it('[R-04] F17 核验消去未来举手却将指定黑发受事缩成女孩', () => {
+  const f = sample('P1', 'morning', "The man pats the black-haired girl's head.");
+  f.characters = ['甲', '乙', '丙'].map((name) => ({ name, tag: 'girl', nl: '' }));
+  expect(
+    review([f], [{ index: 0, tag: 'night', nl: "At night he pats the girl's head." }], '夜晚。').appliedCount,
+  ).toBe(0);
+});
+
+it('[R-05] F15 两个相冲突同索引 JSON 与工具残片', () => {
+  for (const s of ['{"fixes":[]}{"fixes":[{}]}', '<tool_call>{"fixes":[]}</tool_call>'])
+    expect(extractVerifierJson(s)).toBeNull();
+});
+
+it('[R-06] 已知合法外围包裹且仅一个完整对象', () => {
+  expect(extractVerifierJson('<content>{"fixes":[]}</content>')).toEqual({ fixes: [] });
+  expect(review([sample()], [{ index: 0, tag: '<nl>x</nl>' }]).appliedCount).toBe(0);
+});
+
+it('[R-07] 小数、负数、非授权、重复索引', () => {
+  expect(
+    review(
+      [sample()],
+      [-1, 0.3, 2, 0, 0].map((index) => ({ ...fixShirt, index })),
+    ).appliedCount,
+  ).toBe(0);
+});
+
+it('[R-08] 漏角色、换名、调序、子标签注入', () => {
+  const f = sample();
+  f.characters.push({ name: '周文', tag: 'boy', nl: '' });
+  for (const chars of [
+    f.characters.slice(0, 1),
+    [...f.characters].reverse(),
+    f.characters.map((c) => ({ ...c, name: 'X' })),
+  ])
+    expect(
+      review(
+        [f, sample()],
+        [
+          { index: 0, characters: chars },
+          { ...fixShirt, index: 1 },
+        ],
+        '她站着。',
+        true,
+        [0, 1],
+      ).reasons.map((r) => r.index),
+    ).toEqual([1]);
+});
+
+it('[R-09] 修夜景并给一致合法 NL', () => {
+  const r = review(
+    [sample('P1', 'ink, morning, rim light')],
+    [{ index: 0, tag: 'rim light, night, ink', nl: 'At night.' }],
+    '夜晚。',
+  );
+  expect(r.images[0]).toMatchObject({ tag: 'ink, night, rim light', nl: 'At night.' });
+});
+
+it('[R-10] nlOn=false 或补丁无 NL', () => {
+  for (const flag of [false, true])
+    expect(review([sample()], [fixShirt], '她站着。', flag).images[0].nl).toBe(flag ? 'She waits.' : '');
+});
+
+it('[R-11] 后帧出现支持晚装的新证据', () => {
+  const parts4 = parts('林雪换上白衬衫。', '林雪换上蓝衬衫。');
+  const a = sample(),
+    b = sample('P2');
+  b.characters[0].tag = 'girl, blue shirt';
+  const r = review([a, b], [fixShirt]);
+  const p = previewFloor(
+    collectEvidence({ segments: parts4, actors: ['林雪'] }),
+    { images: r.images, changes: [] },
+    {
+      wardrobe: {
+        segments: parts4,
+        profiles: [],
+        history: { entries: [], continuing: false },
+        swipe: 0,
+        original: [a, b],
+      },
+    },
+  );
+  expect(p.delta?.entries.林雪).toContain('blue shirt');
+});
+
+it('[R-12] 同帧日夜两个相关字段相互依赖', () => {
+  const f = sample('P1', 'morning', 'Morning light.');
+  expect(review([f], [{ index: 0, tag: 'night, morning', nl: 'At night.' }], '夜晚。').images[0]).toEqual(f);
+});

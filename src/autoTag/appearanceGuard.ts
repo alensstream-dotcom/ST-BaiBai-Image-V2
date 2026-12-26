@@ -1,6 +1,6 @@
 import type { PositionedCharOp } from '@/autoTag/charAnchors';
 import type { ImageCharacterPrompt } from '@/autoTag/protocol';
-import { isColorTrait, tokenKey, visibilityMask } from '@/autoTag/visibilityMask';
+import { isColorTrait, tokenKey, visibilityMask, visibleRegion, nextEnabled } from '@/autoTag/visibilityMask';
 import { CharIdentityIndex } from '@/state/charIdentity';
 import type { CharTagAutoOp, CharTagEntry, CharTagField } from '@/state/charTags';
 import { FORBIDDEN_SUBTAG } from '@/st/imageTagRegex';
@@ -154,9 +154,34 @@ export function guardAppearance(base: string, tag: string, entry: CharTagEntry):
     const key = tokenKey(atom);
     if ((mask.face && faceMark.test(key)) || (mask.iris && eyeMark.test(key))) add.push(atom);
   }
+  if (nextEnabled()) {
+    const visible = tokenKey(base + ', ' + tag);
+    if (mask.body && /\b(?:full body|clear silhouette|visible build)\b/.test(visible))
+      add.push(
+        ...split(cleanProfileField('body', entry.fields.body)).filter((t) =>
+          /^(?:tall|short|petite|slim|slender|thin|athletic|muscular|toned|curvy|chubby|plump|broad shoulders)$/.test(
+            tokenKey(t),
+          ),
+        ),
+      );
+    if (
+      (mask.face || mask.body) &&
+      /exposed skin|bare arms|visible skin/.test(visible) &&
+      !/neon|colored light/.test(visible)
+    )
+      add.push(...split(cleanProfileField('skin', entry.fields.skin)));
+    for (const atom of split(cleanProfileField('extra', entry.fields.extra))) {
+      const region = tokenKey(atom).match(/ on ((?:left |right )?(?:arm|hand|neck|shoulder|back))$/)?.[1];
+      if (region && visibleRegion(base, tag, region)) add.push(atom);
+    }
+  }
   if (!add.length) return tag;
   const keep = original.filter(atom => {
     const key = tokenKey(atom);
+    if (nextEnabled() && !add.some((t) => tokenKey(t) === key)) {
+      for (const set of [/^(?:slim|slender|thin|muscular|curvy|chubby|plump)$/, /^(?:short|tall)$/, / skin$/])
+        if (set.test(key) && add.filter((t) => set.test(tokenKey(t))).length === 1) return false;
+    }
     if (iris && isColorTrait(key, 'eyes')) return key === tokenKey(iris);
     const parts = hairParts(key);
     if (!parts) return true;
@@ -192,4 +217,45 @@ export function bindFrameCharacters(
     characters[i].name = match.name;
     return entries.find(entry => entry.name === match.name);
   });
+}
+
+/** Unconfirmed first appearances remain branch-local and never promote themselves by repetition. */
+export function admitAppearance(
+  ops: PositionedCharOp[],
+  segments: readonly { sourceLine: number; text: string }[],
+  frames: readonly { sourceLine: number; tag?: string; characters: readonly { name: string }[] }[],
+  entries: readonly CharTagEntry[],
+) {
+  if (!nextEnabled()) return ops;
+  return ops
+    .filter(({ op, sourceLine }) => {
+      const text = segments.find((s) => s.sourceLine === sourceLine)?.text ?? '';
+      const visible = frames.some(
+        (f) =>
+          f.sourceLine >= sourceLine &&
+          (f.sourceLine === sourceLine || text.includes(op.name)) &&
+          (f.characters.some((c) => c.name === op.name) || split(f.tag ?? '').includes('@' + op.name)),
+      );
+      const remote =
+        /电话(?:中|里|那头|对面)|通话|只听|听说|提到|提起|短信|发来消息|语音|未到场|没来|不在场/.test(text);
+      if (op.kind === 'new') return !remote && (visible || /发色|头发|长发|短发|眼睛|瞳色|发梢/.test(text));
+      const entry = entries.find((e) => e.name === op.name);
+      if (remote || /假发|临时造型|发套|染发喷雾/.test(text)) return false;
+      if (entry && (entry.source === 'manual' || entry.fields[op.field as keyof typeof entry.fields]))
+        return (
+          /剪短|剪去|染成|永久|天生|本来就是|原本就是|留起|剃光|长出|发色变成/.test(text) ||
+          (!!entry.provisional && /头发|发色|瞳色|眼睛|长发|短发/.test(text))
+        );
+      return true;
+    })
+    .map(({ op, sourceLine }) => {
+      const text = segments.find((s) => s.sourceLine === sourceLine)?.text ?? '';
+      return {
+        sourceLine,
+        op:
+          op.kind === 'new' && op.source === 'ai' && !/发色|头发|长发|短发|瞳色|眼睛/.test(text)
+            ? { ...op, provisional: true as const }
+            : op,
+      };
+    });
 }

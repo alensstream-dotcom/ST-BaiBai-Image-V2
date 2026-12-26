@@ -902,3 +902,235 @@ it('换上全新连衣裙时自动让旧套装的贴身束腰马甲(corset vest)
   expect(outfitText(next)).not.toContain('corset vest');
   expect(outfitText(next)).toContain('light cream floral print sundress');
 });
+
+import { garmentLayer } from './wardrobeLayers';
+import { clothingSubjects } from './wardrobePlan';
+import { CharIdentityIndex } from '@/state/charIdentity';
+function assembleS4(
+  lines: string[],
+  tags: string[],
+  previous: string,
+  names = ['乙方', '甲方'],
+  samePoint = false,
+) {
+  const profiles = names.map((name) => ({ ...person, name, aliases: [] }));
+  const segments = prepareTargetText(lines.join('\n'), []).segments;
+  const plan = parseImagePlan(
+    JSON.stringify({
+      changes: [],
+      images: tags.map((t, i) => ({
+        position: segments[samePoint && i < 2 ? 0 : Math.min(i, segments.length - 1)].id,
+        tag: 'medium shot',
+        characters: [{ name: '乙方', tag: 'girl, ' + t }],
+      })),
+    }),
+    segments,
+    0,
+    8,
+  );
+  const head = aiMsg('旧场景', { [BBI_WARDROBE_EXTRA_KEY]: makeWardrobeFloorDelta({ 乙方: previous }, 0) });
+  const history = wardrobeHistory([head], 1, null, profiles);
+  const delta = reconcileWardrobe({ history, profiles, segments, plan, swipe: 0 });
+  return { tags: plan.images.map((i) => i.characters[0].tag), delta };
+}
+const redRun = (names?: string[]) =>
+  assembleS4(
+    ['甲方看向乙方换装的车，乙方穿了一身红色皮衣走下车。'],
+    ['red leather jacket, red leather pants'],
+    'black sequined jacket, black skirt',
+    names,
+  );
+
+import { projectionPolicy as s4Policy } from './visibilityMask';
+import { beforeEach as beforeS4 } from 'vitest';
+beforeS4(({ task }) => {
+  if (!/^\[[A-Z]\d*-\d+\]/.test(task.name)) return;
+  const prior = s4Policy.nextMode;
+  s4Policy.nextMode = 'enforced';
+  return () => {
+    s4Policy.nextMode = prior;
+  };
+});
+
+it('[C1-01] 全身旧裙袜鞋内层 → 上身只写 white blouse', () => {
+  const r = runPlan(
+    [saved('blue skirt, black socks, brown shoes, white underwear')],
+    '林雪站着。',
+    ['white blouse'],
+    undefined,
+    undefined,
+    'upper body',
+  );
+  expect(r.tags[0]).not.toMatch(/skirt|socks|shoes|underwear/);
+  for (const l of ['bottom', 'legwear', 'footwear', 'innerwear'] as const)
+    expect(r.entry.state.layers[l]?.state).toBe('set');
+});
+
+it('[C1-02] 全身旧套 → 仅脸 → 全身', () => {
+  const r = runPlan(
+    [saved('blue skirt, black socks, brown shoes')],
+    '林雪抬头。',
+    ['smile'],
+    undefined,
+    undefined,
+    'portrait',
+  );
+  expect(r.tags[0]).not.toMatch(/skirt|socks/);
+  expect(runPlan([saved(r.entry.outfit)], '她站着。', ['standing']).tags[0]).toContain('brown shoes');
+});
+
+it('[C1-03] 脚部特写模型猜全套新衣', () => {
+  const r = runPlan(
+    [saved('green blouse')],
+    '她停下。',
+    ['new red shirt'],
+    undefined,
+    undefined,
+    'foot focus',
+  );
+  expect(r.entry.outfit).toContain('green blouse');
+});
+
+it('[C1-04] 同 P 兄弟一张脸一张全身。再换成 collared 与 linen 两个白长袖候选，两种顺序', () => {
+  for (const pair of [
+    ['white collared long-sleeve shirt', 'white linen long-sleeve shirt'],
+    ['smile', 'white long-sleeve shirt'],
+  ]) {
+    const run = (p: string[]) =>
+      assembleS4(['乙方穿着一件长袖白衬衫。', '她站着。'], [...p, 'standing'], '', ['乙方'], true);
+    const a = run(pair),
+      b = run([...pair].reverse());
+    expect(a.delta).toEqual(b.delta);
+    expect(a.tags[2]).not.toMatch(/linen|collared/);
+    expect(a.tags[2]).toContain('white long-sleeve shirt');
+  }
+});
+
+it('[C1-05] 旧衣饰有两件，摘掉帽子', () => {
+  const r = runPlan([saved('blue hat, gold necklace')], '林雪摘下帽子。', []);
+  expect(r.entry.outfit).toContain('necklace');
+  expect(r.entry.outfit).not.toContain('hat');
+});
+
+it('[C1-06] 特写内有明确正文脱鞋', () => {
+  const r = runPlan([saved('brown shoes')], '林雪脱下鞋。', ['smiling'], undefined, undefined, 'portrait');
+  expect(r.entry.state.layers.footwear?.state).toBe('cleared');
+  expect(r.tags[0]).not.toContain('shoes');
+});
+
+it('[C2-01] F16 甲看乙换装的车，乙穿一身红色皮衣下车', () => {
+  const r = redRun();
+  expect(r.tags[0]).toContain('red leather');
+  expect(r.delta?.entries.乙方).not.toMatch(/black|skirt/);
+  expect(r.delta?.entries.甲方).toBeUndefined();
+});
+
+it('[C2-02] 增删纯旁观者档案，不改任何帧', () => {
+  expect(redRun(['乙方'])).toEqual(redRun(['甲方', '乙方']));
+});
+
+it('[C2-03] F15 三人去换装，甲问第四人为何不换', () => {
+  const names = ['甲方', '乙方', '丙方', '丁方'];
+  const m = clothingSubjects(
+    '甲方乙方丙方上车去换装，丁方怎么不去换装',
+    names,
+    new CharIdentityIndex(names.map((name) => ({ name }))),
+  );
+  expect([...m.keys()].sort()).toEqual(names.slice(0, 3).sort());
+});
+
+it('[C2-04] F15 P141 登场有新衣，拍摄戏服', () => {
+  const r = assembleS4(
+    ['甲方乙方上车去换装。', '乙方登场。'],
+    ['standing', 'black skinny jeans'],
+    'denim shorts',
+  );
+  expect(r.tags[0]).not.toContain('denim');
+  expect(r.tags[1]).toContain('black skinny jeans');
+});
+
+it('[C2-05] 同场无证据白衬衣忽变红衬衣', () => {
+  expect(runPlan([saved('white shirt')], '林雪停下。', ['ink, red shirt, rim light']).tags[0]).toBe(
+    'girl, ink, rim light, white shirt',
+  );
+});
+
+it('[C2-06] 上衣+下装 → 连衣裙 → 新上下装', () => {
+  const d = mergeWardrobe(parseOutfit('shirt, pants'), parseOutfit('red dress'));
+  expect(d.layers.top?.state).toBe('cleared');
+  expect(mergeWardrobe(d, parseOutfit('blue shirt, black pants')).layers.dress?.state).toBe('cleared');
+});
+
+it('[C2-07] uniform、dress shirt、dress pants、waistcoat', () => {
+  expect(['dress shirt', 'dress pants', 'waistcoat'].map(garmentLayer)).toEqual(['top', 'bottom', 'outer']);
+  expect(mergeWardrobe(parseOutfit('blue skirt'), parseOutfit('uniform')).layers.bottom?.state).toBe('set');
+});
+
+it('[C2-08] 雨衣破损、拉链敞开、袖卷起', () => {
+  for (const t of ['torn coat', 'open coat', 'rolled-up sleeves']) {
+    const r = runPlan([saved('black coat')], '她停下。', [t]);
+    expect(r.tags[0]).toContain(t);
+    if (t.includes('coat')) expect(r.tags[0]).not.toContain('black coat');
+  }
+});
+
+it('[C2-09] 裙摆掀起或裤子拉低', () => {
+  for (const t of ['skirt lifted', 'pants pulled down'])
+    expect(runPlan([saved('blue skirt')], '她停下。', [t]).tags[0]).not.toContain('blue skirt');
+});
+
+it('[C2-10] 脱外套拿在手上再穿回', () => {
+  const r = runPlan([saved('black coat')], '林雪脱下外套。', ['holding coat']);
+  expect(r.entry.state.layers.outer?.state).toBe('cleared');
+  expect(
+    runPlan([saved('black coat')], '林雪脱下外套。\n林雪穿回外套。', ['holding coat', 'black coat']).entry
+      .state.layers.outer?.state,
+  ).toBe('set');
+});
+
+it('[C2-11] F18 白袖可见，旧西装无在场证据', () => {
+  const r = assembleS4(['乙方穿着长袖白衬衫。'], ['white long-sleeve shirt'], 'charcoal blazer');
+  expect(r.tags[0]).not.toContain('blazer');
+  expect(r.delta?.states?.乙方.layers.outer?.state).toBe('stale');
+});
+
+it('[C2-12] 正文明确敞开西装露白衬衫', () => {
+  const r = assembleS4(
+    ['乙方穿着敞开的西装露出长袖白衬衫。'],
+    ['open blazer, white long-sleeve shirt'],
+    'charcoal blazer',
+  );
+  expect(r.tags[0]).toContain('open blazer');
+});
+
+it('[C3-01] 昨天睡衣湿透，次日办公室', () => {
+  expect(runPlan([saved('wet pajamas')], '第二天她走进办公室。', []).entry.state.layers.dress?.state).toBe(
+    'stale',
+  );
+});
+
+it('[C3-02] 同一晚卧室走到客厅', () => {
+  expect(runPlan([saved('blue dress')], '她从卧室走到客厅。', ['standing']).tags[0]).toContain('blue dress');
+});
+
+it('[C3-03] 跨日明确仍是同一件外套', () => {
+  expect(runPlan([saved('red coat')], '次日她仍穿同一件外套。', ['standing']).tags[0]).toContain('red coat');
+});
+
+it('[C3-04] 旧照里红裙，现实白衣，摘要只写红裙', () => {
+  expect(runPlan([saved('white shirt')], '旧照里她穿红裙。', ['red dress'], 'red dress').entry.outfit).toBe(
+    'white shirt',
+  );
+});
+
+it('[C3-05] 梦中脱鞋后醒来', () => {
+  expect(
+    runPlan([saved('black shoes')], '她梦见自己脱下鞋。\n她醒来。', ['no shoes', 'standing']).entry.outfit,
+  ).toBe('black shoes');
+});
+
+it('[C3-06] F19 最后一图 P31，P105 过了一周', () => {
+  const r = runPlan([saved('white pajamas')], '她坐着。\n一个多星期过去了。', ['smile']);
+  expect(r.delta?.reset).toBe('day');
+  expect(r.entry.outfit).not.toContain('pajamas');
+});

@@ -274,3 +274,213 @@ it('[L17] F13 P48 手位美化与 P118 施力冲突并存', () => {
     path: 'L2',
   });
 });
+
+import { contactVisible } from './storyConsistencyLint';
+const s4Risks = (story: string, tag: string, tags = ['girl'], nl = '') =>
+  riskScan(story, [frame('P' + story.split('\n').length, tag, tags, nl)]);
+const s4Codes = (...args: Parameters<typeof s4Risks>) => s4Risks(...args).map((x) => x.code);
+const s4View = (names: string[], nl = 'First-person view of a group.') =>
+  lintAndFixFrame(
+    'pov, medium shot',
+    nl,
+    names.map((name) => ({ name, tag: name === '周文' ? 'boy, profile' : 'girl, standing', nl: '' })),
+    'portrait',
+  ).tag;
+
+import { projectionPolicy as s4Policy } from './visibilityMask';
+import { beforeEach as beforeS4 } from 'vitest';
+beforeS4(({ task }) => {
+  if (!/^\[[A-Z]\d*-\d+\]/.test(task.name)) return;
+  const prior = s4Policy.nextMode;
+  s4Policy.nextMode = 'enforced';
+  return () => {
+    s4Policy.nextMode = prior;
+  };
+});
+
+it('[S1-01] 深夜灯下候选 morning sunlight', () => {
+  expect(s4Codes('深夜，她开灯。', 'morning sunlight, warm lamp')).toContain('SCENE_CONFLICT');
+});
+
+it('[S1-02] 雷电一闪照亮夜间帐篷', () => {
+  expect(s4Codes('夜晚，闪电照亮帐篷。', 'night, lightning, bright flash')).not.toContain('SCENE_CONFLICT');
+});
+
+it('[S1-03] 雨中候选 sunny clear sky', () => {
+  expect(s4Codes('下雨了。', 'sunny, clear sky')).toContain('SCENE_CONFLICT');
+  expect(s4Codes('下雨了。\n照片里她站着。', 'sunny')).not.toContain('SCENE_CONFLICT');
+});
+
+it('[S1-04] 早餐窗外似夜但无明示时刻', () => {
+  expect(s4Risks('她吃早餐。', 'night')).toContainEqual(
+    expect.objectContaining({ code: 'SOFT_LIGHT', level: 1 }),
+  );
+});
+
+it('[S1-05] 同一木桌突然成玻璃桌，无过场', () => {
+  expect(s4Codes('她坐在木质桌前。\n她喝水。', 'glass table')).toContain('MATERIAL_CONFLICT');
+  expect(s4Codes('木质桌。\n她换桌。', 'glass table')).not.toContain('MATERIAL_CONFLICT');
+});
+
+it('[S1-06] 雨后霓虹湿路 wet reflections', () => {
+  expect(codes(frame('P1', 'wet reflections, neon', ['girl']))).not.toContain('NO_MIRROR');
+});
+
+it('[S2-01] 站门外正要进入却画成卧室内', () => {
+  expect(s4Codes('她在门外，正要进入。', 'indoors, bedroom')).toContain('SCENE_CONFLICT');
+});
+
+it('[S2-02] 走廊一帧错画卧室，后一帧仍走廊', () => {
+  const r = riskScan('她在走廊。\n她等着。', [
+    frame('P1', 'bedroom', ['girl']),
+    frame('P2', 'corridor', ['girl']),
+  ]);
+  expect(r.filter((x) => x.code === 'SCENE_CONFLICT').map((x) => x.index)).toEqual([0]);
+});
+
+it('[S2-03] F2 窗外看车里', () => {
+  const t = collectEvidence({ segments: prepareTargetText('他透过车窗看向车里。', []).segments });
+  expect(t.points[0]).toMatchObject({ camera: 'outsideVehicle', place: 'vehicle' });
+});
+
+it('[S2-04] F18 P126 已上车 P128 接电话', () => {
+  expect(s4Codes('她坐上车。\n她靠在车里。', 'car interior')).not.toContain('SCENE_CONFLICT');
+  expect(s4Codes('她坐上车。\n她靠在车里。', 'bedroom')).toContain('SCENE_CONFLICT');
+});
+
+it('[S2-05] 先前教室，当前已离校，补丁加教室', () => {
+  expect(s4Codes('她在教室。\n她离校。', 'classroom')).toContain('SCENE_CONFLICT');
+});
+
+it('[S2-06] 桌边面窗，两人隔桌', () => {
+  expect(
+    s4Codes('室内，桌边两人面窗而坐。', 'indoors, window, street outside', ['girl', 'boy']),
+  ).not.toContain('SPACE_JUMP');
+});
+
+it('[S3-01] 1girl 1boy 两个女性完整块', () => {
+  expect(codes(frame('P1', '1girl, 1boy', ['girl', 'girl']))).toContain('CAST_GENDER');
+});
+
+it('[S3-02] 第一视点观察两名或三名完整对象', () => {
+  for (const n of [2, 3]) expect(s4View(['甲', '乙', '丙'].slice(0, n))).toContain('pov');
+});
+
+it('[S3-03] 观察者已完整入画参与互动', () => {
+  expect(s4View(['观察者', '乙'], 'First-person view, observer in frame.')).not.toContain('pov');
+});
+
+it('[S3-04] 画外观察者与旁人侧脸', () => {
+  expect(s4View(['林雪', '周文'])).toContain('pov');
+});
+
+it('[S3-05] F14 P69 一位具名歌手与群体背景', () => {
+  expect(codes(frame('P1', '1girl, idol group background', ['girl']))).not.toContain('CAST_COUNT');
+});
+
+it('[S3-06] 电话中提及者未到场', () => {
+  expect(s4Codes('电话那头是周文。', '1boy, 1girl', ['girl', 'boy'])).toContain('REMOTE_ACTOR');
+  expect(s4Codes('林雪周文并肩合影。', '1girl')).toContain('CAST_COUNT');
+});
+
+it('[S3-07] 普通车窗玻璃和无镜自我分身', () => {
+  expect(codes(frame('P1', 'window glass, human reflection', ['girl']))).toContain('NO_MIRROR');
+});
+
+it('[S3-08] 真实镜面映照同一人', () => {
+  expect(codes(frame('P1', '1girl, mirror, reflection', ['girl']))).toEqual([]);
+});
+
+it('[S8-01] 甲强忍泪水乙微笑', () => {
+  expect(s4Codes('林雪强忍泪水，周文微笑。', '2people', ['girl, tearful', 'boy, smile'])).not.toContain(
+    'EMOTION_CONFLICT',
+  );
+});
+
+it('[S8-02] 冷战双方候选通用开心笑', () => {
+  expect(s4Codes('他们还在冷战。', '1girl', ['girl, happy smile'])).toContain('EMOTION_CONFLICT');
+});
+
+it('[S8-03] 恐惧却强挤笑容', () => {
+  expect(s4Codes('林雪害怕却强挤笑容。', '1girl', ['girl, forced smile'])).not.toContain('EMOTION_CONFLICT');
+});
+
+it('[S8-04] F9 讽刺冷笑', () => {
+  expect(s4Codes('林雪冷笑。', '1girl', ['girl, smirk'])).not.toContain('EMOTION_CONFLICT');
+  expect(s4Codes('林雪冷笑。', '1girl', ['girl, happy grin'])).toContain('EMOTION_CONFLICT');
+});
+
+it('[S8-05] F6 先发怔后笑', () => {
+  const t = collectEvidence({
+    actors: ['林雪'],
+    segments: prepareTargetText('林雪发怔，随后笑了。', []).segments,
+  });
+  expect(t.points[0].emotions?.map((e) => [e.beat, e.cue])).toEqual([
+    [0, '发怔'],
+    [1, '笑了'],
+  ]);
+});
+
+it('[S8-06] F18 坚定回瞪', () => {
+  expect(s4Risks('林雪坚定反瞪周文。', '1girl', ['girl, expressionless'])).toContainEqual(
+    expect.objectContaining({ actor: '林雪', code: 'EMOTION_CONFLICT' }),
+  );
+});
+
+it('[S12-01] 肩扛已完成且躯干肩都清楚，计划只写站在旁边', () => {
+  expect(s4Risks('周文把林雪扛在肩上。', 'standing, full body', ['girl', 'boy'])).toContainEqual(
+    expect.objectContaining({ code: 'CONTACT_MISSING', level: 2, actor: '周文' }),
+  );
+});
+
+it('[S12-02] 正要扛起人', () => {
+  expect(s4Codes('周文正要把林雪扛起。', 'standing', ['girl', 'boy'])).not.toContain('CONTACT_MISSING');
+});
+
+it('[S12-03] 背负与横抱', () => {
+  for (const [verb, signal] of [
+    ['背起', 'piggyback'],
+    ['横抱', 'bridal carry'],
+  ]) {
+    expect(s4Codes('周文' + verb + '林雪。', 'standing', ['girl', 'boy'])).not.toContain('CONTACT_MISSING');
+    expect(s4Codes('周文' + verb + '林雪。', 'standing, full body', ['girl', 'boy'])).toContain(
+      'CONTACT_MISSING',
+    );
+    expect(s4Codes('周文' + verb + '林雪。', 'full body, ' + signal, ['girl', 'boy'])).not.toContain(
+      'CONTACT_MISSING',
+    );
+  }
+});
+
+it('[S12-04] 搀扶站立', () => {
+  expect(s4Codes('周文搀扶林雪。', 'feet on ground', ['girl', 'boy'])).not.toContain('CONTACT_MISSING');
+  expect(s4Codes('周文搀扶林雪。', 'full body, feet on ground', ['girl', 'boy, supporting'])).not.toContain(
+    'CONTACT_MISSING',
+  );
+  expect(s4Codes('周文搀扶林雪。', 'full body, standing apart', ['girl', 'boy'])).toContain(
+    'CONTACT_MISSING',
+  );
+});
+
+it('[S12-05] F17 POV 喂苹果', () => {
+  expect(s4Codes('林雪把苹果塞进周文嘴里。', 'pov, fork on plate')).toContain('CONTACT_MISSING');
+  expect(s4Codes('林雪把苹果塞进周文嘴里。', 'pov, fork toward viewer')).not.toContain('CONTACT_MISSING');
+});
+
+it('[S12-06] F12 局部手挑下巴', () => {
+  expect(s4Codes('周文手挑起林雪的下巴。', 'pov, hand under chin')).not.toContain('CONTACT_MISSING');
+});
+
+it('[S12-07] 主体肩被遮挡或画外', () => {
+  expect(contactVisible('shoulder occluded')).toBe(false);
+  expect(s4Codes('周文把林雪扛在肩上。', 'shoulder occluded')).not.toContain('CONTACT_MISSING');
+});
+
+it('[S12-08] 同一物体被两个人同时声称独占支撑', () => {
+  expect(s4Codes('林雪独自抬着箱子。', 'full body', ['girl, carrying box', 'boy, carrying box'])).toContain(
+    'HAND_BUSY',
+  );
+  expect(
+    s4Codes('林雪和周文合力抬着箱子。', 'full body', ['girl, carrying box', 'boy, carrying box']),
+  ).not.toContain('HAND_BUSY');
+});

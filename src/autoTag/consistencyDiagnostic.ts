@@ -30,13 +30,23 @@ export function traceDecision(report: ConsistencyDiagnostic, stage: Stage, code:
     actorIndex: detail?.actorIndex, proof:detail?.proof?.filter(valid).slice(0,5)});
 }
 export interface ConsistencyDiagnostic {
+  projection?: { changed: number; partial: number; blocked: number; pixel: 'unchecked' };
   runId?: number;
   trace?: Trace[];
   overflow?: Partial<Record<Stage, number>>;
   cutoff?: string;
   elapsedMs?: number;
-  addedBytes?:number;
-  risks?:Array<{index:number;position:string;code:import('./storyConsistencyLint').RiskCode;proof:string;resolved:boolean}>;
+  addedBytes?: number;
+  risks?: Array<{
+    index: number;
+    position: string;
+    code: import('./storyConsistencyLint').RiskCode;
+    proof: string;
+    resolved: boolean;
+    origin?: 'draft' | 'projection';
+    beat?: number;
+    actorIndex?: number;
+  }>;
   floor: number;
   mode: 'auto' | 'manual' | 'replace' | 'focus' | 'slot';
   saved: boolean;

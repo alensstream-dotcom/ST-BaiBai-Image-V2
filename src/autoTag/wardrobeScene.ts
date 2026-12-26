@@ -1,3 +1,4 @@
+import { nextEnabled } from './visibilityMask';
 import type { TargetSegment } from './clean';
 import type { ImageInsertion, StoryEvent } from './protocol';
 import { outfitText, type WardrobeState } from './wardrobeLayers';
@@ -84,6 +85,9 @@ function worldCue(text: string, event?: StoryEvent): StoryWorld | undefined {
     return 'imagined';
 }
 export interface ScenePoint {
+  beats?: StoryBeat[];
+  scope?: string;
+  parent?: StoryWorld;
   world: StoryWorld;
   narrative: string;
   keepOutfit: boolean;
@@ -105,6 +109,8 @@ export function wardrobeScene(
 ) {
   let carry: StoryWorld = initialAway ? (initialWorld ?? 'dream') : 'main';
   const points: ScenePoint[] = [];
+  const stack: StoryWorld[] = [];
+  let epoch = 0;
   const buckets = new Map<string, StoryEvent[]>();
   for (const event of events) {
     const bucket = buckets.get(event.p) ?? [];
@@ -114,7 +120,22 @@ export function wardrobeScene(
   for (const { text, id, sourceLine } of segments) {
     const narrative = factualText(text);
     const here = (buckets.get(id) ?? []).filter((e) => !pending.test(text) || (!!e.q && narrative.includes(e.q)));
-    const cue = worldCue(narrative, here.filter((e) => e.op === 'world').at(-1));
+    let cue = worldCue(narrative, here.filter((e) => e.op === 'world').at(-1));
+    const parent = carry;
+    if (nextEnabled()) {
+      if (/脑子里.{0,5}浮现|脑海.{0,5}闪过/.test(narrative)) cue = 'imagined';
+      if (/^(?:电视|屏幕|手机画面)(?:上|里|中|显示)|(?:照片|旧照)中(?:自己|她|他)/.test(narrative))
+        cue = 'photo';
+      if (/做梦也|做梦都|想起昨晚/.test(text)) cue = undefined;
+      if (cue === 'main') {
+        if (/回到现实|醒来/.test(narrative)) stack.length = 0;
+        else cue = stack.pop() ?? 'main';
+      } else if ((cue === 'dream' || cue === 'memory') && carry !== cue) {
+        if (stack.length >= 4) cue = 'uncertain';
+        else stack.push(carry);
+      }
+      if (cue && cue !== carry) epoch++;
+    }
     if (cue === 'main' || cue === 'dream' || cue === 'memory') carry = cue;
     const world = cue ?? carry;
     const active = world === 'main';
@@ -126,16 +147,22 @@ export function wardrobeScene(
     const keepOutfit = sameOutfit.test(text);
     const clothes =
       /外[套衣]|上衣|短袖|长袖|裙|裤|衬[衫衣]|衣服|毛衣|风衣|夹克|制服|袜|鞋|靴|帽子|围巾|手套|耳环|项链|领带|眼镜|袖子|浴袍|礼服|内衣|大衣|背心|T恤|西装|开衫|卫衣|睡衣|一套|换衣|换装/i;
-    const wearing = narrative
-      .split('，')
-      .some(
-        (clause) =>
-          clothes.test(clause) &&
-          /换[上了下成好回掉衣装]|穿[上着了回好衣]|脱[掉了下去]|戴[着上好]|摘[掉下]|取下|披上|身穿|一件|卷起|解开|系上|拉下/.test(
-            clause,
-          ),
-      );
+    const wearing =
+      (nextEnabled() &&
+        /(?:穿了?|换上|身穿).{0,10}皮衣|去换装|换好了衣服|穿回.{0,5}外套|一件紧身短袖/.test(narrative)) ||
+      narrative
+        .split('，')
+        .some(
+          (clause) =>
+            clothes.test(clause) &&
+            /换[上了下成好回掉衣装]|穿[上着了回好衣]|脱[掉了下去]|戴[着上好]|摘[掉下]|取下|披上|身穿|一件|卷起|解开|系上|拉下/.test(
+              clause,
+            ),
+        );
     points.push({
+      ...(nextEnabled()
+        ? { beats: storyBeats(text), scope: active ? 'main' : world + '-' + epoch, parent }
+        : {}),
       line: sourceLine,
       text,
       narrative,
@@ -168,4 +195,21 @@ export function invalidates(point: Pick<ScenePoint, 'day' | 'publicScene'>, s: W
   return (
     !('keepOutfit' in point && point.keepOutfit) && (point.day || (point.publicScene && incompatibleOutfit(s)))
   );
+}
+
+export type StoryBeat = { text: string; end: number; phase: 'actual' | 'pending' | 'reported' | 'negated' };
+export function storyBeats(text: string): StoryBeat[] {
+  const out: StoryBeat[] = [];
+  for (const m of text.matchAll(/[“「『"][^”」』"]*[”」』"]|[^，。！？；,;!“「『"]+[，。！？；,;!]?/gu)) {
+    const phrase = m[0];
+    const phase = /^[“「『"]/.test(phrase)
+      ? 'reported'
+      : /拒绝|没有|并未|不曾/.test(phrase)
+        ? 'negated'
+        : pending.test(phrase)
+          ? 'pending'
+          : 'actual';
+    out.push({ text: phrase, phase, end: m.index + phrase.length });
+  }
+  return out;
 }

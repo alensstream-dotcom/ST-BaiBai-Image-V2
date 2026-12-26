@@ -1,5 +1,6 @@
 import { CharIdentityIndex, nameKey } from '@/state/charIdentity';
 import { safeProfile, withTemporaryHair } from './appearanceGuard';
+import { nextEnabled } from './visibilityMask';
 import { pending } from './wardrobeScene';
 import type { TargetSegment } from './clean';
 import type { StoryEvent } from './protocol';
@@ -20,6 +21,13 @@ export interface Point extends ScenePoint {
   props: readonly PropFact[];
   subjects: readonly string[];
   links: readonly Link[];
+  edges?: ActionEdge[];
+  ambiguous?: boolean;
+  remote?: string[];
+  camera?: string;
+  room?: string;
+  materialOf?: string;
+  emotions?: { who: string; cue: string; beat: number }[];
   motion?: { verb: string; phase: 'pending' | 'done' | 'ended' };
 }
 export interface FloorEvidence {
@@ -37,6 +45,7 @@ export interface EvidenceInput {
   initialWorld?: 'dream' | 'memory';
   profiles?: readonly CharTagEntry[];
   actors?: readonly string[];
+  introduced?: ReadonlyMap<string, number>;
   opening?: CarryData;
 }
 export function profilesAt(
@@ -92,6 +101,7 @@ export function collectEvidence(input: EvidenceInput): FloorEvidence {
     [...unique].filter(([k]) => !conflicts.has(k)).map(([, e]) => e),
     input.initialWorld,
   );
+  let room: string | undefined, materialOf: string | undefined;
   let previousSubject = '';
   const index = new Map<string, number>();
   let dayNumber = 0;
@@ -125,15 +135,33 @@ export function collectEvidence(input: EvidenceInput): FloorEvidence {
     else if (/放晴|晴天/.test(t)) current.weather = 'sun';
     else if (/下雪|雪中/.test(t)) current.weather = 'snow';
     const m = t.match(/木质|大理石|玻璃|砖墙|木地板/);
+    if (nextEnabled() && !point.away) {
+      if (point.day || /换桌|换了桌|换到|离开|下车|走出|走进|坐上车/.test(t)) {
+        room = materialOf = undefined;
+        delete current.material;
+      }
+      const physical = t.replace(/(?:尚未|没|不曾|未|正要)进门/g, '门外');
+      room = physical.match(/教室|卧室|走廊|客厅|走道|车内|车里|车后座|桌边|门外/)?.[0] ?? room;
+      if (m) materialOf = t.match(/桌|椅|墙|地板|窗/)?.[0];
+    }
     if (m) current.material = m[0];
     const subjects: string[] = [];
     const mentions: { at: number; name: string }[] = [];
     let rest = nameKey(t);
     for (const word of spellings) {
-      const at = rest.indexOf(word);
+      if (nextEnabled() && (input.introduced?.get(word) ?? -1) > point.line) continue;
+      const at =
+        nextEnabled() && /^[a-z0-9 ]+$/.test(word)
+          ? rest.search(new RegExp('(?<![a-z0-9])' + word + '(?![a-z0-9])'))
+          : rest.indexOf(word);
       if (at < 0) continue;
       const name = canonical(word);
-      if (name) mentions.push({ at, name });
+      if (name) {
+        mentions.push({ at, name });
+        if (nextEnabled())
+          for (let n = rest.indexOf(word, at + word.length); n >= 0; n = rest.indexOf(word, n + word.length))
+            mentions.push({ at: n, name });
+      }
       rest = rest.replaceAll(word, ' '.repeat(word.length));
     }
     mentions.sort((a, b) => a.at - b.at);
@@ -144,24 +172,57 @@ export function collectEvidence(input: EvidenceInput): FloorEvidence {
     const facts: ActorFact[] = [],
       props: PropFact[] = [],
       links: Link[] = [];
-    const action = t.match(/递出|挡住|攥住|握紧|握住|抓住|拉住|拦住|递给|交给|扶住|抢回|塞进|递过|放下|打碎|摔碎/);
-    if (subjects.length >= 2 && action) links.push({ who: subjects[0], target: subjects[1], verb: action[0] });
+    const action = t.match(
+      /递出|挡住|攥住|握紧|握住|抓住|拉住|拦住|递给|交给|扶住|抢回|塞进|递过|放下|打碎|摔碎/,
+    );
+    const resolvedMentions = mentions.map((r) => ({
+      ...r,
+      word: spellings.find((s) => nameKey(t).startsWith(s, r.at)) ?? r.name,
+    }));
+    const relations = nextEnabled() ? relationsFor(point, subjects, resolvedMentions) : undefined;
+    if (relations) {
+      for (const e of relations.edges)
+        if (
+          e.to &&
+          e.who !== e.to &&
+          e.kind === 'act' &&
+          e.phase !== 'intent' &&
+          e.phase !== 'failed' &&
+          e.phase !== 'release'
+        )
+          links.push({ who: e.who, target: e.to, verb: e.verb });
+    } else if (subjects.length >= 2 && action)
+      links.push({ who: subjects[0], target: subjects[1], verb: action[0] });
     if (!point.away) {
       for (const [j, who] of subjects.entries()) {
-        const part = mentions.length > 1 ? nameKey(t).slice(mentions[j].at, mentions[j + 1]?.at) : t;
+        const part =
+          nextEnabled() && mentions.length > 1
+            ? mentions
+                .flatMap((r, k) => (r.name === who ? [nameKey(t).slice(r.at, mentions[k + 1]?.at)] : []))
+                .join('，')
+            : mentions.length > 1
+              ? nameKey(t).slice(mentions[j].at, mentions[j + 1]?.at)
+              : t;
         const color = part.match(/(深蓝|金黄|黑|金|黄|红|蓝|绿|粉|白)色?(?:头发|发|毛|假发)/);
         if (color && /造型|拍摄|假发|剧组|MV|扮演|临时/i.test(point.text) && !/好像|仿佛|可能|大概/.test(part)) {
           facts.push({ kind: 'look', p: id, who, value: hairColors[color[1]] + ' hair' });
         }
         if (
           /摘下假发|卸(?:下|掉|除|了)?(?:了)?(?:造型|妆)|恢复(?:了)?原本发色|拍摄结束/.test(part) &&
-          !/还没卸|没卸|未卸/.test(part)
+          !/还没卸|没卸|未卸/.test(part) &&
+          (!nextEnabled() || !/卸妆|停下|顿了|暂停/.test(part) || /摘下假发|恢复.*发色/.test(part))
         )
           facts.push({ kind: 'look', p: id, who, value: null });
+        if (nextEnabled() && /戏中|戏里|扮演|演戏|假装/.test(part)) continue;
         for (const zone of zoneFacts(who, id, part)) facts.push({ ...zone, kind: 'zone' });
       }
       const prop = identifyProp(t);
-      if (prop && subjects.length) {
+      if (nextEnabled() && /未从包里掏出|还没掏出/.test(point.text)) {
+        const hidden = identifyProp(point.text);
+        if (hidden) props.push({ p: id, item: hidden, status: 'hidden' });
+      }
+      if (nextEnabled() && subjects.length) props.push(...objectsAt(id, t, subjects, relations?.edges ?? []));
+      else if (prop && subjects.length) {
         const held = /拿着|举着|掏出|持有|抢回|握着|撑着|取出/.test(t);
         const handed = /交给|递给|递过/.test(t) && subjects.length === 2 && mentions[1]?.at > mentions[0]?.at;
         const status = /打碎|摔碎|破裂/.test(t)
@@ -188,7 +249,22 @@ export function collectEvidence(input: EvidenceInput): FloorEvidence {
       }
     }
     if (point.away) point.events = point.events.filter((e) => e.op === 'world');
-    if (props.length > 1) {
+    if (nextEnabled() && props.length > 1) {
+      // Keep unrelated objects when a model event disagrees with a transfer.
+      point.events = point.events.filter((e) => {
+        if (e.op !== 'handoff' && e.op !== 'break') return true;
+        const item = identifyProp(e.what ?? '');
+        const first = props.find((o) => o.item === item);
+        if (!first) return true;
+        const conflict =
+          e.op === 'handoff' ? first.status !== 'held' || first.owner !== e.to : first.status !== 'broken';
+        if (conflict) {
+          const index = props.findLastIndex((o) => o !== first && o.item === item && o.owner === e.to);
+          if (index >= 0) props.splice(index, 1);
+        }
+        return !conflict;
+      });
+    } else if (props.length > 1) {
       // The explicit transfer in narration outranks a contradictory event.
       const first = props[0];
       if (props.some((next) => next.item === first.item && next.owner !== first.owner)) {
@@ -196,6 +272,14 @@ export function collectEvidence(input: EvidenceInput): FloorEvidence {
         props.splice(1);
       }
     }
+    if (nextEnabled() && /接到.{0,4}电话/.test(t) && subjects.length === 1)
+      props.push({
+        p: id,
+        item: 'phone',
+        owner: subjects[0],
+        status: 'held',
+        instance: 'phone@' + subjects[0],
+      });
     const verb = point.text.match(
       /喂完|喂过|咽下|握拳|握紧|捏紧|松开|抢回|交给|递给|塞进|拉住|拦住|放下|进门|转身|举手/,
     )?.[0];
@@ -205,6 +289,14 @@ export function collectEvidence(input: EvidenceInput): FloorEvidence {
     return {
       ...point,
       ...current,
+      ...(relations
+        ? {
+            ...relations,
+            room: point.away ? undefined : room,
+            materialOf,
+            camera: /透过.*车窗|车外看/.test(t) ? 'outsideVehicle' : undefined,
+          }
+        : {}),
       facts,
       props,
       subjects,
@@ -234,6 +326,7 @@ const sites: [Zone, RegExp][] = [
   ['arm', /胳膊|手臂|arms?/],
   ['leg', /小腿|legs?/],
   ['foot', /脚|feet/],
+  ['body', /绷带|身体|身上|躯干/],
 ];
 const signals: [Physical, RegExp, string][] = [
   ['blood', /血迹|血色|沾血|流血|blood/, 'blood'],
@@ -251,8 +344,18 @@ export function zoneFacts(who: string, p: string, text: string): ZoneFact[] {
   for (const part of text.toLowerCase().split(/[，,。；]/)) {
     const site = /手臂/.test(part) ? 'arm' : sites.find(([, re]) => re.test(part))?.[0];
     if (!site) continue;
-    const clear = /洗净|擦净|擦干|擦去|擦掉|消退|梳好/.test(part);
-    const found = signals.filter(([, re]) => re.test(part));
+    if (nextEnabled() && /洗手|洗完手/.test(part) && !/擦干/.test(part)) {
+      out.push({ who, p, site: 'hand', condition: 'wet', value: 'wet' });
+      continue;
+    }
+    const clear =
+      (nextEnabled() && /洗脸|洗了脸|洗干净/.test(part)) || /洗净|擦净|擦干|擦去|擦掉|消退|梳好/.test(part);
+    const found = signals.filter(
+      ([k, re]) =>
+        re.test(part) ||
+        (nextEnabled() &&
+          ((k === 'sweat' && /手汗|手心.{0,6}汗/.test(part)) || (k === 'blood' && /染血/.test(part)))),
+    );
     for (const [condition, , word] of found.length
       ? found
       : clear
@@ -270,7 +373,9 @@ export interface PropFact {
   p: string;
   item: string;
   owner?: string;
-  status: 'held' | 'broken' | 'placed' | 'shared';
+  status: 'held' | 'broken' | 'placed' | 'shared' | 'hidden' | 'offered';
+  instance?: string;
+  holders?: string[];
 }
 export interface Link {
   who: string;
@@ -311,7 +416,16 @@ export function reducePoint(
 ): CarryData {
   if (point.away) return previous; // suspend the main timeline
   if (!point.day && !point.props.length && !point.facts.length) return previous;
-  const before = point.day ? emptyCarry() : previous;
+  const before = point.day
+    ? nextEnabled()
+      ? {
+          ...emptyCarry(),
+          facts: previous.facts.filter(
+            (f) => f.kind === 'zone' && ['bruise', 'swelling'].includes(f.condition),
+          ),
+        }
+      : emptyCarry()
+    : previous;
   const facts = new Map<string, ActorFact>();
   for (const f of [...before.facts, ...point.facts]) {
     const k = JSON.stringify([
@@ -323,8 +437,12 @@ export function reducePoint(
     if (f.value === null) facts.delete(k);
     else facts.set(k, f);
   }
-  const props = new Map(before.props.map((o) => [o.item, o]));
-  for (const p of point.props) props.set(p.item, p);
+  const props = new Map(before.props.map((o) => [o.instance ?? o.item, o]));
+  for (const p of point.props) {
+    const id = p.instance ?? p.item;
+
+    props.set(id, p);
+  }
   return { facts: [...facts.values()], props: [...props.values()] };
 }
 export function activeProfiles(base: CharTagEntry[], carry: CarryData) {
@@ -333,13 +451,23 @@ export function activeProfiles(base: CharTagEntry[], carry: CarryData) {
     return withTemporaryHair(safeProfile(entry), f?.value ?? undefined);
   });
 }
+// A tape is immutable after collection. Share prefix reductions across projection, lint and repair.
+const snapshots = new WeakMap<FloorEvidence, { modern: boolean; current: CarryData; prefix: CarryData[] }>();
 export function atPoint(tape: FloorEvidence, p: string): CarryData {
-  let current = tape.opening;
-  for (const point of tape.points) {
-    current = reducePoint(current, point);
-    if (point.id === p) return point.away ? emptyCarry() : current;
+  const end = tape.index.get(p);
+  if (end === undefined) return emptyCarry();
+  const modern = nextEnabled();
+  let state = snapshots.get(tape);
+  if (!state || state.modern !== modern) {
+    state = { modern, current: tape.opening, prefix: [] };
+    snapshots.set(tape, state);
   }
-  return emptyCarry();
+  for (let i = state.prefix.length; i <= end; i++) {
+    const point = tape.points[i];
+    state.current = reducePoint(state.current, point);
+    state.prefix.push(point.away ? emptyCarry() : state.current);
+  }
+  return state.prefix[end];
 }
 export function realOps(tape: FloorEvidence, ops: PositionedCharOp[], wholeAway = false) {
   if (wholeAway) return [];
@@ -355,6 +483,10 @@ export function realOps(tape: FloorEvidence, ops: PositionedCharOp[], wholeAway 
 }
 
 export function turningPoints(segments: readonly TargetSegment[]) {
+  if (nextEnabled())
+    return rankedTurns(segments)
+      .slice(0, 6)
+      .map((x) => x.id);
   return segments
     .filter(
       (p) =>
@@ -382,4 +514,300 @@ export function containsFutureQuote(tape: FloorEvidence, position: string, candi
   if (!after) return false;
   const distinctive = candidate.match(/[A-Z][A-Z0-9]+_[A-Z_0-9]+|[\p{Script=Han}]{6,}/gu) ?? [];
   return distinctive.some((t) => !before.includes(t) && after.includes(t));
+}
+
+export interface ActionEdge {
+  beat: number;
+  who: string;
+  to?: string;
+  verb: string;
+  kind: 'act' | 'gaze' | 'support' | 'impact' | 'cause' | 'touch';
+  phase: 'intent' | 'approach' | 'touch' | 'load' | 'release' | 'done' | 'failed';
+  site?: string;
+  hand?: string;
+  item?: string;
+}
+const verbs =
+  /揉了揉|摸了摸|拍了拍|摸头|拉住|抓住|拦住|挡住|扶住|搀扶|握紧|握住|握拳|握手|攥住|捏紧|用力|松开|递给|交给|接过|递出|递过|抢回|放下|塞进|喂完|咽下|举手|掏出|翻出|点燃|塞回|抢过|撞在|撞上|带得|看向|望着|看着|盯着|互相看|看(?=[\u3400-\u9fff])|扛起|扛在|横抱|背起|背着|放回|击中|砸中|打碎|摔碎|拿着|握着|疼痛|吃痛|挥手|拍肩|推高|推动|摇摆|转身离开|起身/g;
+function relationsFor(
+  point: ScenePoint,
+  subjects: string[],
+  mentions: { at: number; word: string; name: string }[],
+) {
+  const edges: ActionEdge[] = [],
+    remote: string[] = [],
+    emotions: { who: string; cue: string; beat: number }[] = [];
+  let actor = subjects.length === 1 ? subjects[0] : '',
+    ambiguous = false;
+  for (const [beat, b] of (point.beats ?? []).entries()) {
+    if (b.phase === 'reported') continue;
+    const s = nameKey(b.text);
+    const local = [
+      ...new Map(mentions.filter((m) => s.includes(m.word)).map((m) => [m.name, m])).values(),
+    ].sort((a, b) => s.indexOf(a.word) - s.indexOf(b.word));
+    const refs = local.map((m) => m.name);
+    if (!refs.length && !actor && /^[她他]/.test(s) && /拉住|抓住|扶住|递给/.test(s)) ambiguous = true;
+    if (/电话那头|电话里|提起|提到|没来|未到场|听说|不在场/.test(s)) remote.push(...refs.slice(-1));
+    if (refs.length) actor = refs[0];
+    if (!refs.length && /^[她他]/.test(s) && subjects.length > 1) {
+      ambiguous = true;
+      actor = '';
+    }
+    const cue = s.match(
+      /强忍.{0,4}泪|忍住.{0,4}泪|讽刺|冷笑|恐惧|害怕|冷战|反瞪|发怔|微笑|笑了|愤怒|疼痛|吃痛/,
+    )?.[0];
+    if (cue && actor) emotions.push({ who: actor, cue, beat });
+    for (const v of s.matchAll(verbs)) {
+      const verb = v[0],
+        prefix = s.slice(0, v.index);
+      const passive = /被[^，]*$/.test(prefix) || (/从/.test(prefix) && verb === '接过');
+      const prior = refs.filter((_, k) => s.indexOf(local[k].word) < v.index);
+      const disposal = /把|将/.test(prefix) && prior.length >= 2;
+      let who = passive ? refs[1] : disposal ? prior[0] : (prior.at(-1) ?? actor);
+      let to = passive ? refs[0] : refs.find((r) => r !== who);
+      if (/互相看/.test(verb)) {
+        who = refs[0];
+        to = refs[1];
+      }
+      if (!who) continue;
+      if (!to && subjects.length === 2 && /他的|她的|对方|带得|揉了揉|扶住|他|她/.test(s))
+        to = subjects.find((r) => r !== who);
+      if (/自己/.test(s)) to = who;
+      if (/握手|用力/.test(verb) && /用力/.test(s) && refs.length > 1) to = refs[1];
+      const site = /脑袋|头顶|摸头/.test(s)
+        ? 'head'
+        : /头发/.test(s)
+          ? 'hair'
+          : /手臂|胳膊|衣袖/.test(s)
+            ? 'arm'
+            : /桌角/.test(s)
+              ? 'desk'
+              : /肩/.test(s)
+                ? 'shoulder'
+                : undefined;
+      const hand = s.match(/左手|右手/)?.[0];
+      const support = /扛起|扛在|背起|背着|横抱|搀扶/.test(verb);
+      const phase =
+        b.phase === 'negated'
+          ? 'failed'
+          : b.phase === 'pending'
+            ? 'intent'
+            : support
+              ? 'load'
+              : /松开|放下|放回|咽下|喂完/.test(verb)
+                ? 'release'
+                : /翻出|递出/.test(verb)
+                  ? 'approach'
+                  : /拉住|揉|拍|抓住|扶住|握住|塞进/.test(verb)
+                    ? 'touch'
+                    : 'done';
+      const kind = support
+        ? 'support'
+        : /望着|盯着|看/.test(verb)
+          ? 'gaze'
+          : verb === '带得'
+            ? 'cause'
+            : /撞/.test(verb)
+              ? 'impact'
+              : 'act';
+      if (kind === 'impact' && /带得她|带得他/.test(s) && to) [who, to] = [to, undefined];
+      const edge: ActionEdge = { beat, who, to, kind, phase, verb, site, hand, item: identifyProp(s) };
+      edges.push(edge);
+      if (/用力/.test(s) && verb === '握手') edges.push({ ...edge, kind: 'touch', verb: '施力' });
+      if (verb === '带得' && to) actor = to;
+      if (verb === '互相看' && to) edges.push({ ...edge, who: to, to: who });
+    }
+  }
+  return { edges, ambiguous, remote, emotions };
+}
+
+function objectsAt(p: string, t: string, names: string[], edges: ActionEdge[]) {
+  const out: PropFact[] = [];
+  const extra: Record<string, RegExp> = {
+    mask: /面具/,
+    knife: /道具刀|武士刀|刀具/,
+    photo: /照片|相片/,
+    fork: /叉子|果叉/,
+  };
+  for (const [item, re] of Object.entries({ ...items, ...extra })) {
+    if (!re.test(t)) continue;
+    const part =
+      t
+        .split('，')
+        .filter((s) => re.test(s))
+        .at(-1) ?? t;
+    const link = edges.find(
+      (e) =>
+        e.item === item &&
+        /接过|交给|递给|递过/.test(e.verb) &&
+        e.to &&
+        e.phase !== 'intent' &&
+        e.phase !== 'failed',
+    );
+    const who = names.find((n) => part.includes(nameKey(n))) ?? names[0];
+    if (/各拿|各自|一人一|每人/.test(t)) {
+      for (const owner of names) out.push({ p, item, status: 'held', owner, instance: item + '@' + owner });
+      continue;
+    }
+    if (/合撑|共用|共撑|共享/.test(t)) {
+      out.push({ p, item, status: 'shared', holders: [...names] });
+      continue;
+    }
+    const status = /打碎|摔碎|破裂/.test(part)
+      ? 'broken'
+      : /放下|放在|放到|放回|放.{0,12}面前/.test(part)
+        ? 'placed'
+        : /递出|展示|翻出/.test(part)
+          ? 'offered'
+          : /藏在|藏进|装在/.test(part)
+            ? 'hidden'
+            : link || /拿着|举着|掏出|持有|抢回|握着|撑着|取出|接过|捞起|递给|交给/.test(part)
+              ? 'held'
+              : undefined;
+    if (status) out.push({ p, item, status, ...(status === 'held' ? { owner: link?.to ?? who } : {}) });
+  }
+  return out;
+}
+
+export function rankedTurns(segments: readonly TargetSegment[]) {
+  const seen = new Set<string>();
+  return segments
+    .flatMap((s) => {
+      if (!usableLine(s.text)) return [];
+      const txt = s.text.replace(/[“「][^”」]*[”」]/g, '');
+      if (/记得|以后再|命令|要求|吩咐|希望|如果|假如/.test(txt)) return [];
+      const cue = txt.match(
+        /突然|猛地|攥住|打碎|摔碎|拦住|挡住|抢回|扑向|拍下|戛然而止|转身离开|夺走|忍住泪|推到|一把|冲进|揭开|甩开|跌倒|踹开|抱住|递给|握紧|松开|醒来|救下|救出|扛起|救人|跳起|撞在|拉住|悬停/,
+      )?.[0];
+      if (!cue) return [];
+      const score =
+        4 * Number(/救|碎|踹开|夺走/.test(txt)) +
+        3 * Number(/突然|戛然而止|醒来|猛地/.test(txt)) +
+        3 * Number(/拉住|抱住|撞|拦住|扛|递给/.test(txt)) +
+        2 * Number(/泪|愤怒/.test(txt)) +
+        Number(/出门|走进|冲进/.test(txt)) -
+        3 * Number(seen.has(cue));
+      seen.add(cue);
+      return [{ id: s.id, line: s.sourceLine, score }];
+    })
+    .sort((a, b) => b.score - a.score || a.line - b.line);
+}
+export function throughBeat(point: ScenePoint, beat?: number) {
+  const end = beat === undefined ? undefined : point.beats?.[beat]?.end;
+  return end === undefined ? point.text : point.text.slice(0, end);
+}
+
+// Small, auditable vocabulary for cross-language phase checks. Never forward the suffix.
+const actions: readonly [RegExp, RegExp][] = [
+  [
+    /举手|举起.{0,4}手|抬起.{0,4}手/,
+    /\b(?:rais(?:es?|ed|ing) (?:her |his |a |one )?hands?|hands? raised)\b/i,
+  ],
+  [/揉了揉|摸了摸|拍了拍|摸头/, /\b(?:headpat\w*|pat(?:s|ting|ted)? .*head)\b/i],
+  [/握拳|攥紧|捏紧/, /\b(?:clench\w*|fists?)\b/i],
+  [/接过|收到/, /\b(?:receiv\w*|accepted)\b/i],
+  [/摔碎|打碎|碎裂/, /\b(?:shatter\w*|broken glass)\b/i],
+  [/扛在|扛起/, /\b(?:over (?:the |his |her )?shoulder|shoulder carry)\b/i],
+  [/拉住|抓住|攥住/, /\b(?:grab\w*|pull\w* arm)\b/i],
+  [
+    /翻出|掏出|举起.{0,5}(?:手机|照片)/,
+    /\b(?:showing|taking out|holding up) (?:a |the )?(?:photo|phone|picture)/i,
+  ],
+  [/抢过|夺走/, /\b(?:snatch|seiz)\w*/i],
+  [/点燃/, /\b(?:light(?:ing|s)? (?:the |a )?candle|lit candle)\b/i],
+  [/塞回|交还|归还/, /\b(?:returning|giving back|handing back)\b/i],
+  [/塞进|喂/, /\bfeed\w*\b/i],
+];
+type Candidate = import('./protocol').ImageInsertion;
+export function inferBeat(point: ScenePoint, frame: Candidate) {
+  const text = [frame.tag, frame.nl, ...frame.characters.map((c) => c.tag + ' ' + c.nl)].join(' ');
+  const matches = (point.beats ?? []).flatMap((b, i) =>
+    actions.some(([cn, en]) => cn.test(b.text) && en.test(text)) ? [i] : [],
+  );
+  return matches[0] ?? Math.max(0, (point.beats?.length ?? 1) - 1);
+}
+// Resolve a cut within a paragraph from its prefix, never from later clothing or look changes.
+export function beatSlice(point: ScenePoint, frame: Candidate) {
+  if (!nextEnabled() || !point.beats?.length || point.away) return;
+  const beat = inferBeat(point, frame);
+  if (beat === point.beats.length - 1) return;
+  return throughBeat(point, beat);
+}
+export function carryAtFrame(tape: FloorEvidence, frame: Candidate) {
+  const n = tape.index.get(frame.position);
+  if (n === undefined) return emptyCarry();
+  const point = tape.points[n];
+  const text = beatSlice(point, frame);
+  if (!text) return atPoint(tape, frame.position);
+  const previous = n ? atPoint(tape, tape.points[n - 1].id) : tape.opening;
+  const prefix = collectEvidence({
+    segments: [{ id: point.id, text, sourceLine: point.line }],
+    actors: [...point.subjects],
+    events: point.events.filter((e) => e.q && text.includes(e.q)),
+  });
+  return reducePoint(previous, prefix.points[0]);
+}
+export function candidateAt(tape: FloorEvidence, image: Candidate) {
+  const n = tape.index.get(image.position),
+    point = n === undefined ? undefined : tape.points[n];
+  if (!nextEnabled() || !point || n === undefined) return { image, blocked: false, beat: undefined };
+  const beat = inferBeat(point, image);
+  const end = throughBeat(point, beat);
+  const local =
+    tape.points
+      .slice(Math.max(0, n - 3), n)
+      .filter((x) => x.scope === point.scope && x.dayNumber === point.dayNumber)
+      .map((x) => x.narrative)
+      .join(' ') + end;
+  const suffix =
+    point.text.slice(end.length) +
+    tape.points
+      .slice(n + 1)
+      .map((p) => p.text)
+      .join(' ');
+  const unsupported = actions.filter(([cn]) => !cn.test(local));
+  const unsafe = (s: string) => unsupported.some(([, en]) => en.test(s.replaceAll('_', ' ')));
+  const cleanTag = (tag: string) =>
+    tag
+      .split(',')
+      .filter((t) => !unsafe(t))
+      .join(',');
+  const blocked = [image.tag, image.nl, ...image.characters.flatMap((c) => [c.tag, c.nl])].some((s) =>
+    unsupported.some(([cn, en]) => cn.test(suffix) && en.test(s.replaceAll('_', ' '))),
+  );
+  const scrub = (c: { tag: string; nl: string }) => ({ tag: cleanTag(c.tag), nl: unsafe(c.nl) ? '' : c.nl });
+  return {
+    image: { ...image, ...scrub(image), characters: image.characters.map((c) => ({ ...c, ...scrub(c) })) },
+    blocked,
+    beat,
+  };
+}
+export function boundedFacts(lines: string[], budget: number) {
+  const encoder = new TextEncoder();
+  let result = '';
+  for (const line of lines) {
+    const next = result + line + '\n';
+    if (encoder.encode(next).length <= budget) result = next;
+  }
+  return result;
+}
+export function planningEvidence(segments: readonly TargetSegment[]) {
+  if (!nextEnabled()) return '';
+  const turns = new Set(turningPoints(segments));
+  const high = segments.filter((s) => turns.has(s.id) || /扛起|扛在|拉住|撞在|揉了揉|握住|接过/.test(s.text));
+  const selected = [...high.filter((p) => turns.has(p.id)), ...high.filter((p) => !turns.has(p.id))].slice(
+    0,
+    6,
+  );
+  const buckets = new Map<string, string[]>();
+  for (const s of selected) {
+    const hint = /扛/.test(s.text)
+      ? '核对动作阶段、支撑者肩部与被扛者躯干接触及遮挡。'
+      : '核对本拍施受者、接触位置及先后，勿提前画出下一动作。';
+    buckets.set(hint, [...(buckets.get(hint) ?? []), s.id]);
+  }
+  return boundedFacts(
+    [...buckets].map(([hint, ids]) => ids.join('、') + ' ' + hint),
+    640,
+  );
 }

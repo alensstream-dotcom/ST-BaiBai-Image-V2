@@ -1,4 +1,11 @@
-import { emptyCarry, reducePoint, type FloorEvidence, type CarryData } from './storyEvidence';
+import { nextEnabled } from './visibilityMask';
+import {
+  collectEvidence,
+  emptyCarry,
+  reducePoint,
+  type FloorEvidence,
+  type CarryData,
+} from './storyEvidence';
 import { getContext, isAiStoryMessage, type STMessage } from '@/st/context';
 import {
   FORBIDDEN_SUBTAG,
@@ -9,7 +16,7 @@ import {
 } from '@/st/imageTagRegex';
 
 import { charTagsBeforeFloor, type CharTagEntry } from '@/state/charTags';
-import { CharIdentityIndex } from '@/state/charIdentity';
+import { CharIdentityIndex, branchKeys, wrongBranch, storyStamp } from '@/state/charIdentity';
 import { prepareTargetText, type TargetSegment } from './clean';
 import { usableLine,shirtEvidence, incompatibleOutfit, invalidates, nonRealFrame, wardrobeScene } from './wardrobeScene';
 import {
@@ -25,8 +32,18 @@ export const WARDROBE_META_OVERRIDE_KEY = 'baibai_image_wardrobe_overrides';
 const INHERIT_KEY = 'baibai_image_wardrobe_inherited_layers';
 
 export interface SavedEvidence extends CarryData { rev:1;sourceKey:string;carry:'dream'|'memory'|'main';limited?:true }
+export interface ContinuitySidecar {
+  rev: 2;
+  activeSwipe: number;
+  branchKey: string;
+  sourceKey: string;
+  epochs: { actor: string; epoch: number; suspended: GarmentLayer[] }[];
+  objects: CarryData['props'];
+  limited?: true;
+}
 export interface WardrobeFloorDelta {
-  evidence?:SavedEvidence;
+  continuity?: ContinuitySidecar;
+  evidence?: SavedEvidence;
   v: 1;
   swipe: number;
   states?: Record<string, WardrobeState>;
@@ -138,9 +155,18 @@ export function readWardrobeFloorDelta(message: STMessage | undefined): Wardrobe
       const state = readState(rawState);
       if (state && safeName(name)) states.set(name, state);
     }
-    const evidence=checkedEvidence(obj.evidence,message?.mes??'');
+    const evidence = checkedEvidence(obj.evidence, message?.mes ?? '');
+    const continuity = nextEnabled()
+      ? readContinuity(obj.continuity, storedSwipe, message?.mes ?? '', states)
+      : undefined;
     const boundary = obj.reset === 'day' || obj.reset === 'public' ? obj.reset : undefined;
-    return { v: 1, swipe: storedSwipe, entries, states: Object.fromEntries(states), ...(evidence?{evidence}:{}),
+    return {
+      v: 1,
+      swipe: storedSwipe,
+      entries,
+      ...(continuity ? { continuity } : {}),
+      states: Object.fromEntries(states),
+      ...(evidence ? { evidence } : {}),
       ...(typeof obj.continuing === 'boolean' ? { continuing: obj.continuing } : {}),
       ...(boundary ? { reset: boundary } : {}) };
   }
@@ -340,6 +366,7 @@ function replay(
   const names = new CharIdentityIndex(profiles);
   const ledger = new Map<string, ActiveWardrobeEntry>();
   const fallback = new Map<string, CharacterWardrobeSnapshot>();
+  const keys = nextEnabled() && !imagesOnly ? branchKeys(chat, targetFloor) : undefined;
   const floors: number[] = [];
   for (let i = 0; i < Math.min(targetFloor, chat.length); i++) {
     const msg = chat[i];
@@ -352,22 +379,48 @@ function replay(
   let initialWorld:'dream'|'memory'|undefined;
   for (const floor of floors) {
     const message = chat[floor];
+    const staleBranch = keys && wrongBranch(message, keys[floor]);
     // During a swipe ST may publish the index before replacing mes and extra.
     // Never resurrect the outgoing frame through the legacy-image fallback.
-    const pending=message.extra?.[BBI_WARDROBE_EXTRA_KEY] as Partial<WardrobeFloorDelta>|undefined;
-    const active=message.swipe_id??0;
-    if(pending?.v===1 && (pending.swipe??0)!==active && message.swipes &&
-      message.swipes[active]!==message.mes && message.swipes[pending.swipe??0]===message.mes)continue;
-    const delta = imagesOnly ? null : readWardrobeFloorDelta(message);
+    const pending = message.extra?.[BBI_WARDROBE_EXTRA_KEY] as Partial<WardrobeFloorDelta> | undefined;
+    const active = message.swipe_id ?? 0;
+    if (
+      pending?.v === 1 &&
+      (pending.swipe ?? 0) !== active &&
+      message.swipes &&
+      message.swipes[active] !== message.mes &&
+      message.swipes[pending.swipe ?? 0] === message.mes
+    )
+      continue;
+    const delta = imagesOnly || staleBranch ? null : readWardrobeFloorDelta(message);
     const initialAway = continuing;
-    const scene = wardrobeScene(prepareTargetText(stripImageTags(message.mes), []).segments, initialAway,[],initialWorld);
+    const segments = prepareTargetText(stripImageTags(message.mes), []).segments;
+    const scene = wardrobeScene(segments, initialAway, [], initialWorld);
+    const resetDay = delta?.reset === 'day' || (!delta?.states && scene.points.some((p) => !p.away && p.day));
+    if (resetDay) opening = reducePoint(opening, { day: true, away: false, props: [], facts: [] });
+    if (
+      nextEnabled() &&
+      !imagesOnly &&
+      !delta?.evidence &&
+      !delta?.continuity &&
+      !/<bbi_image>/i.test(message.mes) &&
+      /绷带|淤青|红肿|血迹|手汗|泪痕|淋湿|擦干|洗手|放下|打碎|交给|摘下假发/.test(message.mes)
+    ) {
+      const recovered = collectEvidence({ segments, profiles, continuing: initialAway, initialWorld });
+      for (const p of recovered.points) opening = reducePoint(opening, p);
+    }
     continuing = delta?.evidence ? delta.evidence.carry!=='main' : delta?.continuing ?? scene.continuing;
     initialWorld=continuing?((delta?.evidence?.carry??scene.carry)==='memory'?'memory':'dream'):undefined;
-    if(delta?.reset==='day'||(!delta?.states&&scene.points.some(p=>p.day)))opening=emptyCarry();
     if(delta?.evidence){
       const facts=delta.evidence.facts.map(f=>({...f,who:wardrobeName(names,f.who)})).filter(f=>f.who);
       const props=delta.evidence.props.map(o=>({...o,owner:o.owner?wardrobeName(names,o.owner):undefined})).filter(o=>o.owner!=='');
       opening=reducePoint(opening,{away:false,day:false,facts,props});
+    }
+    if (delta?.continuity) {
+      const props = delta.continuity.objects
+        .map((o) => ({ ...o, owner: o.owner ? wardrobeName(names, o.owner) : undefined }))
+        .filter((o) => o.owner !== '');
+      opening = reducePoint(opening, { away: false, day: false, props, facts: [] });
     }
     if (initialAway && delta?.continuing === undefined && scene.points.every(point => point.away)) continue;
     const boundaries = delta?.states
@@ -388,9 +441,29 @@ function replay(
       }
     }
     // 新存档即使没有人物也保留空 states，禁止将被隔离的帧或后加的选段重新当成旧图。
-    const images = !delta?.states && (floor >= from || !!delta) && /<bbi_image>/i.test(message.mes)
-      ? legacyFrames(message, initialAway) : [];
-    const isolated = scene.mixed || images.some(frame => frame.foreign);
+    const images =
+      !staleBranch && !delta?.states && (floor >= from || !!delta) && /<bbi_image>/i.test(message.mes)
+        ? legacyFrames(message, initialAway)
+        : [];
+    const isolated = scene.mixed || images.some((frame) => frame.foreign);
+    // Without a generated delta only unambiguous named changes have replay authority.
+    if (nextEnabled() && !delta && !imagesOnly && !images.length) {
+      for (const p of scene.points) {
+        if (p.away || !p.change) continue;
+        for (const [name, old] of ledger) {
+          const matches = profiles.filter((a) =>
+            [a.name, ...(a.aliases ?? [])].some((x) => p.narrative.includes(x)),
+          );
+          if (matches.length !== 1 || matches[0].name !== name) continue;
+          const shirt = shirtEvidence(p.narrative);
+          const remove = /脱[下掉].{0,4}鞋/.test(p.narrative);
+          if (!shirt && !remove) continue;
+          const patch = parseOutfit([shirt, remove ? 'no shoes' : ''].filter(Boolean).join(', '));
+          const state = mergeWardrobe(old.state, patch);
+          ledger.set(name, { ...old, floor, state, outfit: outfitText(state) });
+        }
+      }
+    }
     if (delta && (delta.states || !isolated)) {
       const changes = delta.states ?? Object.fromEntries(Object.entries(delta.entries)
         .map(([n, raw]) => [n, parseOutfit(raw, true)]));
@@ -581,15 +654,7 @@ function onlyStale(state: WardrobeState) {
   );
 }
 /** This identifier invalidates optional evidence. It never grants permission to write. */
-export function storyKey(raw: string) {
-  const text = stripImageTags(raw)
-    .replace(/\r\n?/g, '\n')
-    .replace(/^\s*\n/gm, '')
-    .trim();
-  let h = 2166136261;
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
-  return text.length + '-' + (h >>> 0).toString(16);
-}
+export const storyKey = storyStamp;
 const evidenceSize = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length;
 function checkedEvidence(raw: unknown, source: string): SavedEvidence | undefined {
   if (!raw || typeof raw !== 'object') return;
@@ -658,12 +723,24 @@ export function packEvidence(tape: FloorEvidence, source: string) {
   for (const p of tape.points) {
     if (p.away) continue;
     if (p.day) {
-      facts.clear();
+      for (const [key, f] of facts) {
+        if (!nextEnabled() || f.kind !== 'zone' || !['bruise', 'swelling'].includes(f.condition))
+          facts.delete(key);
+      }
       props.clear();
     }
     for (const f of p.facts)
       facts.set(JSON.stringify([f.who, f.kind, f.kind === 'zone' ? [f.site, f.condition] : null]), f);
-    for (const o of p.props) props.set(o.item, o);
+    for (const o of p.props) {
+      if (
+        nextEnabled() &&
+        (o.instance ||
+          ['hidden', 'offered'].includes(o.status) ||
+          ['mask', 'knife', 'fork', 'photo'].includes(o.item))
+      )
+        continue;
+      props.set(o.item, o);
+    }
   }
   data.facts = [...facts.values()].sort((a, b) => Number(a.value !== null) - Number(b.value !== null));
   data.props = [...props.values()];
@@ -680,4 +757,126 @@ export function packEvidence(tape: FloorEvidence, source: string) {
     if (evidenceSize(data) > 8192) data.facts = data.facts.filter((f) => f.value === null);
   }
   return checkedEvidence(data, source);
+}
+
+/** v1 stores normal projections. The optional extension carries instance keys and barriers. */
+export function withContinuity(
+  delta: WardrobeFloorDelta | null,
+  tape: FloorEvidence,
+  source: string,
+  swipe: number,
+  branchKey = '',
+) {
+  if (!nextEnabled()) return delta;
+  let props: CarryData['props'] = [];
+  for (const point of tape.points) {
+    if (point.away) continue;
+    if (point.day) props = [];
+    for (const obj of point.props) {
+      const key = obj.instance ?? obj.item;
+      props = props.filter((o) => (o.instance ?? o.item) !== key);
+      props.push(obj);
+    }
+  }
+  if (!delta && !props.length) return null;
+  const out = delta?.states
+    ? delta
+    : wardrobeDelta(
+        new Map(
+          Object.entries(delta?.entries ?? {}).map(([name, value]) => [name, parseOutfit(value, true)]),
+        ),
+        swipe,
+      );
+  const epochs = Object.entries(out.states ?? {}).map(([actor, state]) => ({
+    actor,
+    epoch: tape.points.filter((p) => !p.away && p.change && p.subjects.includes(actor)).length,
+    suspended: LAYER_ORDER.filter((k) => state.layers[k]?.state === 'stale'),
+  }));
+  const c: ContinuitySidecar = {
+    rev: 2,
+    activeSwipe: swipe,
+    branchKey,
+    sourceKey: storyKey(source),
+    epochs,
+    objects: props,
+  };
+  if (props.length > 128 || evidenceSize(c) > 8100) {
+    c.objects = [];
+    c.limited = true;
+  }
+  if (c.epochs.length > 32 || evidenceSize(c) > 8100) {
+    c.epochs = [];
+    c.limited = true;
+  }
+  return { ...out, continuity: c };
+}
+function readContinuity(
+  raw: unknown,
+  swipe: number,
+  source: string,
+  states: ReadonlyMap<string, WardrobeState>,
+) {
+  if (!raw || typeof raw !== 'object') return;
+  const c = raw as ContinuitySidecar;
+  if (
+    c.rev !== 2 ||
+    c.activeSwipe !== swipe ||
+    typeof c.branchKey !== 'string' ||
+    !/^$|^root$|^\d+-[\da-f]+$/.test(c.branchKey) ||
+    c.sourceKey !== storyKey(source) ||
+    !Array.isArray(c.objects) ||
+    !Array.isArray(c.epochs) ||
+    c.objects.length > 128 ||
+    c.epochs.length > 32 ||
+    evidenceSize(c) > 8192
+  )
+    return;
+  const valid = (s: unknown): s is string => typeof s === 'string' && s.length <= 64 && safeName(s);
+  if (
+    (c.limited !== undefined && c.limited !== true) ||
+    new Set(c.epochs.map((x) => x?.actor)).size !== c.epochs.length ||
+    c.epochs.some(
+      (x) =>
+        !x ||
+        !valid(x.actor) ||
+        !states.has(x.actor) ||
+        !Number.isSafeInteger(x.epoch) ||
+        x.epoch < 0 ||
+        !Array.isArray(x.suspended) ||
+        x.suspended.some(
+          (k) => !LAYER_ORDER.includes(k) || states.get(x.actor)?.layers[k]?.state !== 'stale',
+        ),
+    )
+  )
+    return;
+  for (const x of c.objects) {
+    if (
+      !x ||
+      !/^P[1-9]\d{0,7}$/.test(x.p) ||
+      !['hidden', 'offered', 'held', 'shared', 'broken', 'placed'].includes(x.status) ||
+      ![
+        'book',
+        'coat',
+        'phone',
+        'umbrella',
+        'camera',
+        'cup',
+        'pass',
+        'schedule',
+        'fork',
+        'mask',
+        'knife',
+        'photo',
+      ].includes(x.item) ||
+      (x.status === 'held' ? !valid(x.owner) : x.owner !== undefined) ||
+      (x.instance !== undefined && x.instance !== x.item + '@' + x.owner) ||
+      (x.holders !== undefined &&
+        (x.status !== 'shared' ||
+          !Array.isArray(x.holders) ||
+          x.holders.length > 32 ||
+          !x.holders.every(valid)))
+    )
+      return;
+  }
+  return c;
 }
