@@ -208,6 +208,7 @@ export async function buildAutoTagMessages(
    * 哪几组、每组要什么写在 taskNote(buildFocusTaskNote)里。
    */
   focusCount = 0,
+  wardrobeOverride?: string,
 ): Promise<ChatMsg[]> {
   const target = context.chat[targetFloor];
   const preparedTarget =
@@ -223,7 +224,7 @@ export async function buildAutoTagMessages(
         )}`,
     )
     .join('\n\n');
-  const memoryText = memory ? memory.text : '角色参考：柏宝书本次未提供。';
+  const memoryText = memory?.timing === 'before_latest' ? memory.text : '角色参考：柏宝书本次未提供。';
 
   // 独立模式才自行装配世界书/角色卡/人设。当前预设模式由酒馆助手走 ST 的完整预设管线,
   // 这里若再装一份会重复,也会把用户已经在预设里调好的破限与设定顺序覆盖掉。
@@ -499,7 +500,10 @@ ${comicSizeRule}
   }
   // 后端书写规范(ComfyUI/NAI)压在固定协议之前;无适用规范时不占消息位。
   if (spec) messages.push({ role: 'system', content: spec });
-  messages.push({ role: 'system', content: profile.comic ? comicContract : fixedContract });
+  const optionalEvents = naiCharPromptsOn && !profile.comic
+    ? '\n可选顶层 events，没把握就省略。只报已发生的变化，每条用 {p,op,who?,what?,to?,value?,q?}。p 为 P编号，op 仅 wear/takeOff/handoff/break/condition/scene/world。who、to 用人名，what 用英文衣物或物件，value 用新状态或场景，world 用 real/dream/flashback/photo，q 可摘本段短原文。'
+    : '';
+  messages.push({ role: 'system', content: profile.comic ? comicContract : fixedContract + optionalEvents });
   // 思维链:压在任务协议之后,要求模型先在 <thinking> 里过检查点再输出 JSON。
   // 解析端(protocol.ts)会先剥掉 think 块再取 JSON,二者配套;按后端取对应的那一份。
   const thinking = backendThinkingPrompt(options, nlOn, naiCharPromptsOn);
@@ -507,7 +511,7 @@ ${comicSizeRule}
   const libraryBlock = library?.trim() || `【角色固定外貌库】[system-maintained; currently empty]\n（当前为空，没有任何角色已建档。世界书、角色卡、柏宝书和正文只提供建档依据；未列在本区块中的正式角色必须通过 field:"new" 建档。）`;
   const wardrobeBlock =
     naiCharPromptsOn && !profile.comic
-      ? buildRecentWardrobeBlock(context.chat, targetFloor, context.chatMetadata)
+      ? wardrobeOverride ?? buildRecentWardrobeBlock(context.chat, targetFloor, context.chatMetadata)
       : '';
   const wardrobeSegment = wardrobeBlock ? `${wardrobeBlock}\n\n` : '';
   const taskBlock = taskNote?.trim() ? `${taskNote.trim()}\n\n` : '';

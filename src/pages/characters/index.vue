@@ -63,6 +63,7 @@ type Scope = 'chat' | 'global';
 
 interface Draft {
   name: string;
+  aliases: string;
   fields: Record<CharTagField, string>;
   raw: string;
   nl: string;
@@ -142,6 +143,7 @@ function openEntry(entry: CharTagEntry, scope: Scope) {
   draftScope.value = scope;
   draft.value = {
     name: entry.name,
+    aliases: entry.aliases?.join('、') ?? '',
     fields: { ...emptyCharFields(), ...entry.fields },
     raw: entry.raw,
     nl: entry.nl,
@@ -155,7 +157,7 @@ function addEntry(scope: Scope = 'chat') {
   editingName.value = null;
   editingScope.value = scope;
   draftScope.value = scope;
-  draft.value = { name: '', fields: emptyCharFields(), raw: '', nl: '' };
+  draft.value = { name: '', aliases: '', fields: emptyCharFields(), raw: '', nl: '' };
   draftSource.value = 'manual';
   draftDesc.value = '';
   historyOpen.value = false;
@@ -301,6 +303,7 @@ function confirmEntry() {
   }
   const entryData: CharTagEntry = {
     name,
+    aliases: d.aliases.split(/[,，、]/),
     fields: d.fields,
     raw: d.raw,
     nl: d.nl,
@@ -431,6 +434,23 @@ const wardrobeEntries = computed<ActiveWardrobeEntry[]>(() => {
   return currentChatWardrobeEntries();
 });
 const wardrobeOpen = ref(true);
+const layerNames = {
+  outer: '外套', dress: '连身装', top: '上装', bottom: '下装',
+  legwear: '袜类', footwear: '鞋', innerwear: '内层衣物', accessory: '配饰',
+};
+function wardrobeStatus(item: ActiveWardrobeEntry): string {
+  const removed: string[] = [];
+  const stale: string[] = [];
+  for (const key of Object.keys(layerNames) as Array<keyof typeof layerNames>) {
+    const layer = item.state.layers[key];
+    if (layer?.state === 'cleared' && layer.tags.length) removed.push(layerNames[key]);
+    if (layer?.state === 'stale') stale.push(layerNames[key]);
+  }
+  return [
+    removed.length ? '已移除 ' + removed.join('、') : '',
+    stale.length ? '待确认 ' + stale.join('、') : '',
+  ].filter(Boolean).join(' · ');
+}
 const wardrobeDraft = ref<{ name: string; outfit: string; isNew: boolean; isManual: boolean } | null>(null);
 
 function openWardrobeEdit(item?: ActiveWardrobeEntry) {
@@ -693,7 +713,7 @@ function resetWardrobeManual() {
       <div class="bbi-fold-wrap" :class="{ 'is-collapsed': !wardrobeOpen }">
         <div class="bbi-fold-inner">
           <p class="bbi-field-hint">
-            每楼末尾自动记录各角色最新穿着与状态（含脱鞋、湿衣、睡衣等），下一楼直接读取；跨日或上班/出门等新场合会自动换装，不污染永久外貌库。点卡片可手动修正。
+            按服装部位记录当前穿着与湿、破等状态。跨日或换场后不再沿用的部位标为待确认。点卡片可手动修正。
           </p>
           <ul v-if="wardrobeEntries.length" class="bbi-char-grid">
             <li v-for="item in wardrobeEntries" :key="item.name" class="bbi-char-card">
@@ -706,7 +726,8 @@ function resetWardrobeManual() {
                     </span>
                   </span>
                 </span>
-                <span class="bbi-char-raw">{{ item.outfit }}</span>
+                <span class="bbi-char-raw">{{ item.outfit || '暂无可沿用的衣着' }}</span>
+                <span v-if="wardrobeStatus(item)" class="bbi-field-hint">{{ wardrobeStatus(item) }}</span>
               </button>
             </li>
           </ul>
@@ -804,6 +825,12 @@ function resetWardrobeManual() {
           <input v-model="draft.name" class="bbi-input" placeholder="与正文/柏宝书中的名字一致" @input="markManual" />
         </label>
         <span class="bbi-field-hint">按这个名字去正文和柏宝书角色参考里匹配;AI 引用时也用它(@角色名)。改名不会自动跟随。</span>
+
+        <label class="bbi-modal-field">
+          <span class="bbi-modal-label">别名（可选）</span>
+          <input v-model="draft.aliases" class="bbi-input" placeholder="多个别名用顿号分隔" @input="markManual" />
+        </label>
+        <span class="bbi-field-hint">仅精确匹配。多个角色共用同一称谓时，暂停该称谓的自动归档与补词。</span>
 
         <div class="bbi-modal-field">
           <span class="bbi-modal-label">外貌字段</span>

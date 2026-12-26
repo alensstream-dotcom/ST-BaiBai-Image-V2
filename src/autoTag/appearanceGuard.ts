@@ -1,0 +1,175 @@
+import type { PositionedCharOp } from '@/autoTag/charAnchors';
+import type { ImageCharacterPrompt } from '@/autoTag/protocol';
+import { isColorTrait, tokenKey, visibilityMask } from '@/autoTag/visibilityMask';
+import { CharIdentityIndex } from '@/state/charIdentity';
+import type { CharTagAutoOp, CharTagEntry, CharTagField } from '@/state/charTags';
+import { FORBIDDEN_SUBTAG } from '@/st/imageTagRegex';
+
+const split = (text: string) => text.split(',').map(t => t.trim()).filter(Boolean);
+const lengthWord = /^(very long|very short|medium length|medium|long|short|absurdly long|shoulder length|waist length|hip length)(?:[ -])/;
+const textureWord = /^(straight|wavy|curly|fluffy|spiky|frizzy|silky|kinky|coily|braided) /;
+const silhouette = /^(?:(?:high|low|side|single|long|short|twin|double|braided|loose|half|messy) )?(?:ponytail|twintails|pigtails|hair bun|bun|braids?|bob cut|hime cut|pixie cut|updo|updo hairstyle|hair down|hair up|half up half down|sidelocks|buzz cut)$/;
+const bangs = /^(?:(?:blunt|parted|curtain|wispy|short|long|straight|side|swept|asymmetrical|diagonal|side swept|uneven|choppy|no|crossed) )?bangs$|^(?:forehead|exposed forehead|hair over one eye)$/;
+const faceMark = /^(?:freckles|facial mark|mole|beauty mark|(?:mole|scar|birthmark|tattoo) (?:under|on|across|above) (?:the )?(?:left |right )?(?:eye|cheek|face|nose|lip|forehead)|pointy ears|elf ears|animal ears|cat ears|fox ears|horns|facial scar)$/;
+const eyeMark = /^(?:heterochromia|slit pupils|star-shaped pupils|multicolored eyes)$/;
+const transient = /\b(?:wearing|holding|carrying|grabbing|looking|standing|sitting|running|smil(?:e|ing)|crying|laughing|blush|angry|sad|grin|wink|closed eyes|rain|rainy|night|indoors|outdoors|bedroom|street|classroom|wet|soaked|dirty|sweaty|torn|shirt|skirt|jacket|dress|boots?|earrings?|necklace|choker|ribbon|handbag|bag)\b/i;
+
+type Part = 'color' | 'length' | 'texture' | 'style' | 'bangs';
+/** 拆解 long black hair 的语义以判断冲突，渲染仍复用原子原词。 */
+function hairParts(key: string): Partial<Record<Part, string>> | null {
+  if (silhouette.test(key)) return { style: key };
+  if (bangs.test(key)) return { bangs: key };
+  const parts: Partial<Record<Part, string>> = {};
+  const length = key.match(lengthWord);
+  if (length) {
+    parts.length = length[1];
+    key = key.slice(length[0].length);
+  }
+  const texture = key.match(textureWord);
+  if (texture) {
+    parts.texture = texture[1];
+    key = key.slice(texture[0].length);
+  }
+  if (isColorTrait(key, 'hair')) parts.color = key;
+  else if (key !== 'hair') return null;
+  return Object.keys(parts).length ? parts : null;
+}
+
+function validTrait(field: CharTagField, key: string): boolean {
+  if (transient.test(key)) return false;
+  switch (field) {
+    case 'hair': return !!hairParts(key) || /^(?:bald|widow's peak|ahoge|hair intakes|drill hair|undercut|two side up)$/.test(key);
+    case 'eyes': return isColorTrait(key, 'eyes') || eyeMark.test(key);
+    case 'skin': return /^(?:(?:very |light |dark )?(?:pale|fair|light|white|dark|tan|tanned|brown|black|olive|porcelain|pink|blue|green) skin|tan|tanned|freckles)$/.test(key);
+    case 'body': return /^(?:tall|short|petite|slim|slender|thin|athletic|muscular|toned|curvy|chubby|plump|broad shoulders|wide hips|narrow waist|small waist|hourglass figure|flat chest|(?:small|medium|large|huge) breasts)$/.test(key);
+    case 'extra': return faceMark.test(key) || eyeMark.test(key) || /^(?:fangs?|sharp teeth|tail|wings|(?:scar|tattoo|birthmark) on (?:left |right )?(?:arm|hand|neck|shoulder|back))$/.test(key);
+    case 'sex': return /^(?:1?girl|1?boy|male|female|androgynous)$/.test(key);
+    default: return true;
+  }
+}
+
+export function cleanProfileField(field: CharTagField, raw: string): string {
+  if (FORBIDDEN_SUBTAG.test(raw) || /[<>\r\n]/.test(raw)) return '';
+  return split(raw).filter(t => validTrait(field, tokenKey(t))).join(', ');
+}
+
+function cleanProfileNl(raw: string): string {
+  return transient.test(raw) || /[<>\r\n]/.test(raw) ? '' : raw.trim();
+}
+
+/** 旧楼层的 set 没有保存发生段号。局部重写无法定时，只屏蔽有争议的字段。 */
+export function omitUntimedChanges(entries: CharTagEntry[], saved: CharTagAutoOp[], locked: ReadonlySet<string>): CharTagEntry[] {
+  const names = new CharIdentityIndex(entries);
+  const projected = entries.map(entry => ({ ...entry, fields: { ...entry.fields } }));
+  const byName = new Map(projected.map(entry => [entry.name, entry]));
+  for (const op of saved) {
+    if (op.kind !== 'set') continue;
+    const resolved = names.resolve(op.name);
+    if (resolved.kind !== 'bound' || locked.has(resolved.name)) continue;
+    const entry = byName.get(resolved.name)!;
+    entry.nl = '';
+    if (op.field === 'raw') entry.raw = '';
+    else if (op.field !== 'nl') entry.fields[op.field] = '';
+  }
+  return projected;
+}
+
+/** 只净化模型提交的新操作。旧档案和用户原词原样保留，未知字段不写成清空。 */
+export function guardProfileOps(
+  proposed: readonly PositionedCharOp[], entries: readonly CharTagEntry[], locked: ReadonlySet<string>,
+): PositionedCharOp[] {
+  const names = new CharIdentityIndex(entries);
+  const accepted: PositionedCharOp[] = [];
+  for (const { op, sourceLine } of proposed) {
+    const match = names.resolve(op.name);
+    if (match.kind === 'ambiguous' || /[<>\r\n]/.test(op.name)) continue;
+    const name = match.kind === 'bound' ? match.name : op.name;
+    if (locked.has(name)) continue;
+    if (op.kind === 'new') {
+      if (match.kind === 'bound') continue;
+      const fields = { ...op.fields };
+      for (const key of Object.keys(fields) as CharTagField[]) fields[key] = cleanProfileField(key, fields[key]);
+      if (!fields.hair || !fields.eyes) continue;
+      accepted.push({ sourceLine, op: { ...op, name, fields, raw: '', nl: cleanProfileNl(op.nl) } });
+      names.add(name);
+    } else {
+      if (match.kind === 'unknown' || op.field === 'raw') continue;
+      const value = op.field === 'nl' ? cleanProfileNl(op.value) : cleanProfileField(op.field, op.value);
+      if (value) accepted.push({ sourceLine, op: { ...op, name, value } });
+    }
+  }
+  return accepted;
+}
+
+/** 只改可识别的固定词。保留非目标词、顺序、权重及人物和 Base 的 NL。 */
+export function guardAppearance(base: string, tag: string, entry: CharTagEntry): string {
+  const mask = visibilityMask(base, tag);
+  const original = split(tag);
+  const expected = new Map<Part, Set<string>>();
+  const add: string[] = [];
+  const tempStyle = original.some(t => /\b(?:messy hair|wet hair|disheveled hair|hair undone|tied hair|hair bun|soaked hair)\b/.test(tokenKey(t)));
+  if (mask.hair) {
+    for (let atom of split(entry.fields.hair)) {
+      let parts = hairParts(tokenKey(atom));
+      // 在近景只投影组合原子中的颜色，不把不可见长度带回画面。
+      if (parts?.length && !mask.length && parts.color) {
+        atom = parts.color;
+        parts = { color: atom };
+      }
+      if (!parts || (parts.length && !mask.length) ||
+        (tempStyle && (parts.style || parts.bangs || parts.texture))) continue;
+      for (const key of Object.keys(parts) as Part[]) {
+        if (!expected.has(key)) expected.set(key, new Set());
+        expected.get(key)!.add(parts[key]!);
+      }
+      add.push(atom);
+    }
+  }
+  const eyeColors = split(entry.fields.eyes).filter(t => isColorTrait(tokenKey(t), 'eyes'));
+  const marks = [...split(entry.fields.extra), ...split(entry.fields.eyes).filter(t => eyeMark.test(tokenKey(t)))];
+  const mixedEyes = [...marks, ...split(entry.fields.eyes)].some(t => tokenKey(t) === 'heterochromia');
+  const iris = mask.iris && !mixedEyes && eyeColors.length === 1 ? eyeColors[0] : undefined;
+  if (iris) add.push(iris);
+  for (const atom of marks) {
+    const key = tokenKey(atom);
+    if ((mask.face && faceMark.test(key)) || (mask.iris && eyeMark.test(key))) add.push(atom);
+  }
+  if (!add.length) return tag;
+  const keep = original.filter(atom => {
+    const key = tokenKey(atom);
+    if (iris && isColorTrait(key, 'eyes')) return key === tokenKey(iris);
+    const parts = hairParts(key);
+    if (!parts) return true;
+    return !(Object.keys(parts) as Part[]).some(k => {
+      const allowed = expected.get(k);
+      return allowed?.size === 1 && !allowed.has(parts[k]!);
+    });
+  });
+  const seen = new Set(keep.map(tokenKey));
+  const present = new Set<string>();
+  for (const atom of keep) {
+    for (const value of Object.values(hairParts(tokenKey(atom)) ?? {})) present.add(value);
+  }
+  for (const atom of add) {
+    if (seen.has(tokenKey(atom))) continue;
+    const parts = hairParts(tokenKey(atom));
+    if (parts && Object.values(parts).every(value => present.has(value))) continue;
+    keep.push(atom);
+    seen.add(tokenKey(atom));
+    if (parts) for (const value of Object.values(parts)) present.add(value);
+  }
+  return keep.length === original.length && keep.every((t, i) => t === original[i]) ? tag : keep.join(', ');
+}
+
+export function bindFrameCharacters(
+  characters: ImageCharacterPrompt[], entries: readonly CharTagEntry[],
+): Array<CharTagEntry | undefined> {
+  const names = new CharIdentityIndex(entries);
+  const resolved = characters.map(c => names.resolve(c.name));
+  return resolved.map((match, i) => {
+    if (match.kind !== 'bound' || resolved.some((r, j) =>
+      i !== j && r.kind === 'bound' && r.name === match.name)) return undefined;
+    characters[i].name = match.name;
+    return entries.find(entry => entry.name === match.name);
+  });
+}

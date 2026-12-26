@@ -4,42 +4,44 @@ import {
   imageTagKind,
   parseImageTagContent,
   parseImageTags,
+  stripImageTags,
 } from '@/st/imageTagRegex';
 
-/**
- * 角色当前衣着与动态状态库（Per-Floor Wardrobe State + 旧图兜底）。
- *
- * 与永久外貌库（charTags.ts）严格解耦、同款按楼存档架构：
- * 1. 每楼生成结束后，把模型返回的楼末穿着快照存入该消息 `extra[BBI_WARDROBE_EXTRA_KEY]`，
- *    天然跟随 SillyTavern 的 swipe 滑楼、删楼、重生成与分支回溯，不污染永久外貌库，
- *    也不受全局 `[locked]` 外貌锁定限制；
- * 2. 支持在「角色管理」页手动查看/编辑/清空本聊天某角色的当前穿着（存于 chatMetadata）；
- * 3. 下一楼直接按楼重放拿到上一楼末尾的衣着与状态表（哪怕中间隔了 10 楼纯对话无图，
- *    脱鞋、换睡衣、淋湿等状态依然 100% 精确）；
- * 4. 仅当旧聊天尚无楼末存档时，自动降级从历史 `<bbi_image>` 扫描补齐。
- */
+import { charTagsBeforeFloor, type CharTagEntry } from '@/state/charTags';
+import { CharIdentityIndex } from '@/state/charIdentity';
+import { prepareTargetText, type TargetSegment } from './clean';
+import { incompatibleOutfit, invalidates, nonRealFrame, wardrobeScene } from './wardrobeScene';
+import {
+  LAYER_ORDER, RE_MALE_STABLE_TRAIT, emptyWardrobe, hasWardrobe, layerTokens, mergeWardrobe,
+  outfitText, parseOutfit, readState, staleWardrobe, type GarmentLayer, type WardrobeState,
+} from './wardrobeLayers';
+export type { GarmentLayer, WardrobeState, LayerStatus, LayerRecord } from './wardrobeLayers';
 
+/** v1 entries 保留旧版可读投影。states 保存本楼实际变化，禁止把旧前缀烘焙到后楼。 */
 export const BBI_WARDROBE_EXTRA_KEY = 'bbiWardrobeState';
 export const WARDROBE_META_OVERRIDE_KEY = 'baibai_image_wardrobe_overrides';
 
 export interface WardrobeFloorDelta {
   v: 1;
   swipe: number;
-  /** 角色名 -> 该楼末尾的完整衣着与动态状态英文描述（空串表示手动清空）。 */
+  states?: Record<string, WardrobeState>;
+  /** 只记录现实段落发生的转场，回放时不能从同楼的梦境时间词再次推断。 */
+  reset?: 'day' | 'public';
+  /** 只在本楼显式标记 world 时保存跨楼语境。 */
+  continuing?: boolean;
   entries: Record<string, string>;
 }
 
 export interface ActiveWardrobeEntry {
   name: string;
   outfit: string;
+  state: WardrobeState;
   /** 来源楼号（-1 表示手动覆盖）。 */
   floor: number;
   source: 'floor' | 'manual' | 'image-fallback';
 }
 
-export type GarmentLayer = 'dress' | 'top' | 'bottom' | 'outer' | 'legwear' | 'footwear' | 'accessory';
-
-interface LayerRecord {
+interface LegacyLayer {
   tags: string[];
   floor: number;
 }
@@ -50,7 +52,8 @@ export interface CharacterWardrobeSnapshot {
   isMale: boolean;
   /** 男角稳定外观线索（不入永久库，跨楼保持发型与伤疤）。 */
   maleTraits: string[];
-  layers: Partial<Record<GarmentLayer, LayerRecord>>;
+  state: WardrobeState;
+  layers: Partial<Record<GarmentLayer, LegacyLayer>>;
 }
 
 const MAX_FALLBACK_AI_FLOORS = 12;
@@ -74,7 +77,7 @@ export function makeWardrobeFloorDelta(
   for (const [k, v] of Object.entries(rawEntries)) {
     const name = k.trim();
     const text = sanitizeWardrobeText(v);
-    if (!name || !text) continue;
+    if (!safeName(name) || !text) continue;
     entries[name] = text;
     count += 1;
     if (count >= 32) break;
@@ -84,6 +87,21 @@ export function makeWardrobeFloorDelta(
     v: 1,
     swipe: Number.isInteger(swipe) && swipe >= 0 ? swipe : 0,
     entries,
+  };
+}
+
+export function wardrobeDelta(
+  states: Map<string, WardrobeState>, swipe: number, previous: readonly ActiveWardrobeEntry[] = [],
+): WardrobeFloorDelta {
+  const patches = [...states].filter(([, s]) => hasWardrobe(s)).slice(0, 32);
+  const prior = new Map(previous.filter(e => e.source !== 'manual').map(e => [e.name, e.state]));
+  return {
+    v: 1, swipe,
+    // 旧插件只会取最后一条字符串，故给它完整投影。新版独占读取稀疏 states，换分支重新合并。
+    entries: Object.fromEntries(patches.map(([name, state]) => [
+      name, outfitText(mergeWardrobe(prior.get(name) ?? emptyWardrobe(), state)),
+    ])),
+    states: Object.fromEntries(patches),
   };
 }
 
@@ -103,9 +121,20 @@ export function readWardrobeFloorDelta(message: STMessage | undefined): Wardrobe
   for (const [k, v] of Object.entries(obj.entries as Record<string, unknown>)) {
     const name = k.trim();
     const text = sanitizeWardrobeText(v);
-    if (!name || !text) continue;
+    if (!safeName(name) || !text) continue;
     entries[name] = text;
     count += 1;
+  }
+  if (obj.states && typeof obj.states === 'object' && !Array.isArray(obj.states)) {
+    const states = new Map<string, WardrobeState>();
+    for (const [name, rawState] of Object.entries(obj.states).slice(0, 32)) {
+      const state = readState(rawState);
+      if (state && safeName(name)) states.set(name, state);
+    }
+    const boundary = obj.reset === 'day' || obj.reset === 'public' ? obj.reset : undefined;
+    return { v: 1, swipe: storedSwipe, entries, states: Object.fromEntries(states),
+      ...(typeof obj.continuing === 'boolean' ? { continuing: obj.continuing } : {}),
+      ...(boundary ? { reset: boundary } : {}) };
   }
   if (!count) return null;
   return { v: 1, swipe: storedSwipe, entries };
@@ -121,7 +150,7 @@ export function readManualWardrobeOverrides(
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     const name = k.trim();
     const text = sanitizeWardrobeText(v);
-    if (name && text) out[name] = text;
+    if (safeName(name) && text) out[name] = text;
   }
   return out;
 }
@@ -130,10 +159,14 @@ export function readManualWardrobeOverrides(
 export function setManualWardrobeOverride(name: string, outfit: string): boolean {
   const ctx = getContext();
   if (!ctx?.chatMetadata) return false;
-  const key = name.trim();
+  const names = new CharIdentityIndex(charTagsBeforeFloor(ctx.chat.length));
+  const key = wardrobeName(names, name);
   const val = sanitizeWardrobeText(outfit);
   if (!key || !val) return false;
   const current = readManualWardrobeOverrides(ctx.chatMetadata);
+  for (const spelling of Object.keys(current)) {
+    if (wardrobeName(names, spelling) === key) delete current[spelling];
+  }
   current[key] = val;
   ctx.chatMetadata[WARDROBE_META_OVERRIDE_KEY] = current;
   ctx.saveMetadataDebounced?.();
@@ -144,184 +177,82 @@ export function setManualWardrobeOverride(name: string, outfit: string): boolean
 export function removeManualWardrobeOverride(name: string): boolean {
   const ctx = getContext();
   if (!ctx?.chatMetadata) return false;
-  const key = name.trim();
+  const names = new CharIdentityIndex(charTagsBeforeFloor(ctx.chat.length));
+  const key = wardrobeName(names, name);
   const current = readManualWardrobeOverrides(ctx.chatMetadata);
-  if (!(key in current)) return false;
-  delete current[key];
+  const matches = Object.keys(current).filter(spelling => key && wardrobeName(names, spelling) === key);
+  if (!matches.length) return false;
+  for (const spelling of matches) delete current[spelling];
   ctx.chatMetadata[WARDROBE_META_OVERRIDE_KEY] = current;
   ctx.saveMetadataDebounced?.();
   return true;
 }
 
-/* ============ 旧聊天降级兜底：从历史 <bbi_image> 提取衣物分层 ============ */
-
-const RE_COUNT_OR_SEX = /^(?:\d*\s*)?(?:girl|girls|boy|boys|female|male|woman|man|solo)$/i;
-const RE_HAIR_OR_EYE = /\b(?:hair|bangs|sidelocks|ponytail|twintails|braid|braids|hair bun|double bun|bob cut|hime cut|updo|ahoge|eyes|pupils|eyelashes|eyebrows|heterochromia|closed eyes|one eye closed|half-closed eyes)\b/i;
-const RE_BODY_OR_SKIN = /\b(?:skin|complexion|tan|tanned|pale|freckles|mole|fang|breasts|chest|waist|hips|thighs|slim|petite|curvy|toned|tall|muscular|slender)\b/i;
-const RE_MALE_STABLE_TRAIT = /\b(?:short .*hair|long .*hair|medium .*hair|messy .*hair|black hair|brown hair|blonde hair|white hair|grey hair|silver hair|red hair|blue hair|forehead scar|scar on|facial scar|beard|mustache|stubble)\b/i;
-
-const RE_ACTION_OR_POSE = /^(?:source#|target#|mutual#)|\b(?:standing|sitting|lying|kneeling|crouching|leaning|walking|running|jumping|falling|looking|gazing|staring|smiling|smile|grin|laughing|frown|pout|blush|embarrassed|surprised|crying|tears|angry|serious|sad|worried|scared|smug|expressionless|trembling|shivering|sweat|nervous|awkward|shy|gentle|happy|annoyed|tense|stiff|relieved|curious|holding|grabbing|pulling|pushing|reaching|pointing|hugging|carrying|piggyback|straddling|groping|biting|licking|kissing|kicking|smoking|waving|shushing|adjusting|supporting|pinned|arm around|hand on|hands on|hands up|hands behind|hands clasped|interlocked fingers|head bowed|head tilt|open mouth|clenched teeth|tongue out|red around eyes|forearm|reaching in|walking away)\b/i;
-
-const RE_DRESS = /\b(?:dress|sundress|minidress|gown|cheongsam|qipao|hanfu|ruqun|kimono|yukata|jumpsuit|romper|overall|overalls|swimsuit|bikini|one-piece|bodysuit|leotard|nightgown|babydoll|robe|bathrobe|uniform|sailor uniform|maid outfit|police uniform|nurse uniform|hospital gown|wedding dress)\b/i;
-const RE_OUTER = /\b(?:jacket|coat|trench coat|overcoat|blazer|cardigan|hoodie|parka|windbreaker|cape|capelet|cloak|shawl|haori|bolero|sweater vest|vest|waistcoat|poncho|fur coat|leather jacket|denim jacket)\b/i;
-const RE_TOP = /\b(?:shirt|blouse|t-shirt|tee|sweater|knit|pullover|turtleneck|camisole|tank top|crop top|tube top|polo|jersey|corset|bustier|bra|bikini top|sailor collar|collared shirt|undershirt|top)\b/i;
-const RE_BOTTOM = /\b(?:skirt|miniskirt|pleated skirt|pencil skirt|long skirt|pants|trousers|jeans|denim|shorts|short shorts|hotpants|leggings|sweatpants|joggers|culottes|hakama|panties|underwear|bikini bottom|bloomers|gym shorts)\b/i;
-const RE_LEGWEAR = /\b(?:pantyhose|tights|stockings|thighhighs|kneehighs|socks|ankle socks|loose socks|fishnets|garter|bare legs|barefoot)\b/i;
-const RE_FOOTWEAR = /\b(?:shoes|loafers|sneakers|boots|heels|high heels|pumps|sandals|slippers|mary janes|flats|oxfords|no shoes|barefoot)\b/i;
-const RE_ACCESSORY = /\b(?:necktie|tie|bowtie|ribbon|scarf|choker|collar|belt|sash|apron|gloves|fingerless gloves|hat|cap|beret|bucket hat|beanie|hood|mask|surgical mask|glasses|eyewear|sunglasses|handbag|shoulder bag|backpack|bag|tote bag|scrunchie|hairpin|hairclip|earrings|necklace|pendant|bracelet|watch|veil|earmuffs|muffler)\b/i;
-const RE_GARMENT_MODIFIER = /\b(?:sleeves|sleeveless|short sleeves|long sleeves|puffy sleeves|rolled-up sleeves|collared|v-neck|square neckline|off shoulder|halterneck|high collar|pleated|plaid|striped|floral print|lace|ruffled|frilled|sheer|see-through|shiny|opaque|knitted|denim|leather|silk|satin|velvet|wool|open|unbuttoned|buttoned|unzipped|wet|damp|torn|ripped|loose|fitted|cropped|high-waisted|knee-length|ankle-length)\b/i;
-
-function classifyToken(token: string): GarmentLayer | 'modifier' | null {
-  const t = token.trim();
-  if (!t || t.length > 64) return null;
-  if (RE_COUNT_OR_SEX.test(t) || RE_ACTION_OR_POSE.test(t)) return null;
-  if (RE_FOOTWEAR.test(t)) return 'footwear';
-  if (RE_LEGWEAR.test(t)) return 'legwear';
-  if (RE_DRESS.test(t)) return 'dress';
-  if (RE_OUTER.test(t)) return 'outer';
-  if (RE_BOTTOM.test(t)) return 'bottom';
-  if (RE_TOP.test(t)) return 'top';
-  if (RE_ACCESSORY.test(t)) return 'accessory';
-  if (RE_HAIR_OR_EYE.test(t) || RE_BODY_OR_SKIN.test(t)) return null;
-  if (RE_GARMENT_MODIFIER.test(t)) return 'modifier';
-  return null;
+function safeName(name: string): boolean {
+  return !!name.trim() && !/[<>\r\n]/.test(name) && !['__proto__', 'constructor', 'prototype'].includes(name);
 }
 
-function dedupe(items: string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const item of items) {
-    const key = item.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      out.push(item);
-    }
-  }
-  return out;
+export function wardrobeName(names: CharIdentityIndex, raw: string): string {
+  const name = raw.trim();
+  if (!safeName(name)) return '';
+  const match = names.resolve(name);
+  if (match.kind === 'ambiguous') return '';
+  if (match.kind === 'bound') return match.name;
+  names.add(name);
+  return name;
 }
 
-function extractFrameLayers(tag: string): {
-  isMale: boolean;
-  maleTraits: string[];
-  layers: Partial<Record<GarmentLayer, string[]>>;
-} {
-  const tokens = tag.split(',').map(s => s.trim()).filter(Boolean);
-  let isMale = false;
-  const maleTraits: string[] = [];
-  const layers: Partial<Record<GarmentLayer, string[]>> = {};
-  let lastGarmentLayer: GarmentLayer | null = null;
-
-  for (const raw of tokens) {
-    if (/^(?:\d*\s*)?(?:boy|boys|male|man)$/i.test(raw)) {
-      isMale = true;
-      continue;
-    }
-    if (RE_MALE_STABLE_TRAIT.test(raw)) {
-      maleTraits.push(raw);
-    }
-    const kind = classifyToken(raw);
-    if (!kind) {
-      lastGarmentLayer = null;
-      continue;
-    }
-    if (kind === 'modifier') {
-      if (lastGarmentLayer && lastGarmentLayer !== 'accessory') {
-        (layers[lastGarmentLayer] ??= []).push(raw);
-      }
-      continue;
-    }
-    (layers[kind] ??= []).push(raw);
-    lastGarmentLayer = kind;
-  }
-
-  for (const key of Object.keys(layers) as GarmentLayer[]) {
-    layers[key] = dedupe(layers[key]!);
-  }
-  return { isMale, maleTraits: dedupe(maleTraits), layers };
+export interface WardrobeHistory {
+  entries: ActiveWardrobeEntry[];
+  continuing: boolean;
 }
 
-export function extractRecentWardrobes(
-  chat: readonly STMessage[],
-  targetFloor: number,
-  maxScanAiFloors = MAX_FALLBACK_AI_FLOORS,
-): CharacterWardrobeSnapshot[] {
-  const aiFloors: number[] = [];
-  for (let floor = 0; floor < targetFloor && floor < chat.length; floor += 1) {
-    if (isAiStoryMessage(chat[floor])) aiFloors.push(floor);
+function legacyFrames(message: STMessage, initialAway: boolean) {
+  const frames = [];
+  let offset = 0;
+  let line = 0;
+  let cursor = -1;
+  const { points } = wardrobeScene(prepareTargetText(message.mes, ['bbi_image']).segments, initialAway);
+  for (const raw of parseImageTags(message.mes)) {
+    const i = message.mes.indexOf(raw, offset);
+    line += message.mes.slice(offset, i).match(/\r\n?|\n/g)?.length ?? 0;
+    while (cursor + 1 < points.length && points[cursor + 1].line <= line) cursor++;
+    const away = points[cursor]?.away ?? initialAway;
+    line += raw.match(/\r\n?|\n/g)?.length ?? 0;
+    offset = i + raw.length;
+    const content = parseImageTagContent(raw);
+    content.characters = content.characters.filter(c => !c.localOnly);
+    if (!content.characters.length) continue;
+    const foreign = away || nonRealFrame(content);
+    if (imageTagKind(content) !== 'comic') frames.push({ content, foreign });
   }
-  const scanFloors = aiFloors.slice(-Math.max(1, maxScanAiFloors));
-  const byName = new Map<string, CharacterWardrobeSnapshot>();
-
-  for (const floor of scanFloors) {
-    const mes = chat[floor]?.mes ?? '';
-    const rawTags = parseImageTags(mes);
-    if (!rawTags.length) continue;
-
-    for (const rawTag of rawTags) {
-      const content = parseImageTagContent(rawTag);
-      if (imageTagKind(content) === 'comic' || !content.characters.length) continue;
-
-      for (const ch of content.characters) {
-        const name = ch.name.trim();
-        if (!name) continue;
-        const parsed = extractFrameLayers(ch.tag);
-        const hasGarment = Object.keys(parsed.layers).length > 0;
-        const hasMaleInfo = parsed.isMale && parsed.maleTraits.length > 0;
-        if (!hasGarment && !hasMaleInfo) continue;
-
-        let snap = byName.get(name);
-        if (!snap) {
-          snap = {
-            name,
-            lastFloor: floor,
-            isMale: parsed.isMale,
-            maleTraits: [],
-            layers: {},
-          };
-          byName.set(name, snap);
-        }
-        snap.lastFloor = floor;
-        if (parsed.isMale) snap.isMale = true;
-        if (parsed.isMale && parsed.maleTraits.length) {
-          snap.maleTraits = dedupe([...snap.maleTraits, ...parsed.maleTraits]).slice(0, 4);
-        }
-
-        if (parsed.layers.dress?.length && !parsed.layers.top?.length && !parsed.layers.bottom?.length) {
-          const isUmbrellaUniform = parsed.layers.dress.every(t => /\buniform\b/i.test(t));
-          if (!isUmbrellaUniform) {
-            delete snap.layers.top;
-            delete snap.layers.bottom;
-          }
-        }
-        if ((parsed.layers.top?.length || parsed.layers.bottom?.length) && !parsed.layers.dress?.length) {
-          const hasConcretePiece = [...(parsed.layers.top ?? []), ...(parsed.layers.bottom ?? [])].some(
-            t => !/\bsleeves?$/i.test(t),
-          );
-          if (hasConcretePiece && snap.layers.dress) {
-            const oldDressIsUniform = snap.layers.dress.tags.every(t => /\buniform\b/i.test(t));
-            if (!oldDressIsUniform) delete snap.layers.dress;
-          }
-        }
-
-        for (const layer of Object.keys(parsed.layers) as GarmentLayer[]) {
-          const tags = parsed.layers[layer];
-          if (!tags?.length) continue;
-          if ((layer === 'top' || layer === 'outer') && tags.every(t => /\bsleeves?$/i.test(t)) && snap.layers[layer]) {
-            continue;
-          }
-          snap.layers[layer] = { tags, floor };
-        }
-      }
-    }
-  }
-
-  return [...byName.values()]
-    .sort((a, b) => b.lastFloor - a.lastFloor)
-    .slice(0, MAX_CHARACTERS);
+  return frames;
 }
 
-const LAYER_ORDER: GarmentLayer[] = ['outer', 'dress', 'top', 'bottom', 'legwear', 'footwear', 'accessory'];
+function rememberLegacy(
+  byName: Map<string, CharacterWardrobeSnapshot>, name: string, tag: string, floor: number,
+) {
+  const parsed = parseOutfit(tag);
+  const tokens = tag.split(',').map(t => t.trim());
+  const male = tokens.some(t => /^(?:\d*\s*)?(?:boy|boys|male|man)$/i.test(t));
+  const traits = male ? tokens.filter(t => RE_MALE_STABLE_TRAIT.test(t)) : [];
+  if (!hasWardrobe(parsed) && !traits.length) return;
+  const snap: CharacterWardrobeSnapshot = byName.get(name) ??
+    { name, lastFloor: floor, isMale: false, maleTraits: [], layers: {}, state: emptyWardrobe() };
+  snap.lastFloor = floor;
+  snap.isMale ||= male;
+  snap.maleTraits = [...new Set([...snap.maleTraits, ...traits])].slice(0, 4);
+  const previous = snap.state;
+  snap.state = mergeWardrobe(previous, parsed);
+  for (const layer of LAYER_ORDER) {
+    const item = snap.state.layers[layer];
+    if (!item || item === previous.layers[layer]) continue;
+    snap.layers[layer] = { tags: layerTokens(item), floor };
+  }
+  byName.set(name, snap);
+}
 
+const dedupe = (items: string[]) => [...new Set(items)];
 function formatFallbackSnapshot(snap: CharacterWardrobeSnapshot): string {
   const recentTags: string[] = [];
   const olderByFloor = new Map<number, string[]>();
@@ -344,78 +275,149 @@ function formatFallbackSnapshot(snap: CharacterWardrobeSnapshot): string {
     const tags = dedupe(olderByFloor.get(f)!);
     if (tags.length) parts.push(`[第${f}楼未拍到部位延续] ${tags.join(', ')}`);
   }
+  const physical = Object.values(snap.state.conditions).filter(Boolean);
+  if (physical.length) parts.push(physical.join(', '));
   return parts.join(' ｜ ');
 }
 
-/**
- * 重放 targetFloor 之前的按楼衣着状态：
- * 1. 按楼顺序重放 `extra[BBI_WARDROBE_EXTRA_KEY]`（精确记录零图楼/特写楼的楼末穿脱与换装）；
- * 2. 叠加 chatMetadata 中的手动覆盖；
- * 3. 对尚无楼末存档的角色（旧聊天），自动用历史 `<bbi_image>` 提取兜底。
- */
-export function wardrobeStateBeforeFloor(
-  chat: readonly STMessage[],
-  targetFloor: number,
-  chatMetadata?: Record<string, unknown> | null,
-): ActiveWardrobeEntry[] {
-  const byName = new Map<string, ActiveWardrobeEntry>();
-  const upper = Math.min(targetFloor, chat.length);
-
-  for (let floor = 0; floor < upper; floor += 1) {
-    const delta = readWardrobeFloorDelta(chat[floor]);
-    if (!delta) continue;
-    for (const [name, outfit] of Object.entries(delta.entries)) {
-      byName.set(name, { name, outfit, floor, source: 'floor' });
+/** 每个活跃 swipe 只读一次。旧图是独立的低优先级证据，永远不能改动已知层。 */
+function replay(
+  chat: readonly STMessage[], targetFloor: number, meta: Record<string, unknown> | null | undefined,
+  profiles: readonly CharTagEntry[], limit: number, imagesOnly = false,
+) {
+  const names = new CharIdentityIndex(profiles);
+  const ledger = new Map<string, ActiveWardrobeEntry>();
+  const fallback = new Map<string, CharacterWardrobeSnapshot>();
+  const floors: number[] = [];
+  for (let i = 0; i < Math.min(targetFloor, chat.length); i++) {
+    const msg = chat[i];
+    // 旧存档中也有空正文、仅含有效增量的楼。
+    if ((!imagesOnly && msg?.extra?.[BBI_WARDROBE_EXTRA_KEY]) || isAiStoryMessage(msg)) floors.push(i);
+  }
+  const from = floors[Math.max(0, floors.length - Math.max(1, limit))] ?? 0;
+  let continuing = false;
+  for (const floor of floors) {
+    const message = chat[floor];
+    const delta = imagesOnly ? null : readWardrobeFloorDelta(message);
+    const initialAway = continuing;
+    const scene = wardrobeScene(prepareTargetText(stripImageTags(message.mes), []).segments, initialAway);
+    continuing = delta?.continuing ?? scene.continuing;
+    if (initialAway && delta?.continuing === undefined && scene.points.every(point => point.away)) continue;
+    const boundaries = delta?.states
+      ? [{ day: delta.reset === 'day', publicScene: delta.reset === 'public' }]
+      : scene.points;
+    const expired = new Map<string, WardrobeState>();
+    for (const point of boundaries) {
+      if (!point.day && !point.publicScene) continue;
+      for (const [key, entry] of ledger) {
+        if (!invalidates(point, entry.state)) continue;
+        expired.set(key, entry.state);
+        ledger.set(key, { ...entry, floor, state: staleWardrobe(), outfit: '' });
+      }
+      for (const [key, snap] of fallback) {
+        if (!invalidates(point, snap.state)) continue;
+        fallback.delete(key);
+        if (!ledger.has(key)) ledger.set(key, { name: key, source: 'floor', floor, state: staleWardrobe(), outfit: '' });
+      }
+    }
+    // 新存档即使没有人物也保留空 states，禁止将被隔离的帧或后加的选段重新当成旧图。
+    const images = !delta?.states && (floor >= from || !!delta) && /<bbi_image>/i.test(message.mes)
+      ? legacyFrames(message, initialAway) : [];
+    const isolated = scene.mixed || images.some(frame => frame.foreign);
+    if (delta && (delta.states || !isolated)) {
+      const changes = delta.states ?? Object.fromEntries(Object.entries(delta.entries)
+        .map(([n, raw]) => [n, parseOutfit(raw, true)]));
+      for (const [spelling, patch] of Object.entries(changes)) {
+        const name = wardrobeName(names, spelling);
+        if (!name || !hasWardrobe(patch)) continue;
+        if (!delta.states && expired.has(name) && incompatibleOutfit(patch) &&
+          outfitText(expired.get(name)!) === outfitText(patch) && !scene.points.some(p => p.change)) continue;
+        const state = mergeWardrobe(ledger.get(name)?.state ?? emptyWardrobe(), patch);
+        ledger.set(name, { name, state, outfit: outfitText(state), floor, source: 'floor' });
+      }
+    }
+    if (floor < from) continue;
+    for (const { content, foreign } of images) {
+      if (foreign) continue;
+      for (const ch of content.characters) {
+        const name = wardrobeName(names, ch.name);
+        if (name) rememberLegacy(fallback, name, ch.tag, floor);
+      }
     }
   }
 
-  // Fallback for legacy chats or characters without explicit floor-end wardrobe delta yet
-  const fallbackSnaps = extractRecentWardrobes(chat, targetFloor);
-  for (const snap of fallbackSnaps) {
-    if (byName.has(snap.name)) continue;
-    const text = formatFallbackSnapshot(snap);
-    if (text) {
-      byName.set(snap.name, {
-        name: snap.name,
-        outfit: text,
-        floor: snap.lastFloor,
-        source: 'image-fallback',
-      });
+  for (const [name, snap] of fallback) {
+    const known = ledger.get(name);
+    if (!known) {
+      ledger.set(name, { name, state: snap.state, outfit: formatFallbackSnapshot(snap),
+        floor: snap.lastFloor, source: 'image-fallback' });
+      continue;
     }
+    const state = known.state;
+    for (const layer of LAYER_ORDER) {
+      const value = snap.state.layers[layer];
+      if (!value || state.layers[layer]) continue;
+      if (layer === 'dress' && (state.layers.top || state.layers.bottom) &&
+        !value.tags.some(t => /\buniform\b/i.test(t))) continue;
+      if ((layer === 'top' || layer === 'bottom') && state.layers.dress?.state === 'set' &&
+        !state.layers.dress.tags.some(t => /\buniform\b/i.test(t))) continue;
+      state.layers[layer] = value;
+    }
+    state.conditions = { ...snap.state.conditions, ...state.conditions };
+    known.outfit = outfitText(state);
   }
 
-  // Manual overrides from Characters UI always win
-  const overrides = readManualWardrobeOverrides(chatMetadata);
-  for (const [name, outfit] of Object.entries(overrides)) {
-    byName.set(name, { name, outfit, floor: -1, source: 'manual' });
+  for (const [key, outfit] of Object.entries(readManualWardrobeOverrides(meta))) {
+    const name = wardrobeName(names, key);
+    if (name) ledger.set(name, { name, outfit, state: parseOutfit(outfit, true), floor: -1, source: 'manual' });
   }
 
-  return [...byName.values()]
-    .sort((a, b) => {
-      if (a.source === 'manual' && b.source !== 'manual') return -1;
-      if (b.source === 'manual' && a.source !== 'manual') return 1;
-      return b.floor - a.floor;
-    })
-    .slice(0, MAX_CHARACTERS);
+  const entries = [...ledger.values()].sort((a, b) =>
+    Number(b.source === 'manual') - Number(a.source === 'manual') || b.floor - a.floor);
+  return { entries, continuing, fallback };
 }
 
-/** 获取当前聊天的最新角色衣着列表（供角色管理页展示与编辑）。 */
+export function extractRecentWardrobes(
+  chat: readonly STMessage[], targetFloor: number, maxScanAiFloors = MAX_FALLBACK_AI_FLOORS,
+): CharacterWardrobeSnapshot[] {
+  const { fallback } = replay(chat, targetFloor, null, [], maxScanAiFloors, true);
+  return [...fallback.values()].sort((a, b) => b.lastFloor - a.lastFloor).slice(0, MAX_CHARACTERS);
+}
+
+export function wardrobeHistory(
+  chat: readonly STMessage[], targetFloor: number, chatMetadata?: Record<string, unknown> | null,
+  profiles: readonly CharTagEntry[] = charTagsBeforeFloor(targetFloor),
+): WardrobeHistory {
+  const { entries, continuing } = replay(chat, targetFloor, chatMetadata, profiles, MAX_FALLBACK_AI_FLOORS);
+  return { entries, continuing };
+}
+
+export function wardrobeStateBeforeFloor(
+  chat: readonly STMessage[], targetFloor: number, chatMetadata?: Record<string, unknown> | null,
+  profiles?: readonly CharTagEntry[],
+): ActiveWardrobeEntry[] {
+  return wardrobeHistory(chat, targetFloor, chatMetadata, profiles).entries;
+}
+
 export function currentChatWardrobeEntries(): ActiveWardrobeEntry[] {
   const ctx = getContext();
-  if (!ctx?.chat?.length) return [];
-  return wardrobeStateBeforeFloor(ctx.chat, ctx.chat.length, ctx.chatMetadata);
+  return ctx?.chat ? wardrobeStateBeforeFloor(ctx.chat, ctx.chat.length, ctx.chatMetadata) : [];
 }
 
-/**
- * 格式化给写词模型看的【角色当前衣着与状态库】区块；无记录时返回空串。
- */
 export function buildRecentWardrobeBlock(
-  chat: readonly STMessage[],
-  targetFloor: number,
-  chatMetadata?: Record<string, unknown> | null,
+  chat: readonly STMessage[], targetFloor: number, chatMetadata?: Record<string, unknown> | null,
+  profiles?: readonly CharTagEntry[],
 ): string {
-  const entries = wardrobeStateBeforeFloor(chat, targetFloor, chatMetadata);
-  if (!entries.length) return '';
+  const history = wardrobeHistory(chat, targetFloor, chatMetadata, profiles);
+  const target = chat[targetFloor];
+  return formatWardrobeBlock(history, target ? prepareTargetText(stripImageTags(target.mes), []).segments : []);
+}
+
+export function formatWardrobeBlock(history: WardrobeHistory, segments: readonly TargetSegment[]): string {
+  const opening = wardrobeScene(segments, history.continuing).points[0];
+  const entries = history.entries.filter(e => !!e.outfit && (e.source === 'manual' || !opening ||
+    !invalidates(opening, e.state))).slice(0, MAX_CHARACTERS);
+  if (opening?.away || !entries.length) return '';
 
   const lines: string[] = [
     '【角色当前衣着与状态库】[floor-persisted wardrobe ledger before this floor; NOT permanent profile]',

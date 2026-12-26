@@ -1,0 +1,245 @@
+import { CLOTHING_LAYERS, tokenKey, visibilityMask, type ClothingLayer } from './visibilityMask';
+import { FORBIDDEN_SUBTAG } from '@/st/imageTagRegex';
+
+export type GarmentLayer = ClothingLayer;
+export const LAYER_ORDER: GarmentLayer[] = ['outer', 'dress', 'top', 'bottom', 'legwear', 'footwear', 'innerwear', 'accessory'];
+export type LayerStatus = 'set' | 'cleared' | 'stale';
+const conditionRules = {
+  wet: /\b(?:wet|damp|soaked|drenched|dripping|rain-soaked)\b/,
+  sweat: /\b(?:sweat|sweating|sweaty|perspiration)\b/,
+  tearTrail: /\b(?:tears?|tearful|tear[ -]?(?:trails?|streaks?|stains?|tracks?|marks?|streaked))\b/,
+  blood: /\b(?:blood|bloody|bloodstained|bleeding)\b/,
+  dust: /\b(?:dust|dusty|mud|muddy)\b/,
+  stain: /\b(?:stains?|stained|dirty|soiled)\b/,
+  torn: /\b(?:torn|damaged|ripped|shredded|broken)\b/,
+  rolled: /\b(?:rolled(?:[ -]up)?|sleeves up)\b/,
+  open: /\b(?:open|unbuttoned|unzipped|undone)\b/,
+  lifted: /\b(?:lift|lifted|pulled up|hiked up)\b/,
+  lowered: /\b(?:lowered|pulled down|slipped off|down|aside)\b/,
+};
+export type Condition = keyof typeof conditionRules;
+const conditionKeys = Object.keys(conditionRules) as Condition[];
+/** 空值是显式恢复。人物和每件衣物各自保有状态，换掉外套不会抹掉脸上的泪痕。 */
+export type Conditions = Partial<Record<Condition, string | null>>;
+export interface LayerRecord {
+  state: LayerStatus;
+  tags: string[];
+  conditions: Conditions;
+}
+export interface WardrobeState {
+  layers: Partial<Record<GarmentLayer, LayerRecord>>;
+  conditions: Conditions;
+  /** 只供旧字符串档案保留无法分层的附注，绝不注入画面。 */
+  notes?: string[];
+}
+
+export const emptyWardrobe = (): WardrobeState => ({ layers: {}, conditions: {} });
+export const hasWardrobe = (s: WardrobeState) =>
+  !!(Object.keys(s.layers).length || Object.keys(s.conditions).length || s.notes?.length);
+
+const RE_COUNT_OR_SEX = /^(?:\d*\s*)?(?:girl|girls|boy|boys|female|male|woman|man|solo)$/i;
+const RE_HAIR_OR_EYE = /\b(?:hair|bangs|sidelocks|ponytail|twintails|braid|braids|hair bun|double bun|bob cut|hime cut|updo|ahoge|eyes|pupils|eyelashes|eyebrows|heterochromia|closed eyes|one eye closed|half-closed eyes)\b/i;
+const RE_BODY_OR_SKIN = /\b(?:skin|complexion|tan|tanned|pale|freckles|mole|fang|breasts|chest|waist|hips|thighs|slim|petite|curvy|toned|tall|muscular|slender)\b/i;
+export const RE_MALE_STABLE_TRAIT = /\b(?:short .*hair|long .*hair|medium .*hair|messy .*hair|black hair|brown hair|blonde hair|white hair|grey hair|silver hair|red hair|blue hair|forehead scar|scar on|facial scar|beard|mustache|stubble)\b/i;
+
+const RE_ACTION_OR_POSE = /^(?:source#|target#|mutual#)|\b(?:standing|sitting|lying|kneeling|crouching|leaning|walking|running|jumping|falling|looking|gazing|staring|smiling|smile|grin|laughing|frown|pout|blush|embarrassed|surprised|crying|tears|angry|serious|sad|worried|scared|smug|expressionless|trembling|shivering|sweat|nervous|awkward|shy|gentle|happy|annoyed|tense|stiff|relieved|curious|holding|grabbing|pulling|pushing|reaching|pointing|hugging|carrying|piggyback|straddling|groping|biting|licking|kissing|kicking|smoking|waving|shushing|adjusting|supporting|pinned|arm around|hand on|hands on|hands up|hands behind|hands clasped|interlocked fingers|head bowed|head tilt|open mouth|clenched teeth|tongue out|red around eyes|forearm|reaching in|walking away)\b/i;
+
+const RE_DRESS = /\b(?:dress|sundress|minidress|gown|cheongsam|qipao|hanfu|ruqun|kimono|yukata|jumpsuit|romper|overall|overalls|swimsuit|bikini|one-piece|bodysuit|leotard|nightgown|babydoll|robe|bathrobe|pajamas|pyjamas|sleepwear|uniform|sailor uniform|maid outfit|police uniform|nurse uniform|hospital gown|wedding dress)\b/i;
+const RE_OUTER = /\b(?:jacket|coat|trench coat|overcoat|blazer|cardigan|hoodie|parka|windbreaker|cape|capelet|cloak|shawl|haori|bolero|sweater vest|vest|waistcoat|poncho|fur coat|leather jacket|denim jacket)\b/i;
+const RE_TOP = /\b(?:shirt|sweatshirt|blouse|t-shirt|tee|sweater|knit|pullover|turtleneck|camisole|tank top|crop top|tube top|polo|jersey|corset|bustier|bikini top|sailor collar|collared shirt|top)\b/i;
+const RE_BOTTOM = /\b(?:skirt|miniskirt|pleated skirt|pencil skirt|long skirt|pants|trousers|jeans|shorts|short shorts|hotpants|leggings|sweatpants|joggers|culottes|hakama|bikini bottom|bloomers|gym shorts)\b/i;
+const RE_LEGWEAR = /\b(?:pantyhose|tights|stockings|thighhighs|kneehighs|socks|ankle socks|loose socks|fishnets|garter|bare legs|barefoot)\b/i;
+const RE_FOOTWEAR = /\b(?:shoe|shoes|loafers|sneakers|boots|heels|high heels|pumps|sandals|slippers|mary janes|flats|oxfords|no shoes|barefoot)\b/i;
+const RE_ACCESSORY = /\b(?:necktie|tie|bowtie|ribbon|scarf|choker|collar|belt|sash|apron|gloves|fingerless gloves|hat|cap|beret|bucket hat|beanie|hood|mask|surgical mask|glasses|eyewear|sunglasses|handbag|shoulder bag|backpack|bag|tote bag|scrunchie|hairpin|hairclip|earrings|necklace|pendant|bracelet|watch|veil|earmuffs|muffler)\b/i;
+const RE_GARMENT_MODIFIER = /\b(?:sleeves|sleeveless|short sleeves|long sleeves|puffy sleeves|rolled-up sleeves|collared|v-neck|square neckline|off shoulder|halterneck|high collar|pleated|plaid|striped|floral print|lace|ruffled|frilled|sheer|see-through|shiny|opaque|knitted|denim|leather|silk|satin|velvet|wool|open|unbuttoned|buttoned|unzipped|wet|damp|torn|ripped|loose|fitted|cropped|high-waisted|knee-length|ankle-length)\b/i;
+
+const RE_INNER = /\b(?:bra|bralette|panties|underwear|innerwear|boxers|briefs|lingerie|undershirt|underpants|sports bra|slip)\b/;
+const modifier = /^(?:open|torn|damaged|ripped|wet|soaked|dirty|damp|bloody|dusty|stained|rolled[ -]up|unzipped|unbuttoned)$/;
+const umbrella = (tags: string[]) => tags.some(t => /\buniform\b/.test(tokenKey(t))) &&
+  !tags.some(t => /\b(?:dress|gown|one[ -]piece)\b/.test(tokenKey(t)));
+
+export function garmentLayer(token: string): GarmentLayer | undefined {
+  const t = tokenKey(token);
+  if (!t || t.length > 96 || RE_COUNT_OR_SEX.test(t) || RE_ACTION_OR_POSE.test(t.replace(/\bsweat\b/g, '')) ||
+    /\b(?:on (?:the )?(?:floor|bed|desk|chair|hanger|table|ground)|in (?:her |his |one )?hands?|draped over (?:a |the )?chair)\b/.test(t)) return;
+  if (RE_INNER.test(t)) return 'innerwear';
+  if (RE_FOOTWEAR.test(t)) return 'footwear';
+  if (RE_LEGWEAR.test(t)) return 'legwear';
+  if (RE_OUTER.test(t)) return 'outer';
+  if (/\b(?:dress shirt|bikini top)\b/.test(t)) return 'top';
+  if (/\b(?:dress pants|bikini bottom)\b/.test(t)) return 'bottom';
+  if (RE_DRESS.test(t)) return 'dress';
+  if (RE_BOTTOM.test(t)) return 'bottom';
+  if (RE_TOP.test(t)) return 'top';
+  if (RE_ACCESSORY.test(t)) return 'accessory';
+}
+
+function conditionsOf(token: string, garment: boolean): Conditions {
+  const key = tokenKey(token);
+  const set: Conditions = {};
+  for (const kind of conditionKeys) {
+    if (!garment && ['open', 'lifted', 'lowered', 'rolled', 'torn'].includes(kind) &&
+      !/\b(?:clothes|clothing|sleeves|outfit)\b/.test(key)) continue;
+    if (conditionRules[kind].test(key)) set[kind] = token;
+  }
+  if (/\b(?:dry|dried|no longer wet)\b/.test(key)) set.wet = null;
+  if (/\b(?:buttoned|zipped|closed)\b/.test(key) && garment) set.open = null;
+  if (/^(?:clean|clean clothes|washed)$/.test(key)) set.dust = set.blood = set.stain = null;
+  if (/\b(?:tears wiped|no tears|wiped tears|dried tears)\b/.test(key)) set.tearTrail = null;
+  return set;
+}
+
+function record(state: LayerStatus, tags: string[] = []): LayerRecord {
+  return { state, tags, conditions: {} };
+}
+
+export function staleWardrobe(): WardrobeState {
+  const next = emptyWardrobe();
+  for (const layer of CLOTHING_LAYERS) next.layers[layer] = record('stale');
+  for (const kind of conditionKeys) next.conditions[kind] = null;
+  return next;
+}
+
+/** 从一个角色块或旧格式 wardrobe 值提取稀疏证据。省略的层保持 unknown。 */
+export function parseOutfit(raw: string, legacy = false): WardrobeState {
+  const result = emptyWardrobe();
+  let last: GarmentLayer | undefined;
+  for (const atom of raw.split(/[,，;；]/).map(t => t.trim()).filter(Boolean)) {
+    if (atom.length > 128 || FORBIDDEN_SUBTAG.test(atom)) continue;
+    const key = tokenKey(atom);
+    const layer = garmentLayer(atom);
+    const removal = visibilityMask('', atom).modifiers;
+    let removed = false;
+    for (const [name, marks] of removal) {
+      if (!marks.has('removed') || /\b(?:off shoulder|off-the-shoulder|off white|off-white)\b/.test(key)) continue;
+      result.layers[name] = record('cleared', [atom]);
+      removed = true;
+    }
+    if (removed) { last = undefined; continue; }
+    const attached = !layer && last && last !== 'accessory' &&
+      (modifier.test(key) || RE_GARMENT_MODIFIER.test(key)) &&
+      !RE_HAIR_OR_EYE.test(key) && !RE_BODY_OR_SKIN.test(key) && !RE_ACTION_OR_POSE.test(key) &&
+      !/\b(?:clothes|clothing|hands?|face|floor|ground|road|wall|door|window)\b/.test(key);
+    const name = layer ?? (attached ? last : undefined);
+    if (name) {
+      const item = result.layers[name] ??= record('set');
+      if (item.state === 'set') {
+        if (!item.tags.includes(atom)) item.tags.push(atom);
+        Object.assign(item.conditions, conditionsOf(atom, true));
+      }
+      last = name;
+      continue;
+    }
+    last = undefined;
+    const body = /^(?:wet|dry|damp|soaked|drenched|sweaty|sweat|sweating|tears|blood|bloody|dirty|dusty|clean|washed|stained|muddy)$|\b(?:clothes|clothing|outfit|skin|body|sweat|sweating|sweaty|face|cheeks?|hair|hands?|arms?|legs?|blood|tears?|tear[ -]?(?:trails?|tracks?|stains?|streaks?)|sleeves)\b/.test(key);
+    const conditions = body ? conditionsOf(atom, false) : {};
+    if (Object.keys(conditions).length) Object.assign(result.conditions, conditions);
+    else if (legacy) (result.notes ??= []).push(atom);
+  }
+  return result;
+}
+
+function baseOf(value: string): string {
+  let key = tokenKey(value);
+  for (const re of Object.values(conditionRules)) key = key.replace(re, '');
+  return key.replace(/\b(?:dry|clean|buttoned|zipped|closed)\b/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function mergeLayer(old: LayerRecord | undefined, incoming: LayerRecord): LayerRecord {
+  if (old?.state !== 'set' || incoming.state !== 'set') return incoming;
+  const current = baseOf(incoming.tags[0]);
+  const previous = baseOf(old.tags[0]);
+  // 通用状态词如 wet shirt 不应丢掉原有的 white。换款时不转移上一件衣物的污渍。
+  const generic = previous.endsWith(' ' + current);
+  if (current !== previous && !generic) return incoming;
+  const conditions = { ...old.conditions, ...incoming.conditions };
+  const tags = [...incoming.tags];
+  if (generic && !Object.keys(incoming.conditions).length) tags[0] = old.tags[0];
+  for (const kind of conditionKeys) {
+    if (conditions[kind] === null && tags[0] === old.tags[0] && old.conditions[kind]) tags[0] = previous;
+  }
+  if (generic && tags[0] !== old.tags[0]) tags.unshift(previous);
+  for (const tag of old.tags.slice(1)) {
+    if (!Object.values(old.conditions).includes(tag) && !tags.includes(tag)) tags.push(tag);
+  }
+  return { state: 'set', tags: [...new Set(tags)], conditions };
+}
+
+/** 纯合并。冲突消除也写入屏障，旧图永远不能再次补回互斥的款式。 */
+export function mergeWardrobe(old: WardrobeState, patch: WardrobeState): WardrobeState {
+  const next: WardrobeState = {
+    ...old, layers: { ...old.layers }, conditions: { ...old.conditions, ...patch.conditions },
+    ...(patch.notes ? { notes: patch.notes } : {}),
+  };
+  for (const layer of LAYER_ORDER) {
+    const value = patch.layers[layer];
+    if (value) next.layers[layer] = mergeLayer(old.layers[layer], value);
+  }
+  const dress = patch.layers.dress;
+  // 明确整套睡衣已上身时，领带、围裙等外穿搭配不能挂在新睡衣上。
+  const sleep = /\b(?:sleepwear|pajamas?|pyjamas?|bathrobe|nightgown)\b/i;
+  if ((dress?.tags.some(t => sleep.test(t)) ||
+      (patch.layers.top?.tags.some(t => sleep.test(t)) && patch.layers.bottom?.tags.some(t => sleep.test(t))))) {
+    if (!patch.layers.outer && old.layers.outer?.state === 'set') next.layers.outer = record('stale');
+    if (!patch.layers.accessory && old.layers.accessory?.tags.some(t => /\b(?:tie|necktie|apron|belt|scarf)\b/i.test(t))) {
+      next.layers.accessory = record('stale');
+    }
+  }
+  if (dress?.state === 'set' && !umbrella(dress.tags)) {
+    next.layers.top = record('cleared');
+    next.layers.bottom = record('cleared');
+  } else if ((patch.layers.top?.state === 'set' || patch.layers.bottom?.state === 'set') &&
+    next.layers.dress?.state === 'set' && !umbrella(next.layers.dress.tags)) {
+    next.layers.dress = record('cleared');
+  }
+  return next;
+}
+
+export function layerTokens(item: LayerRecord): string[] {
+  const tags = [...item.tags];
+  for (const tag of Object.values(item.conditions)) {
+    if (!tag || tags.includes(tag)) continue;
+    // wet white shirt 已表达 white shirt，不复制一件无状态上衣。
+    const plain = tags.findIndex(t => baseOf(tag) === tokenKey(t));
+    if (plain >= 0) tags[plain] = tag;
+    else tags.push(tag);
+  }
+  return [...new Set(tags)];
+}
+
+export function outfitText(state: WardrobeState): string {
+  const tokens = [...(state.notes ?? [])];
+  for (const layer of LAYER_ORDER) {
+    const item = state.layers[layer];
+    if (item && item.state !== 'stale') tokens.push(...layerTokens(item));
+  }
+  for (const tag of Object.values(state.conditions)) if (tag) tokens.push(tag);
+  return [...new Set(tokens)].join(', ');
+}
+
+/** 仅接受已知槽和状态，再从落盘的原子恢复附着状态，不信任旧聊天导入的任意对象。 */
+export function readState(value: unknown): WardrobeState | undefined {
+  if (!value || typeof value !== 'object') return;
+  const raw = value as WardrobeState;
+  if (!raw.layers || typeof raw.layers !== 'object') return;
+  const safe = (t: unknown): t is string =>
+    typeof t === 'string' && !!t.trim() && t.length <= 128 && !FORBIDDEN_SUBTAG.test(t);
+  const state = emptyWardrobe();
+  const copy = (from: Conditions | undefined, to: Conditions) => {
+    for (const kind of conditionKeys) {
+      const token = from?.[kind];
+      if (token === null || safe(token)) to[kind] = token;
+    }
+  };
+  for (const layer of LAYER_ORDER) {
+    const item = raw.layers[layer];
+    if (!item || !['set', 'cleared', 'stale'].includes(item.state) || !Array.isArray(item.tags)) continue;
+    const tags = item.tags.filter(safe).slice(0, 32);
+    if (item.state === 'set' && !tags.length) continue;
+    const next = record(item.state, tags);
+    if (item.state === 'set') copy(item.conditions, next.conditions);
+    state.layers[layer] = next;
+  }
+  copy(raw.conditions, state.conditions);
+  return state;
+}

@@ -97,6 +97,7 @@ export async function applyMessageText(
   expectedSwipeId: number | null,
   expectedMessage?: STMessage,
   extraUpdate?: MessageExtraUpdates,
+  beforeNotify?: () => boolean,
 ): Promise<ApplyMessageResult> {
   const context = getContext();
   if (!context?.saveChat) return 'unavailable';
@@ -128,17 +129,31 @@ export async function applyMessageText(
     message.extra = nextExtra;
   }
 
+  const writtenExtra = message.extra;
   try {
     await context.saveChat();
   } catch (error) {
-    message.mes = previousText;
-    message.extra = previousExtra;
-    if (swipeId !== null && message.swipes && swipeId >= 0 && swipeId < message.swipes.length) {
-      message.swipes[swipeId] = previousSwipeText ?? previousText;
+    // 保存期间若已滑楼、编辑或被新写入接管，不能把旧快照盖回去。
+    if (currentSwipeId(message) === swipeId) {
+      if (message.mes === nextText) message.mes = previousText;
+      if (updates.length && message.extra === writtenExtra && writtenExtra) {
+        const restored = { ...writtenExtra };
+        for (const { key, value } of updates) {
+          if (restored[key] !== value) continue;
+          if (previousExtra && key in previousExtra) restored[key] = previousExtra[key];
+          else delete restored[key];
+        }
+        message.extra = previousExtra || Object.keys(restored).length ? restored : undefined;
+      }
+      if (swipeId !== null && message.swipes?.[swipeId] === nextText) {
+        message.swipes[swipeId] = previousSwipeText ?? previousText;
+      }
     }
     throw error;
   }
 
+  // 已调用宿主保存后不可再回滚成功写入。仅当前所有者能触发界面副作用。
+  if (beforeNotify && (getContext()?.chat[floor] !== message || message.mes !== nextText || !beforeNotify())) return 'saved';
   await emitMessageEvent(context, context.eventTypes.MESSAGE_EDITED, floor).catch(error => {
     console.warn('[柏宝绘] tag 已保存，但 MESSAGE_EDITED 事件发送失败', error);
   });

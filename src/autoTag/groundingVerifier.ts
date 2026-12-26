@@ -1,7 +1,12 @@
 import type { ChatMsg } from '@/api/client';
-import type { TargetSegment } from '@/autoTag/clean';
+import { prepareTargetText, type TargetSegment } from '@/autoTag/clean';
+import { isStoryMessage, type STMessage } from '@/st/context';
+import { selectGroundingGroup, type LintHint } from './storyConsistencyLint';
+import { tokenKey } from './visibilityMask';
 import { lintAndFixFrame, type ImageCharacterPrompt, type ImageInsertion } from '@/autoTag/protocol';
 import type { Orientation } from '@/backends/size';
+import { FORBIDDEN_SUBTAG, stripImageTags } from '@/st/imageTagRegex';
+import { nameKey } from '@/state/charIdentity';
 
 /**
  * 为单张候选图切片出「严格截至锚点 P#」的局部原文窗口，物理隔绝 P# 之后的剧透段落（A06）。
@@ -12,12 +17,7 @@ import type { Orientation } from '@/backends/size';
 export function buildGroundingWindow(segments: TargetSegment[], position: string): string {
   if (!segments.length) return '';
   const idx = segments.findIndex(seg => seg.id === position);
-  if (idx < 0) {
-    return segments
-      .slice(0, 3)
-      .map(seg => `${seg.text} ⟦${seg.id}⟧`)
-      .join('\n\n');
-  }
+  if (idx < 0) return '';
   const start = Math.max(0, idx - 2);
   const parts: string[] = [];
   if (start > 0) {
@@ -31,13 +31,29 @@ export function buildGroundingWindow(segments: TargetSegment[], position: string
   return parts.join('\n\n');
 }
 
+/** 只从目标楼以前的当前 swipe 读取，跳过系统楼、纯图楼和清洗后为空的段落。 */
+export function previousSceneHandover(chat: readonly STMessage[], floor: number, stripTags: string[] = []): string {
+  for (let i = Math.min(floor, chat.length) - 1; i >= 0; i--) {
+    const msg = chat[i];
+    if (!isStoryMessage(msg)) continue;
+    const tail = prepareTargetText(stripImageTags(msg.mes), stripTags).segments.slice(-2);
+    if (tail.length) return tail.map(s => s.text).join('\n').slice(-600);
+  }
+  return '';
+}
+
 export interface GroundingVerifyBuildOptions {
+  handover?: string;
+  lintHints?: LintHint[];
+  cutoff?: string;
   segments: TargetSegment[];
   images: ImageInsertion[];
   /** 最近服装状态摘要（如 buildRecentWardrobeBlock 产出），可为空。 */
   wardrobeBlock?: string;
   /** 角色固定外貌库文本，可为空。 */
   charLibraryText?: string;
+  /** 只附加已净化的变化和生效段号，不能把楼末值当作楼首档案。 */
+  profileUpdates?: Array<{ position: string; name: string; field: string; value: string }>;
   /** 是否开启自然语言字段 nl。 */
   nlOn: boolean;
   /** 渠道锁定的画幅方向；null 表示允许按规则自选。 */
@@ -94,8 +110,14 @@ export function buildGroundingVerifyMessages(options: GroundingVerifyBuildOption
     ? `当前画幅已锁定为 "${lockedSize}"，所有 fix 的 size 必须保持 "${lockedSize}"。`
     : 'size 仅可填 "portrait" 或 "landscape"（piggyback 用 "portrait"+cowboy shot，非 POV foot licking / 外部侧角 missionary / cunnilingus 用 "landscape"）。';
 
-  const frameBlocks = images.map((img, index) => {
-    const windowText = buildGroundingWindow(segments, img.position);
+  const hints = options.lintHints ?? [];
+  const cutoff = options.cutoff ?? selectGroundingGroup(images, hints).position;
+  const end = segments.findIndex(p => p.id === cutoff);
+  if (end < 0) return [];
+  const prefix = segments.slice(0, end + 1);
+  const windowText = buildGroundingWindow(prefix, cutoff);
+  const frameBlocks = images.flatMap((img, index) => {
+    if (img.position !== cutoff) return [];
     const candidate = {
       index,
       position: img.position,
@@ -108,27 +130,34 @@ export function buildGroundingVerifyMessages(options: GroundingVerifyBuildOption
         ...(nlOn ? { nl: c.nl } : {}),
       })),
     };
-    return [
+    return [[
       `=== 候选帧 #${index}（锚点 ${img.position}）===`,
-      `【截至 ${img.position} 的局部原文窗口】`,
-      windowText,
       `【候选 JSON】`,
       JSON.stringify(candidate),
-    ].join('\n');
+    ].join('\n')];
   });
+  if (!frameBlocks.length) return [];
 
   const userParts: string[] = [
     `[虚构作品插画一致性核验任务] ${nlNote} ${sizeNote}`,
   ];
-  if (charLibraryText?.trim()) {
-    userParts.push(charLibraryText.trim());
+  const library = [charLibraryText?.trim()];
+  const updates = options.profileUpdates?.filter(u => prefix.some(p => p.id === u.position));
+  if (updates?.length) {
+    library.push('【本楼外貌变化，仅从对应段号起生效】', JSON.stringify(updates));
   }
+  if (library.some(Boolean)) userParts.push(library.filter(Boolean).join('\n'));
   if (wardrobeBlock?.trim()) {
     userParts.push(wardrobeBlock.trim());
   }
   if (directorExemplarsText?.trim()) {
     userParts.push(directorExemplarsText.trim());
   }
+  if (options.handover?.trim()) userParts.push('【前楼场景交接】\n' + options.handover.trim().slice(-600));
+  userParts.push('【截至 ' + cutoff + ' 的局部原文窗口】\n' + windowText);
+  const selected = hints.filter(h => h.position === cutoff && images[h.index]?.position === cutoff);
+  if (selected.length) userParts.push('【体检单 lintHints，仅供核对，以原文为准】\n' + JSON.stringify(selected.slice(0, 16)));
+  userParts.push('保持候选原始 index，不重新编号。只在场景、时间、光照或核心动作确实改动时同步对应叙事句。');
   userParts.push(frameBlocks.join('\n\n'));
   userParts.push('请逐帧核对，仅对存在剧情不符、提前剧透、衣物/物件复制或高危几何问题的帧返回 JSON {"fixes":[...]}；全部正常则返回 {"fixes":[]}。');
 
@@ -165,6 +194,93 @@ export interface GroundingFixResult {
   reasons: Array<{ index: number; position: string; reason: string }>;
 }
 
+function safeField(value: unknown): value is string {
+  return typeof value === 'string' && !FORBIDDEN_SUBTAG.test(value);
+}
+
+/** NL 必须与实际变化的视觉语义相符。仅改服装、画幅、风格或换序不授权换句。 */
+const night = /\b(?:night|nighttime|midnight|moonlight|moonlit|darkness|after dark)\b/i;
+const day = /\b(?:day|morning|daylight|daytime|sunlight|sunny|sunrise|dawn|sunlit)\b/i;
+const inside = /\b(?:indoors?|inside|interior)\b/i;
+const outside = /\b(?:outdoors?|outside|exterior)\b/i;
+const sceneTerms = [
+  night, day, inside, outside,
+  /\b(?:pov|first[ -]person|viewer['’]s)\b/i,
+  /\b(?:dusk|sunset|evening|twilight)\b/i,
+  /\b(?:rain(?:y|ing)?|drizzle|downpour)\b/i, /\bsnow(?:y|ing)?\b/i,
+  /\b(?:light(?! (?:blue|pink|green|red|grey|gray|brown|purple))(?:s|ing)?|lamp(?:s|light)?|lantern|lit|glow|candlelight|neon|illumination)\b/i,
+  /\b(?:hall|hallway|corridor)\b/i,
+  ...'room bedroom kitchen classroom street office cafe garden park beach car train doorway balcony station'.split(' ')
+    .map(place => new RegExp('\\b' + place + '\\b', 'i')),
+];
+const actionTerms = [
+  /\b(?:hand(?:ing|ed)|hands (?:over|her|him|the|a)|pass(?:ing|es|ed)|giv(?:e|es|ing)|gave|offer(?:s|ed|ing)?|receiv(?:e|es|ing))\b/i,
+  /\b(?:hold(?:ing|s)?|held|carr(?:y|ies|ying)|grip(?:s|ping)?|support(?:s|ing|ed)?|help(?:s|ing|ed)?)\b/i,
+  /\b(?:walk(?:s|ing|ed)?|run(?:s|ning)?|ran|enter(?:s|ing|ed)?|step(?:s|ping|ped)?|approach(?:es|ing|ed)?)\b/i,
+  /\b(?:sit(?:s|ting)?|sat|seated)\b/i, /\b(?:stand(?:s|ing)?|stood)\b/i,
+  /\b(?:kneel(?:s|ing)?|knelt)\b/i, /\b(?:lying|lies)\b/i, /\blean(?:s|ing)?\b/i,
+  /\b(?:reach(?:es|ing|ed)?|touch(?:es|ing|ed)?|hug(?:s|ging|ged)?|embrac(?:e|es|ing)|catch(?:es|ing)?|push(?:es|ing)?|pull(?:s|ing)?)\b/i,
+  /\b(?:drop(?:s|ping|ped)?|break(?:s|ing)?|broke|shatter(?:s|ing|ed)?|fall(?:s|ing)?|fell|release(?:s|d|ing)?)\b/i,
+];
+
+function synchronizedNl(
+  old: ImageInsertion, tag: string, characters: ImageCharacterPrompt[], supplied: unknown,
+): string {
+  if (typeof supplied !== 'string') return old.nl;
+  const nl = supplied.trim().replace(/^["“]([^"”]+)["”]$/, '$1').trim();
+  if (!nl || nl.length > 360 || /[<>\r\n]/.test(nl)) return old.nl;
+  const words = (t: string) => t.split(',').map(tokenKey);
+  const added = (a: string, b: string) => {
+    const previous = new Set(words(a));
+    return words(b).filter(t => !previous.has(t));
+  };
+  const base = added(old.tag, tag);
+  const actions = [...base, ...characters.flatMap((c, i) => added(old.characters[i].tag, c.tag))];
+  const conflicts = [[day, night], [night, day], [inside, outside], [outside, inside]].some(([a, b]) =>
+    a.test(tag) && !b.test(tag) && b.test(nl));
+  if (conflicts) return old.nl;
+  const aligned = (terms: RegExp[], atoms: string[]) =>
+    terms.some(re => re.test(nl) && atoms.some(t => re.test(t)));
+  return aligned(sceneTerms, base) || aligned(actionTerms, actions) ? nl : old.nl;
+}
+
+/** 核验模型偶尔在改时间词时把其余词打乱。只恢复双方共有原子的先后，新增词留在补丁原位。 */
+function preserveSharedOrder(previous: string, proposed: string): string {
+  const atoms = (s: string) => [...new Set(s.split(',').map(t => t.trim()).filter(Boolean))];
+  const next = atoms(proposed.replace(/[\r\n]+/g, ' '));
+  const revised = new Set(next);
+  const shared = atoms(previous).filter(t => revised.has(t));
+  const common = new Set(shared);
+  let index = 0;
+  return next.map(t => common.has(t) ? shared[index++] : t).join(', ');
+}
+
+/** 角色补丁只准点改已有且唯一命中的人。任意一项不合法，整帧不动。 */
+function mergeCharacters(
+  original: ImageCharacterPrompt[], raw: unknown,
+): ImageCharacterPrompt[] | null {
+  if (raw === undefined) return original;
+  if (!Array.isArray(raw) || raw.length > original.length || (!raw.length && original.length)) return null;
+  const next = original.slice();
+  const positions = new Map(original.map((c, i) => [nameKey(c.name), i]));
+  if (positions.size !== original.length) return null;
+  for (const patch of raw) {
+    if (!patch || !safeField(patch.name) || !patch.name.trim() ||
+      !safeField(patch.tag) || !patch.tag.trim() ||
+      (patch.nl !== undefined && !safeField(patch.nl))) return null;
+    const key = nameKey(patch.name);
+    const i = positions.get(key);
+    if (i === undefined) return null;
+    positions.delete(key);
+    next[i] = {
+      name: original[i].name,
+      tag: preserveSharedOrder(original[i].tag, patch.tag),
+      nl: patch.nl?.trim().replace(/[\r\n]+/g, ' ') || original[i].nl,
+    };
+  }
+  return next;
+}
+
 /**
  * 解析核验器输出的 JSON 并安全应用到 plan.images（原地修补）。
  * 任何格式不完整或破坏性补丁（如清空多人角色块、空 tag）都会被跳过；
@@ -175,6 +291,7 @@ export function applyGroundingFixes(
   raw: string,
   nlOn: boolean,
   lockedSize: Orientation | null,
+  allowedIndices?: ReadonlySet<number>,
 ): GroundingFixResult {
   const parsed = extractVerifierJson(raw);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -188,42 +305,30 @@ export function applyGroundingFixes(
   let appliedCount = 0;
   const reasons: Array<{ index: number; position: string; reason: string }> = [];
 
+  const counts = new Map<number, number>();
+  for (const item of fixesRaw) {
+    if (Number.isInteger(item?.index)) counts.set(item.index, (counts.get(item.index) ?? 0) + 1);
+  }
   for (const item of fixesRaw) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     const rec = item as Record<string, unknown>;
-    const idx = typeof rec.index === 'number' ? Math.floor(rec.index) : -1;
-    if (idx < 0 || idx >= images.length) continue;
-
+    const idx = rec.index;
+    if (typeof idx !== 'number' || !Number.isInteger(idx) || idx < 0 ||
+      idx >= images.length || counts.get(idx) !== 1 || (allowedIndices && !allowedIndices.has(idx))) continue;
     const target = images[idx];
-    const nextTag = typeof rec.tag === 'string' && rec.tag.trim() ? rec.tag.trim() : target.tag;
-    const nextNl = nlOn
-      ? (typeof rec.nl === 'string' && rec.nl.trim() ? rec.nl.trim() : target.nl)
-      : '';
-    const nextSizeRaw = rec.size === 'portrait' || rec.size === 'landscape' ? rec.size : target.size;
+    if ((rec.position !== undefined && rec.position !== target.position) ||
+      (rec.tag !== undefined && (!safeField(rec.tag) || !rec.tag.trim())) ||
+      (rec.nl !== undefined && !safeField(rec.nl))) continue;
+    const nextChars = mergeCharacters(target.characters, rec.characters);
+    if (!nextChars) continue;
+    const nextTag = typeof rec.tag === 'string' ? preserveSharedOrder(target.tag, rec.tag) : target.tag;
+    const nextSize = rec.size === 'portrait' || rec.size === 'landscape' ? rec.size : target.size;
+    if (rec.tag === undefined && rec.characters === undefined && nextSize === target.size) continue;
 
-    let nextChars: ImageCharacterPrompt[] = target.characters;
-    if (Array.isArray(rec.characters) && rec.characters.length > 0) {
-      const parsedChars: ImageCharacterPrompt[] = [];
-      for (const c of rec.characters) {
-        if (!c || typeof c !== 'object' || Array.isArray(c)) continue;
-        const cr = c as Record<string, unknown>;
-        const cTag = typeof cr.tag === 'string' ? cr.tag.trim() : '';
-        if (!cTag) continue;
-        parsedChars.push({
-          name: typeof cr.name === 'string' ? cr.name.trim() : '',
-          tag: cTag,
-          nl: nlOn && typeof cr.nl === 'string' ? cr.nl.trim() : '',
-        });
-      }
-      // 防御：绝不允许把原本有角色块的帧误修成空角色数组
-      if (parsedChars.length > 0) {
-        nextChars = parsedChars;
-      }
-    }
-
-    const linted = lintAndFixFrame(nextTag, nextNl, nextChars, nextSizeRaw);
+    const linted = lintAndFixFrame(nextTag, target.nl, nextChars, nextSize);
+    if (!linted.tag || linted.characters.some(c => !c.tag)) continue;
+    target.nl = nlOn ? synchronizedNl(target, linted.tag, linted.characters, rec.nl) : '';
     target.tag = linted.tag;
-    target.nl = nlOn ? linted.nl : '';
     target.characters = linted.characters.map(c => ({
       name: c.name,
       tag: c.tag,

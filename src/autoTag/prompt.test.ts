@@ -95,6 +95,17 @@ function context(): STContext {
 }
 
 describe('auto tag prompt', () => {
+  it('never injects an after snapshot into either planning route', async () => {
+    for (const mode of ['independent', 'current-preset'] as const) {
+      const messages = await buildAutoTagMessages(context(), 1, {
+        enabled: true, contextMessages: 2, minImages: 0, maxImages: 1,
+        retryCount: 0, autoGenerate: false, prompts: prompts(),
+      }, { timing: 'after_latest', text: 'LATE_SNAPSHOT_SENTINEL', roles: [] },
+      undefined, null, undefined, undefined, mode);
+      expect(messages.map(m => m.content).join('')).not.toContain('LATE_SNAPSHOT_SENTINEL');
+    }
+  });
+
   it('marks only clean target paragraphs without pulling user messages before the earliest selected AI floor', async () => {
     const options: AutoTagSettings = {
       enabled: true,

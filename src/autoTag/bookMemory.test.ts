@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { readBookMemory } from '@/autoTag/bookMemory';
+import { readBookMemory, readBookMemoryBeforeFloor } from '@/autoTag/bookMemory';
 
 function mockApi(api: unknown): void {
   (globalThis as Record<string, unknown>).STBaiBaiBook = api;
@@ -11,6 +11,34 @@ afterEach(() => {
 });
 
 describe('book memory', () => {
+  it('uses before for planning even if this floor has already been summarized', () => {
+    mockApi({ apiVersion: 1, getContextAtFloor: () => ({
+      floorData: { memory: { valid: true } },
+      snapshotBefore: { protagonist: { appearance: '黑发' } },
+      snapshotAfter: { protagonist: { appearance: '金发' } },
+    }) });
+    expect(readBookMemoryBeforeFloor(1, '')?.text).toContain('黑发');
+    expect(readBookMemoryBeforeFloor(1, '')?.text).not.toContain('金发');
+    expect(readBookMemory(1, '')?.text).toContain('金发');
+  });
+
+  it('does not use an after-only snapshot as a fallback', () => {
+    mockApi({ apiVersion: 1, getContextAtFloor: () => ({
+      floorData: { memory: { valid: true } }, snapshotAfter: { protagonist: { appearance: '金发' } },
+    }) });
+    expect(readBookMemoryBeforeFloor(1, '')).toBeNull();
+  });
+
+  it('requests before from the old public API and still checks revisions', () => {
+    let attempts = 0;
+    mockApi({ apiVersion: 1, getFloor: () => ({ revision: 7, memory: { valid: true } }),
+      getSnapshot: ({ at }: { at: string }) => ({
+        revision: ++attempts === 1 ? 6 : 7, protagonist: { appearance: at },
+      }) });
+    expect(readBookMemoryBeforeFloor(1, '')?.text).toContain('before');
+    expect(attempts).toBe(2);
+  });
+
   it('parses roles only: protagonist + important npcs, absent npcs matched against body text', () => {
     mockApi({
       apiVersion: 1,

@@ -160,6 +160,24 @@ export function readBookMemory(
   bodyText: string,
   protagonistName = '主角',
 ): BookMemoryContext | null {
+  return readSnapshot(floor, bodyText, protagonistName, false);
+}
+
+/** 规划本楼只能使用楼前快照。缺失时降级为无参考，不能退回楼末。 */
+export function readBookMemoryBeforeFloor(
+  floor: number,
+  bodyText: string,
+  protagonistName = '主角',
+): BookMemoryContext | null {
+  return readSnapshot(floor, bodyText, protagonistName, true);
+}
+
+function readSnapshot(
+  floor: number,
+  bodyText: string,
+  protagonistName: string,
+  beforeOnly: boolean,
+): BookMemoryContext | null {
   const api = getBookApi();
   if (!api) return null;
   try {
@@ -169,14 +187,14 @@ export function readBookMemory(
     if (typeof api.getContextAtFloor === 'function') {
       // 优先走 getContextAtFloor:前后快照由柏宝书一次性对齐 revision,内部已保证一致。
       const data = api.getContextAtFloor({ floor });
-      const valid = !!data.floorData?.memory?.valid;
+      const valid = !beforeOnly && !!data.floorData?.memory?.valid;
       timing = valid ? 'after_latest' : 'before_latest';
       snapshot = valid ? data.snapshotAfter : data.snapshotBefore;
     } else {
       // 降级:旧版公共 API,按 D1/D2 规则逐次尝试对齐 revision
       for (let attempt = 0; attempt < 3; attempt += 1) {
         const floorData = api.getFloor(floor);
-        timing = floorData.memory.valid ? 'after_latest' : 'before_latest';
+        timing = !beforeOnly && floorData.memory.valid ? 'after_latest' : 'before_latest';
         const s = api.getSnapshot({
           floor,
           at: timing === 'after_latest' ? 'after' : 'before',

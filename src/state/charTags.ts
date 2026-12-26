@@ -1,5 +1,6 @@
 import { getContext, type STMessage } from '@/st/context';
 import { reactive } from 'vue';
+import { CharIdentityIndex, normalizeAliases } from '@/state/charIdentity';
 
 /**
  * 角色固定外貌库。
@@ -52,6 +53,8 @@ export interface CharTagChangeRecord {
 
 export interface CharTagEntry {
   name: string;
+  /** 仅手工种子支持。AI 变更不能声明别名或接管他人档案。 */
+  aliases?: string[];
   fields: Record<CharTagField, string>;
   raw: string;
   nl: string;
@@ -212,8 +215,10 @@ function normalizeEntry(raw: unknown): CharTagEntry | null {
   const legacyTags = typeof value.tags === 'string' ? value.tags.trim() : '';
   const rawTag = typeof value.raw === 'string' ? value.raw.trim() : legacyTags;
   if (!rawTag && charFieldsEmpty(fields)) return null;
+  const aliases = normalizeAliases(value.aliases, name);
   return {
     name,
+    ...(aliases.length ? { aliases } : {}),
     fields,
     raw: rawTag,
     nl: typeof value.nl === 'string' ? value.nl.trim() : '',
@@ -226,6 +231,7 @@ function normalizeEntry(raw: unknown): CharTagEntry | null {
 function cloneEntry(entry: CharTagEntry): CharTagEntry {
   return {
     ...entry,
+    ...(entry.aliases ? { aliases: [...entry.aliases] } : {}),
     fields: { ...entry.fields },
     history: entry.history.map(record => ({ ...record })),
   };
@@ -341,7 +347,11 @@ export function applyCharTagOps(
   locked?: ReadonlySet<string>,
 ): CharTagEntry[] {
   const out = entries.map(cloneEntry);
-  for (const op of ops) {
+  const names = new CharIdentityIndex(entries);
+  for (const input of ops) {
+    const match = names.resolve(input.name);
+    if (match.kind === 'ambiguous') continue;
+    const op = match.kind === 'bound' ? { ...input, name: match.name } : input;
     // 锁定角色(全局库)不接受 AI changes:无论 new 还是 set 一律丢弃
     if (locked?.has(op.name)) continue;
     if (op.kind === 'new') {
@@ -364,6 +374,7 @@ export function applyCharTagOps(
         at: op.at,
       });
       out.push(entry);
+      names.add(entry.name);
       continue;
     }
 
@@ -500,8 +511,10 @@ export function upsertCharTag(
   const name = entry.name.trim();
   if (!name || !buildEntryTag(entry)) return false;
   const previous = findCharTag(oldName ?? name);
+  const aliases = normalizeAliases(entry.aliases ?? previous?.aliases, name);
   const next: CharTagEntry = {
     name,
+    ...(aliases.length ? { aliases } : {}),
     fields: normalizeFields(entry.fields),
     raw: entry.raw.trim(),
     nl: entry.nl.trim(),

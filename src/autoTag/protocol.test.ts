@@ -22,6 +22,57 @@ function parseImagePlan(
 }
 
 describe('auto tag position protocol', () => {
+  it('accepts seven optional event kinds and discards malformed, unsupported and mismatched quote rows', () => {
+    const clean = [
+      { op: 'wear', who: '林雪', what: 'red coat', q: '第一幕' },
+      { op: 'takeOff', who: '林雪', what: 'shoes' },
+      { op: 'handoff', who: '甲', to: '乙', what: 'umbrella' },
+      { op: 'break', what: 'camera' },
+      { op: 'condition', who: '甲', value: 'sweat' },
+      { op: 'scene', value: 'next day' },
+      { op: 'world', value: 'dream' },
+    ].map(row => ({ ...row, p: 'P1' }));
+    const bad = [
+      null, {}, 12, 'wear', ['P1'], { ...clean[0], p: 1.1 }, { ...clean[0], op: 'rename' },
+      { ...clean[0], p: 'P99' }, { ...clean[0], p: 'P2' }, { ...clean[1], who: [] },
+      { ...clean[0], what: '<bbi_image>' }, { ...clean[0], value: 'X'.repeat(100) },
+      { ...clean[2], to: '' }, { ...clean[6], value: 'unknown' }, { p: 'P1', op: 'scene' },
+    ];
+    const images = [{ position: 'P1', tag: '1girl, ink' }];
+    const parse = (events?: unknown) => parseImagePlan(JSON.stringify({ images, events }), segments, 2);
+    expect(parse([...bad, ...clean]).events).toEqual(clean);
+    expect(parse(bad)).toEqual(parse());
+    expect(parse('bad')).toEqual(parse());
+    expect(parse(null)).toEqual(parse());
+    expect(parse(new Array(55).fill(clean[0])).events).toHaveLength(32);
+    expect(parse([clean[0]]).images).toEqual(parse().images);
+  });
+  it('handles an old single-person Base and keeps another actor’s open eyes independent', () => {
+    const raw = JSON.stringify({ images: [
+      { position: 'P1', tag: '1girl, dark blue eyes, dirty hands, closed eyes, ink' },
+      { position: 'P2', tag: '2girls, ink', characters: [
+        { name: '甲', tag: 'girl, closed eyes, dark blue eyes' },
+        { name: '乙', tag: 'girl, bright emerald eyes' },
+      ] },
+    ] });
+    const [solo, pair] = parseImagePlan(raw, segments, 2).images;
+    expect(solo.tag).toBe('1girl, dirty hands, closed eyes, ink');
+    expect(pair.characters.map(c => c.tag)).toEqual(['girl, closed eyes', 'girl, bright emerald eyes']);
+  });
+
+  it.each(['dark blue eyes', 'bright emerald eyes', 'light_brown_eyes', '1.2::dark blue eyes::'])(
+    'cleans closed iris %s but preserves hands, style order and quoted Base prose', iris => {
+      const raw = JSON.stringify({ images: [{
+        position: 'P1', tag: '1girl, ink, night', nl: '"She stands still in the rain."',
+        characters: [{ name: '甲', tag: 'girl, dirty hands, ' + iris + ', closed eyes, wet hair', nl: 'Dirty hands.' }],
+      }] });
+      const img = parseImagePlan(raw, segments, 1).images[0];
+      expect(img.tag).toBe('1girl, ink, night');
+      expect(img.nl).toBe('She stands still in the rain.');
+      expect(img.characters[0]).toEqual({ name: '甲', tag: 'girl, dirty hands, closed eyes, wet hair', nl: 'Dirty hands.' });
+    },
+  );
+
   it('parses a fenced JSON response and applies the local maximum', () => {
     const raw = `说明文字\n\`\`\`json
 {"images":[{"position":"P1","tag":"first scene"},{"position":"P2","tag":"second scene"}]}

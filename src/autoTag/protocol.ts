@@ -1,6 +1,8 @@
 import { validateComicLayout, type ComicLayout } from '@/backends/mossLayout';
 import { normalizeOrientation, type Orientation } from '@/backends/size';
 import type { TargetSegment } from '@/autoTag/clean';
+import { isColorTrait, tokenKey } from '@/autoTag/visibilityMask';
+import { isOtherWorld } from '@/autoTag/wardrobeScene';
 import { FORBIDDEN_SUBTAG, serializeImageTag } from '@/st/imageTagRegex';
 import {
   CHAR_TAG_FIELDS,
@@ -12,9 +14,13 @@ export interface ImageCharacterPrompt {
   name: string;
   tag: string;
   nl: string;
+  /** 插件仅在局部重写旧楼时标记，避免选段/单槽被扫描成旧图衣着证据。 */
+  localOnly?: true;
 }
 
 export interface ImageInsertion {
+  /** 可选的模型语境提示，仅内部用于隔离衣着，不进入生图标签。 */
+  world?: 'nonreal';
   /** 模型选择的目标正文位置 ID。 */
   position: string;
   /** 位置 ID 对应的原始物理行(0-based，仅插件内部使用)。 */
@@ -36,10 +42,54 @@ export interface ImageInsertion {
 
 export interface ImagePlan {
   images: ImageInsertion[];
+  events?: StoryEvent[];
+  world?: 'nonreal';
   /** AI 报告的角色库变更(建档/字段更新);调用方负责落库。 */
   changes: CharChange[];
   /** AI 报告的本楼末尾角色衣着与动态状态快照（按楼持久化，不污染永久外貌库）。 */
   wardrobe?: Record<string, string>;
+}
+
+const EVENT_OPS = ['wear', 'takeOff', 'handoff', 'break', 'condition', 'scene', 'world'] as const;
+export interface StoryEvent {
+  p: string;
+  op: typeof EVENT_OPS[number];
+  who?: string;
+  what?: string;
+  to?: string;
+  value?: string;
+  q?: string;
+}
+
+/** 每行独立验收。q 若提供，必须是对应原段的短引文，不送给核验器。 */
+export function parseStoryEvents(raw: unknown, segments: readonly TargetSegment[]): StoryEvent[] {
+  if (!Array.isArray(raw)) return [];
+  const text = new Map(segments.map(s => [s.id, s.text]));
+  const valid: StoryEvent[] = [];
+  for (const row of raw.slice(0, 128)) {
+    if (!row || typeof row !== 'object' || Array.isArray(row) || !EVENT_OPS.includes(row.op)) continue;
+    const p = typeof row.p === 'string' ? row.p.trim().toUpperCase() : '';
+    if (!text.has(p)) continue;
+    const event: StoryEvent = { p, op: row.op };
+    let malformed = false;
+    for (const key of ['who', 'what', 'to', 'value', 'q'] as const) {
+      const s = row[key];
+      if (s == null || s === '') continue;
+      if (typeof s !== 'string' || s.length > 96 || /[<>\r\n]/.test(s)) { malformed = true; break; }
+      if (s.trim()) event[key] = s.trim();
+    }
+    if (malformed || (event.q && !text.get(p)!.includes(event.q))) continue;
+    const { op, who, what, value, to } = event;
+    if (!what && !value) continue;
+    if (op === 'world' && !isOtherWorld(value ?? what) &&
+      !/^(?:real|reality|present|main|现实|当下|主线)$/i.test(value ?? what!)) continue;
+    if (op !== 'world' && op !== 'scene' && op !== 'break' && !who) continue;
+    if (op === 'handoff' && (!what || !to || who === to)) continue;
+    if (op === 'break' && !what) continue;
+    valid.push(event);
+    if (valid.length === 32) break;
+  }
+  return valid;
 }
 
 /** AI 输出的单条角色变更(宽松形状;解析后字段全部合法才保留)。 */
@@ -215,7 +265,9 @@ export function parseImagePlan(
     // 兼容模型按习惯返回 orientation / aspect 键
     const size = normalizeOrientation(entry.size ?? entry.orientation ?? entry.aspect);
     const fixed = lintAndFixFrame(tag, nl, characters, size);
-    images.push({ position, sourceLine, tag: fixed.tag, nl: fixed.nl, negative, characters: fixed.characters, size: fixed.size });
+    const other = [entry.world, entry.timeline, entry.context, entry.worldline].some(isOtherWorld);
+    images.push({ position, sourceLine, tag: fixed.tag, nl: fixed.nl, negative, characters: fixed.characters,
+      size: fixed.size, ...(other ? { world: 'nonreal' as const } : {}) });
   }
 
   const limitedImages = images.slice(0, normalizedMax);
@@ -226,8 +278,12 @@ export function parseImagePlan(
   }
 
   const wardrobe = parseWardrobe(parsed.wardrobe);
+  const events = parseStoryEvents(parsed.events, segments);
   return {
     images: limitedImages,
+    ...(events.length ? { events } : {}),
+    ...([parsed.world, parsed.timeline, parsed.context, parsed.worldline].some(isOtherWorld)
+      ? { world: 'nonreal' as const } : {}),
     changes: parseChanges(parsed.changes, positions),
     ...(wardrobe ? { wardrobe } : {}),
   };
@@ -508,7 +564,6 @@ export function lintAndFixFrame(
   const lowerBodyActRe = /^(missionary|doggystyle|sex|vaginal|anal|(?:source|target)#(?:sex|vaginal|anal))$/i;
   const offFrameFootRe = /^(curled toes|barefoot|no shoes|toes)$/i;
   const offFrameShoeRe = /(?:ankle strap heels|high heels|low heels|heels|loafers|sneakers|running shoes?|shoes|boots)$/i;
-  const irisRe = /^(?:red|orange|yellow|amber|green|aqua|blue|purple|pink|grey|gray|brown|black|golden|silver)\s+eyes$/i;
   const gazeRe = /^looking\s+(?:at|away|down|up|back|to the side|over shoulder)/i;
   const povMaleLeakRe = /^(standing|sitting|sitting on bed|sitting on bathtub edge|sitting on chair|short\s+\w+\s+hair|layered hair|forehead|profile|back of head)$/i;
 
@@ -516,12 +571,17 @@ export function lintAndFixFrame(
     baseTags = baseTags.filter(t => !lowerBodyActRe.test(t));
   }
 
+  const closed = (t: string) => /^(?:closed eyes|eyes closed|eyes shut|shut eyes|eyes tightly closed|tightly closed eyes)$/.test(tokenKey(t));
+  const soloClosed = !hasMulti && chars.length <= 1 && baseTags.some(closed);
+  if (soloClosed || (!hasMulti && chars.length === 1 && chars[0].tags.some(closed))) {
+    baseTags = baseTags.filter(t => !isColorTrait(tokenKey(t), 'eyes'));
+  }
   const fixedChars: ImageCharacterPrompt[] = chars.map(ch => {
-    let cTags = ch.tags.map(t => (/^(messy hands|oily hands|dirty hands)$/i.test(t) ? 'hands raised' : t));
+    let cTags = ch.tags.map(t => (/^(messy hands|oily hands)$/i.test(t) ? 'hands raised' : t));
     const isMale = cTags.some(t => /^boy$/i.test(t));
-    const hasClosedEyes = cTags.some(t => /^closed eyes$/i.test(t));
+    const hasClosedEyes = soloClosed || cTags.some(closed);
     if (hasClosedEyes) {
-      cTags = cTags.filter(t => !irisRe.test(t) && !gazeRe.test(t) && !/^ahegao$/i.test(t));
+      cTags = cTags.filter(t => !isColorTrait(tokenKey(t), 'eyes') && !gazeRe.test(tokenKey(t)) && !/^ahegao$/i.test(t));
     }
     if (stillPov && isMale && isPartialObserverBlock(cTags)) {
       cTags = cTags.filter(t => !povMaleLeakRe.test(t));

@@ -1,7 +1,11 @@
 import { requestCompletion, requestViaMainApi, requestViaPreset } from '@/api/client';
-import { readBookMemory } from '@/autoTag/bookMemory';
+import { readBookMemoryBeforeFloor } from '@/autoTag/bookMemory';
+import { captureRunVersion, RunGuard } from '@/autoTag/runGuard';
+import { bindFrameCharacters, guardAppearance, guardProfileOps, omitUntimedChanges } from '@/autoTag/appearanceGuard';
+import { nameKey } from '@/state/charIdentity';
 import {
-  applyPositionedCharRefs,
+  applyCharRefs,
+  buildLibraryText,
   entriesAtPosition,
   resolveCharAnchors,
   type PositionedCharOp,
@@ -17,7 +21,8 @@ import {
   type FocusInjection,
   type FocusSelection,
 } from '@/autoTag/focusPlan';
-import { applyGroundingFixes, buildGroundingVerifyMessages } from '@/autoTag/groundingVerifier';
+import { applyGroundingFixes, buildGroundingVerifyMessages, previousSceneHandover } from '@/autoTag/groundingVerifier';
+import { lintStoryConsistency } from '@/autoTag/storyConsistencyLint';
 import { scanDirectorExemplars } from '@/autoTag/directorExemplarLibrary';
 import { resolveTagGenSelection } from '@/autoTag/presetMode';
 import { beginGeneration, clearGeneration, consumeGeneration } from '@/autoTag/generationGate';
@@ -26,13 +31,17 @@ import { rebaseImagePositions, type RebaseReport } from '@/autoTag/rebase';
 import { buildSlotTaskNote } from '@/autoTag/slotPlan';
 import {
   BBI_WARDROBE_EXTRA_KEY,
-  buildRecentWardrobeBlock,
+  formatWardrobeBlock,
+  wardrobeHistory,
   makeWardrobeFloorDelta,
   readWardrobeFloorDelta,
+  readManualWardrobeOverrides,
 } from '@/autoTag/wardrobe';
+import { reconcileWardrobe } from '@/autoTag/wardrobePlan';
 import {
   BBI_CHAR_EXTRA_KEY,
   CHAR_TAG_FIELDS,
+  applyCharTagOps,
   charTagsBeforeFloor,
   createCharTagNewOp,
   createCharTagSetOp,
@@ -47,11 +56,7 @@ import {
 } from '@/state/charTags';
 import { injectImageTags, parseComicPlan, parseImagePlan, type ImagePlan } from '@/autoTag/protocol';
 import { bakeAppearance, comicAppearance, type ComicLayout } from '@/backends/mossLayout';
-import {
-  clearAutoGenerateForFloor,
-  consumeAutoGenerate,
-  markForAutoGenerate,
-} from '@/floor/autoGenerate';
+import { markForAutoGenerate } from '@/floor/autoGenerate';
 import { remapCollapsedSeqs } from '@/floor/collapseState';
 import { hasActiveGenInSwipe } from '@/floor/genState';
 import { BBI_IMAGE_EXTRA_KEY, readStore, remapSlotSeqs } from '@/floor/storage';
@@ -72,8 +77,8 @@ import {
 } from '@/st/imageTagRegex';
 import { DEFAULT_JAILBREAK_PROMPT, getTagGenChannel, isCurrentChatExcluded, settings } from '@/state/settings';
 
-const processed = new Set<string>();
-const running = new Map<string, AbortController>();
+const processed = new Map<string, symbol>();
+const runs = new RunGuard();
 let bound = false;
 const scheduled = new Set<ReturnType<typeof setTimeout>>();
 const DIAGNOSTIC_PREFIX = '[BBI][AutoTagDebug]';
@@ -145,7 +150,7 @@ interface RunOptions {
   /**
    * 选段生成(楼层按钮的选段弹窗):只为用户选中的段落写 tag,相邻段落一组画一张。
    * **保留本楼旧 tag**,新 tag 增量插入,旧图随序号平移(见 autoTag/focusPlan.ts 文件头)。
-   * 角色 changes 照常按整篇正文落档。
+   * 与单槽一致，只读角色和衣着账本。
    */
   focus?: FocusSelection;
   /**
@@ -369,7 +374,11 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     diagnostic('runForFloor:skip', { floor, reason: 'already-processed', chatId, swipeId, identity });
     return;
   }
-  processed.add(identity);
+  const token = Symbol();
+  processed.set(identity, token);
+  const forget = () => {
+    if (processed.get(identity) === token) processed.delete(identity);
+  };
   diagnostic('runForFloor:start', {
     floor,
     chatId,
@@ -379,32 +388,54 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     segmentCount: preparedTarget.segments.length,
   });
 
-  const runKey = `${chatId}\u0000${floor}`;
-  running.get(runKey)?.abort();
-  const controller = new AbortController();
-  running.set(runKey, controller);
+  const run = runs.claim(chatId, floor);
+  const { controller } = run;
+  // 与设置页相同的 0–5 次重试，核验不重试，所有截止点共用一个核验名额。
+  const retries = Math.min(5, Math.max(0, Math.floor(Number(settings.autoTag.retryCount) || 0)));
+  const budget = { planning: 0, verification: 0, limit: retries + 2, path: 'off' };
   // 选段写回的注入结果(新槽位 seq + 旧槽位平移表)与放弃原因。对象壳同 parsed:
   // buildNext 闭包里赋值,直接 let 会被 TS 收窄成 null。
   const focusState: { injection: FocusInjection | null; failure: string } = {
     injection: null,
     failure: '',
   };
-  // 选段撤标记只撤自己挂的那几枚(新槽位),同楼旧槽位的待消费标记不动
-  const releaseFocusMarks = () => {
-    for (const seq of focusState.injection?.newSeqs ?? []) {
-      consumeAutoGenerate(chatId, floor, message.swipe_id ?? 0, seq);
-    }
-  };
 
   try {
-    const memory = readBookMemory(floor, context.chat[floor]?.mes ?? '', context.name1);
-    // 单槽重写:库文本要包含本楼已落档的增量(首次全量分析建的档),否则 AI 会把
-    // 已建档角色当新人重写。charTagsBeforeFloor(floor + 1) 正好含本楼(swipe 匹配时生效)。
-    const entriesBefore = slot ? charTagsBeforeFloor(floor + 1) : charTagsBeforeFloor(floor);
-    // 锁定名(全局库 ⊖ 本聊天基线):AI 的 changes 对这些名字一律无效,库文本里带 [locked] 标记
+    if (!(await run.ready()) || !run.owns()) return forget();
+    const live = getContext();
+    if (!live || live.getCurrentChatId?.() !== chatId || live.chat[floor] !== message ||
+      activeSwipeId(message) !== swipeId || message.mes !== rawSource) return forget();
+    const readSeed = () => JSON.stringify([
+      charTagsBeforeFloor(0), [...lockedCharTagNames()], readManualWardrobeOverrides(getContext()?.chatMetadata),
+    ]);
+    const versionMatches = captureRunVersion(live, floor, readSeed);
+    const current = (expectedDelta?: string) => {
+      if (run.owns() && versionMatches(getContext(), expectedDelta)) return true;
+      forget();
+      diagnostic('runForFloor:stale', { floor, cancelled: controller.signal.aborted });
+      if (opts.manual && !controller.signal.aborted) toastr.warning('聊天或角色状态已变化，本次停止自动处理', '柏宝绘');
+      return false;
+    };
+    const memory = readBookMemoryBeforeFloor(floor, preparedTarget.segments.map(s => s.text).join('\n'), live.name1);
+    const local = Boolean(slot || focusGroups);
+    const saved = readCharTagFloorDelta(message);
+    const savedOps = saved?.swipe === (swipeId ?? 0) ? saved.ops : [];
+    const before = charTagsBeforeFloor(floor);
     const lockedNames = lockedCharTagNames();
+    const profile = autoTagProfile();
+    const firstProfiles = savedOps.filter(op => op.kind === 'new');
+    // 同一 swipe 的整楼重生成只能复用干净的首档。楼末 set 仍须由本轮重新定位。
+    const retained = opts.replace && profile.naiCharPrompts
+      ? guardProfileOps(firstProfiles.map(op => ({ op, sourceLine: 0 })), before, lockedNames)
+      : [];
+    const initial = applyCharTagOps(before, local ? firstProfiles : retained.map(item => item.op), floor, lockedNames);
+    // 局部任务可用本楼首次建档，但不能把不带时点的楼末 set 直接当成早帧外貌。
+    const entriesBefore = local ? omitUntimedChanges(initial, savedOps, lockedNames) : initial;
     // 纯本地渲染:建档由主请求在同一次输出里完成(changes 的 field="new")
     const anchors = resolveCharAnchors(entriesBefore, lockedNames);
+    const history = profile.naiCharPrompts && !profile.comic
+      ? wardrobeHistory(live.chat, floor, live.chatMetadata, entriesBefore) : undefined;
+    const wardrobeBlock = history ? formatWardrobeBlock(history, preparedTarget.segments) : '';
     // 单槽重写:协议强制「恰好 1 张」,并把该槽位当前提示词与其余槽位摘要带给模型
     // (锚住同一个画面、别抢别人的画面)。min/max 要同时覆盖 build 的规则文案与下面的
     // parse 校验,只改一处会自相矛盾。选段同理:恰好每组一张。
@@ -413,8 +444,6 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       : focusGroups
         ? { ...settings.autoTag, minImages: focusGroups.length, maxImages: focusGroups.length }
         : settings.autoTag;
-    // 协议形态开跑时快照一次:写协议、验收与收尾同一份,用户中途拨开关也不会前后不一
-    const profile = autoTagProfile();
     // 开跑时快照生成方式与指定预设;已删除的指定预设自动回退独立模式,不让生成卡死。
     const selection = resolveTagGenSelection();
     if (selection.removedPreset) {
@@ -424,7 +453,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     const usePreset = tagGenMode !== 'independent';
     const presetName = selection.presetName;
     const messages = await buildAutoTagMessages(
-      context,
+      live,
       floor,
       promptOptions,
       memory,
@@ -438,23 +467,21 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       profile,
       tagGenMode,
       focusGroups?.length ?? 0,
+      wardrobeBlock,
     );
+    if (!current()) return;
     const wiScanPrompts = usePreset
-      ? buildPresetWorldInfoScanPrompts(context, floor, promptOptions.contextMessages)
+      ? buildPresetWorldInfoScanPrompts(live, floor, promptOptions.contextMessages)
       : undefined;
     const channel = getTagGenChannel();
     // 失败重试:请求异常与「返回无法解析/校验不通过」都视为可重试的异常(后者常见于模型没遵守协议);
     // 中止信号立即收手,不消耗重试。parseImagePlan 对坏输出抛错,「无画面」则是正常返回空数组。
     // 解析/校验放进 validate 回调:不过则请求历史如实记为失败(而非「HTTP 拿到文本」的绿色成功),
     // 错误原样抛回这里走重试——显示与行为同口径。
-    const retries = Math.max(0, Math.floor(Number(settings.autoTag.retryCount) || 0));
     let plan: ImagePlan | null = null;
     let lastError = '';
     for (let attempt = 0; attempt <= retries && !plan; attempt++) {
-      if (controller.signal.aborted) {
-        processed.delete(identity);
-        return;
-      }
+      if (!run.owns()) return forget();
       try {
         // parsed 用对象壳装着:validate 闭包写入,await 之后读取——请求成功 + 验收通过才非空。
         // (直接 let 会被 TS 收窄成 null:闭包内的赋值控制流分析看不见。)
@@ -473,10 +500,9 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           if (focusGroups) {
             candidate.images = assignFocusImages(candidate.images, focusGroups, profile.comic);
           }
-          // 单槽重写忽略本次 changes,不校验建档 nl —— 校验它会为一份会被丢弃的
-          // changes 白白消耗重试次数。NAI 关了自然语言时协议不要 nl,也就不验。
+          // 局部模式永远不提交本轮 changes / wardrobe。
           if (
-            !slot &&
+            !local &&
             profile.naiCharPrompts &&
             profile.nl &&
             candidate.changes.some(change => change.field === 'new' && !change.nl?.trim())
@@ -493,6 +519,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           : retries > 0
             ? `自动 tag(第 ${floor} 楼 · 第 ${attempt + 1} 次)`
             : `自动 tag(第 ${floor} 楼)`;
+        budget.planning++;
         if (usePreset) {
           await requestViaPreset(messages, {
             signal: controller.signal,
@@ -515,23 +542,17 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
             validate,
           });
         }
-        if (controller.signal.aborted) {
-          processed.delete(identity);
-          return;
-        }
+        if (!current()) return;
         plan = parsed.plan;
       } catch (error) {
-        if (controller.signal.aborted) {
-          processed.delete(identity);
-          return;
-        }
+        if (!current()) return;
         lastError = error instanceof Error ? error.message : String(error);
         console.warn(`[柏宝绘] 第 ${floor} 楼第 ${attempt + 1}/${retries + 1} 次生成 tag 失败`, error);
       }
     }
     if (!plan) {
       // 重试耗尽:允许同一正文在后续重新渲染后再试
-      processed.delete(identity);
+      forget();
       toastr.error(
         `${lastError}${retries > 0 ? `(已自动重试 ${retries} 次)` : ''}`,
         '柏宝绘自动 tag 失败',
@@ -539,10 +560,12 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       return;
     }
 
-    // 二阶段「剧情一致性核验与纠偏」（Grounding Verifier）：
-    // 仅在 NAI 4.5/V5 整楼插画规划且用户未关闭时运行。只发送「截至锚点 P# 的局部原文窗口」
-    // （物理遮蔽 P# 之后段落防 A06 剧透）与候选帧 JSON，仅修补时间/服装/动作/单件复制/高危几何偏差；
-    // 任何网络、超时或解析异常静默降级，绝不中断一阶段已产出的 plan。
+    const planOps = local ? [] : planChangeOps(plan);
+    const effectiveOps = guardProfileOps(planOps, anchors.entries, lockedNames);
+    const floorOps = [...retained, ...effectiveOps].map(item => item.op);
+    const profiles = applyCharTagOps(anchors.entries, effectiveOps.map(item => item.op), floor, lockedNames);
+    let original: ImagePlan['images'] | undefined;
+    // L0 直接沿用一阶段。其余只复核风险最高的一个截止点并保留原始 index。
     if (
       settings.autoTag.groundingVerify !== false &&
       !profile.comic &&
@@ -551,8 +574,27 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       plan.images.length > 0 &&
       !controller.signal.aborted
     ) {
-      try {
-        const wardrobeBlock = buildRecentWardrobeBlock(context.chat, floor, context.chatMetadata);
+      const verify = async () => {
+        const handover = previousSceneHandover(live.chat, floor, settings.excludes.customStripTags);
+        const { lintHints, group, fast } = lintStoryConsistency({
+          plan, segments: preparedTarget.segments, profiles: anchors.entries, ops: effectiveOps,
+          history, nlOn: profile.nl, handover,
+        });
+        budget.path = fast ? 'L0' : lintHints.length ? 'L2' : 'L1';
+        diagnostic('runForFloor:lint', { floor, path: budget.path, cutoff: group.position, lintHints });
+        if (fast || !group.indices.length || budget.planning + budget.verification >= budget.limit) return;
+        const end = preparedTarget.segments.findIndex(p => p.id === group.position);
+        if (end < 0) return;
+        const prefix = preparedTarget.segments.slice(0, end + 1);
+        const visibleOps = effectiveOps.filter(item => item.sourceLine <= prefix[end].sourceLine);
+        original = plan.images.map(img => ({ ...img, characters: img.characters.map(c => ({ ...c })) }));
+        const created = visibleOps.filter(item => item.op.kind === 'new');
+        const additions = entriesAtPosition(anchors.entries, created, 0, lockedNames);
+        const updates = visibleOps.flatMap(({ op, sourceLine }) => {
+          if (op.kind !== 'set') return [];
+          const position = preparedTarget.segments.find(p => p.sourceLine === sourceLine)?.id;
+          return position ? [{ position, name: op.name, field: op.field, value: op.value }] : [];
+        });
         // 独立直连（含副 API 渠道直连）时置顶破限词，防止 NSFW 正戏楼层在二阶段核验被模型误拒；
         // 仅走 ST 预设且无直连渠道时，由 ST 预设本身提供破限前缀。
         const verifyJailbreak = channel || !usePreset
@@ -561,16 +603,18 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         const directorExemplarsText =
           settings.autoTag.builtinVisualLibrary !== false
             ? scanDirectorExemplars({
-                targetStoryText: preparedTarget.segments.map(s => s.text).join('\n'),
+                targetStoryText: prefix.map(s => s.text).join('\n'),
                 nlOn: profile.nl,
                 lockedSize: profile.lockedSize,
               }).text
             : '';
         const verifyMessages = buildGroundingVerifyMessages({
-          segments: preparedTarget.segments,
+          segments: prefix,
+          handover, lintHints, cutoff: group.position,
           images: plan.images,
           wardrobeBlock,
-          charLibraryText: anchors.text ?? '',
+          charLibraryText: buildLibraryText(additions, lockedNames),
+          profileUpdates: updates,
           nlOn: profile.nl,
           lockedSize: profile.lockedSize,
           jailbreak: verifyJailbreak,
@@ -578,6 +622,8 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         });
         const verifySource = `剧情核验(第 ${floor} 楼)`;
         let rawVerify = '';
+        if (!verifyMessages.length || !current()) return;
+        budget.verification++;
         if (channel) {
           rawVerify = await requestCompletion(channel, verifyMessages, {
             signal: controller.signal,
@@ -601,6 +647,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
             rawVerify,
             profile.nl,
             profile.lockedSize,
+            new Set(group.indices),
           );
           if (fixReport.appliedCount > 0) {
             diagnostic('runForFloor:groundingFixed', {
@@ -610,29 +657,34 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
             });
           }
         }
+      };
+      try {
+        await verify();
       } catch (verifyError) {
-        if (controller.signal.aborted) {
-          processed.delete(identity);
-          return;
-        }
+        if (!run.owns()) return forget();
         console.warn(`[柏宝绘] 第 ${floor} 楼二阶段剧情核验跳过（保留一阶段结果）`, verifyError);
       }
     }
 
-    // 单槽重写不落 changes:首次全量分析已为整楼建过档,这里再应用一次只会产生
-    // 重复的建档/变更记录;库文本已含本楼增量(见上面 entriesBefore),AI 照抄即可。
-    const planOps = slot ? [] : planChangeOps(plan);
-    // 锁定角色(全局库)不接受 AI changes:丢弃,不写入楼层、不参与 @替换。
-    // 重放侧 applyCharTagOps 也会按锁定名再拦一次(旧消息里可能已存这类 ops)。
-    const effectiveOps = lockedNames.size
-      ? planOps.filter(item => !lockedNames.has(item.op.name))
-      : planOps;
-    const floorOps = effectiveOps.map(item => item.op);
-    const previousDelta = readCharTagFloorDelta(message);
+    if (!current()) return;
+    // 后楼已经独立落档时，不将后楼事实倒灌，也不写入比它更早的冲突首档。
+    const newNames = new Set(floorOps.filter(op => op.kind === 'new').map(op => nameKey(op.name)));
+    for (const op of savedOps) if (op.kind === 'new') newNames.delete(nameKey(op.name));
+    if (newNames.size && live.chat.slice(floor + 1).some(later => {
+      const delta = readCharTagFloorDelta(later);
+      return delta?.swipe === (later.swipe_id ?? 0) &&
+        delta.ops.some(op => op.kind === 'new' && newNames.has(nameKey(op.name)));
+    })) {
+      forget();
+      toastr.warning('后楼已有同名首档，请核对角色档案后再生成。本次未写入。', '柏宝绘');
+      return;
+    }
+    const previousDelta = saved;
     const previousWardrobeDelta = readWardrobeFloorDelta(message);
-    const nextWardrobeDelta = slot
-      ? null
-      : makeWardrobeFloorDelta(plan.wardrobe, swipeId ?? 0);
+    if (local && !previousWardrobeDelta?.states) {
+      // 旧档/无账本楼的局部图不能反过来成为下一楼的历史穿搭依据。
+      for (const image of plan.images) for (const c of image.characters) c.localOnly = true;
+    }
 
     // @占位符按正文位置替换：变化前图片用旧档，变化位置及之后用新档。
     const unknownNames = new Set<string>();
@@ -653,53 +705,37 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         );
         continue;
       }
-      const tagRes = applyPositionedCharRefs(
-        image.tag,
-        anchors.entries,
-        effectiveOps,
-        image.sourceLine,
-        'tag',
-        lockedNames,
-      );
-      if (tagRes.text) image.tag = tagRes.text;
-      if (image.nl) {
-        const nlRes = applyPositionedCharRefs(
-          image.nl,
-          anchors.entries,
-          effectiveOps,
-          image.sourceLine,
-          'nl',
-          lockedNames,
-        );
-        image.nl = nlRes.text;
-        for (const n of nlRes.unknown) unknownNames.add(n);
+      const entries = entriesAtPosition(anchors.entries, effectiveOps, image.sourceLine, lockedNames);
+      const guarded = profile.naiCharPrompts;
+      const bindings = guarded ? bindFrameCharacters(image.characters, entries) : [];
+      // 多角色通道的 @引用不能绕过掩码把整份档案（包括服装）塞回 Base 或人物块。
+      const expand = (text: string, mode: 'tag' | 'nl', inCharacter = false) => {
+        const res = applyCharRefs(text, entries, mode, guarded ? entry => {
+          if (mode === 'nl') return entry.name;
+          if (inCharacter) return entry.fields.sex.replace(/^1(girl|boy)$/, '$1');
+          if (image.characters.length) return '';
+          // 旧格式只有 Base 时，@姓名也只能展开当前镜头确知可见的部分。
+          return guardAppearance(image.tag, entry.fields.sex, entry);
+        } : undefined);
+        for (const n of res.unknown) unknownNames.add(n);
+        return res.text;
+      };
+      image.tag = expand(image.tag, 'tag');
+      if (!image.tag) throw new Error('画面主提示词仅含角色引用，已阻止写入空提示词');
+      // 多角色模式的 Base.nl 已由原协议完成格式与视角检查，后处理不再改写叙事句。
+      if (!guarded && image.nl) image.nl = expand(image.nl, 'nl');
+      for (const [i, character] of image.characters.entries()) {
+        character.tag = expand(character.tag, 'tag', true);
+        if (character.nl) character.nl = expand(character.nl, 'nl', true);
+        if (!guarded) continue;
+        const entry = bindings[i];
+        if (entry) character.tag = guardAppearance(image.tag, character.tag, entry);
+        if (!character.tag) throw new Error('角色提示词为空，已阻止写入');
       }
-      for (const character of image.characters) {
-        const charTag = applyPositionedCharRefs(
-          character.tag,
-          anchors.entries,
-          effectiveOps,
-          image.sourceLine,
-          'tag',
-          lockedNames,
-        );
-        character.tag = charTag.text;
-        for (const n of charTag.unknown) unknownNames.add(n);
-        if (character.nl) {
-          const charNl = applyPositionedCharRefs(
-            character.nl,
-            anchors.entries,
-            effectiveOps,
-            image.sourceLine,
-            'nl',
-            lockedNames,
-          );
-          character.nl = charNl.text;
-          for (const n of charNl.unknown) unknownNames.add(n);
-        }
-      }
-      for (const n of tagRes.unknown) unknownNames.add(n);
     }
+    const nextWardrobeDelta = local ? null : history
+      ? reconcileWardrobe({ history, profiles, plan, original, segments: preparedTarget.segments, swipe: swipeId ?? 0 })
+      : makeWardrobeFloorDelta(plan.wardrobe, swipeId ?? 0);
     if (unknownNames.size) {
       // 模型认为这是角色、却没给它建档 —— 该角色在图里将完全没有外貌。
       // 这是漏建档唯一的确定性信号,藏进控制台等于没有,必须让用户看见。
@@ -726,28 +762,8 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       return;
     }
 
-    // 触发 MESSAGE_EDITED / MESSAGE_UPDATED,卡片水合挂载时消费标记并自动开始生成
-    // (见 floor/autoGenerate.ts);写回失败则撤销标记。
-    // 单槽重写是用户在卡片上的显式意图(同提示词编辑弹窗的「应用并重新生成」),
-    // 不受 autoTag.autoGenerate 开关约束,一律 force 出图。
-    // 选段的新槽位 seq 要等 buildNext 按落盘那一刻的正文算出来,标记在那里挂(见下)。
-    const markSwipeId = message.swipe_id ?? 0;
-    const marked =
-      plan.images.length > 0 && (settings.autoTag.autoGenerate || !!slot) && !focusGroups;
-    if (marked) {
-      if (slot) {
-        markForAutoGenerate(chatId, floor, markSwipeId, slot.seq, 'force');
-      } else {
-        for (let seq = 0; seq < plan.images.length; seq++) {
-          markForAutoGenerate(chatId, floor, markSwipeId, seq);
-        }
-      }
-    }
-    // 正文在 buildNext 里基于「落盘那一刻的真实正文」现算:分析期间别的插件对正文的修改
-    // (翻译/润色/追加状态栏/改写句子)全部保留,tag 按叙事行重新定位后照常注入。
+    const markSwipeId = swipeId ?? 0;
     let rebaseNote = '';
-    // 选段写回的注入结果(新槽位 seq + 旧槽位平移表)与放弃原因见 focusState(在 try 外声明,
-    // catch 里也要靠它撤标记)。
     const charDelta: MessageExtraUpdate = {
       key: BBI_CHAR_EXTRA_KEY,
       value: makeCharTagFloorDelta(floorOps, swipeId ?? 0),
@@ -759,9 +775,20 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     const baseExtraUpdates: MessageExtraUpdate[] = wardrobeDelta
       ? [charDelta, wardrobeDelta]
       : [charDelta];
+    // 只容许本次计划产生的账本差异；保存等待期间的人工作废或回退也会阻止自动出图。
+    const expectedDelta = local ? undefined : JSON.stringify([
+      charDelta.value, wardrobeDelta ? wardrobeDelta.value : message.extra?.[BBI_WARDROBE_EXTRA_KEY],
+    ]);
+    if (!current()) return;
+    run.saving();
+    let notified = false;
     const result = await applyMessageText(
       floor,
       currentText => {
+        if (!run.owns()) return null;
+        // 允许第三方改写正文并沿用 rebase，但不覆盖用户另行编辑的旧 tag。
+        if (opts.replace && currentText !== rawSource &&
+          JSON.stringify(parseImageTags(currentText)) !== JSON.stringify(parseImageTags(rawSource))) return null;
         // 单槽重写:只替换第 seq 条 tag,正文与其它 tag 一字不动,也不需要位置重定位。
         // 模型返回的 position 在这里刻意不参与——画面钉死在原位,它只负责重写内容。
         // 开跑时快照的原文对不上 = 期间被用户/别的流程改过,放弃覆盖(同提示词编辑弹窗)。
@@ -790,10 +817,6 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           }
           rebaseNote = describeRebase(rebased.report);
           focusState.injection = injected;
-          // buildNext 同步执行,落盘与触发重水合都在它之后,标记挂在这里来得及
-          if (settings.autoTag.autoGenerate) {
-            for (const seq of injected.newSeqs) markForAutoGenerate(chatId, floor, markSwipeId, seq);
-          }
           return injected.text;
         }
         // replace 路径同样以当前正文为基底剔除旧 tag,不能用旧快照
@@ -814,13 +837,12 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       chatId,
       swipeId,
       message,
-      // 单槽不写法:本楼角色增量与其它槽位图片都不归它管,不传 extraUpdate 即保持原样。
-      // 选段在角色增量之外,还要把旧图的 slotSeq 跟着平移——与正文同一次写回,不留半态。
+      // 单槽无 extra 写权限，选段只能平移旧图序号。
       slot
         ? undefined
         : focusGroups
           ? currentMessage => {
-              const updates = [...baseExtraUpdates];
+              const updates: MessageExtraUpdate[] = [];
               const store = readStore(currentMessage);
               const injection = focusState.injection;
               if (store && injection) {
@@ -830,8 +852,20 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
               return updates;
             }
           : () => baseExtraUpdates,
+      () => {
+        if (!current(expectedDelta)) return false;
+        notified = true;
+        // 仅宿主保存返回且即将触发水合时挂标记。失败或过期任务从未持有标记。
+        if (slot) markForAutoGenerate(chatId, floor, markSwipeId, slot.seq, 'force');
+        else if (settings.autoTag.autoGenerate) {
+          const seqs = focusState.injection?.newSeqs ?? plan.images.map((_, seq) => seq);
+          for (const seq of seqs) markForAutoGenerate(chatId, floor, markSwipeId, seq);
+        }
+        return true;
+      },
     );
     if (result === 'saved') {
+      if (!notified || !run.owns()) return forget();
       if (slot) {
         toastr.success(`已重写第 ${slot.seq + 1} 张的提示词，正在按新提示词出图`, '柏宝绘');
         return;
@@ -862,12 +896,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       }
       return;
     }
-    // 撤销标记只撤自己那一枚:clearAutoGenerateForFloor 会连累同楼其它槽位的待消费标记。
-    if (marked) {
-      if (slot) consumeAutoGenerate(chatId, floor, markSwipeId, slot.seq);
-      else clearAutoGenerateForFloor(chatId, floor);
-    }
-    releaseFocusMarks();
+    forget();
     console.info(`[柏宝绘] 第 ${floor} 楼放弃写入生图 tag：${result}`);
     // 单槽重写的放弃原因与全量不同:正文其它部分改没改不重要,关键是这一条 tag 被改过
     if (slot && result === 'build-failed') {
@@ -882,37 +911,36 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     }
   } catch (error) {
     // 请求失败或被切换聊天取消时允许同一正文在后续重新渲染后重试。
-    processed.delete(identity);
-    // 异常发生在挂标记之后时(如保存失败回滚),撤销本楼标记,不留残留。
-    // 单槽/选段只撤自己挂的:clearAutoGenerateForFloor 会连累同楼其它槽位的待消费标记。
-    if (slot) consumeAutoGenerate(chatId, floor, swipeId ?? 0, slot.seq);
-    else if (focus) releaseFocusMarks();
-    else clearAutoGenerateForFloor(chatId, floor);
+    forget();
     if (controller.signal.aborted) return;
     const message = error instanceof Error ? error.message : String(error);
     console.error(`[柏宝绘] 第 ${floor} 楼自动生成 tag 失败`, error);
     toastr.error(message, '柏宝绘自动 tag 失败');
   } finally {
-    if (running.get(runKey) === controller) running.delete(runKey);
+    run.finish();
+    diagnostic('runForFloor:budget', { floor, ...budget, total: budget.planning + budget.verification });
   }
 }
 
 function cancelAll(): void {
-  diagnostic('cancelAll', { scheduled: scheduled.size, running: running.size });
+  diagnostic('cancelAll', { scheduled: scheduled.size });
   clearGeneration();
   for (const timer of scheduled) clearTimeout(timer);
   scheduled.clear();
-  for (const controller of running.values()) controller.abort();
-  running.clear();
+  runs.cancel();
+  processed.clear();
 }
 
 function scheduleForGeneratedFloor(floor: number, chatId: string): void {
   diagnostic('schedule', { floor, chatId });
+  const message = getContext()?.chat[floor];
+  if (!message) return;
+  const swipeId = activeSwipeId(message);
   const timer = setTimeout(() => {
     scheduled.delete(timer);
     const currentChatId = getContext()?.getCurrentChatId?.() ?? '';
     diagnostic('schedule:fire', { floor, chatId, currentChatId, sameChat: currentChatId === chatId });
-    if (currentChatId !== chatId) return;
+    if (currentChatId !== chatId || getContext()?.chat[floor] !== message || activeSwipeId(message) !== swipeId) return;
     void runForFloor(floor);
   }, 0);
   scheduled.add(timer);
@@ -957,7 +985,7 @@ export async function requestSlotTag(floor: number, seq: number): Promise<void> 
 /** 中止某楼在途的 tag 请求(全量分析与单槽重写共用同一把「每楼一把」的锁)。 */
 export function cancelFloorTags(floor: number): void {
   const chatId = getContext()?.getCurrentChatId?.() ?? '';
-  running.get(`${chatId}\u0000${floor}`)?.abort();
+  runs.cancel(chatId, floor, true);
 }
 
 /** Only pair automatic tagging with the final render of a real ST generation. */
@@ -1023,6 +1051,14 @@ export function bindAutoTagging(): void {
       clearGeneration();
     });
   }
+  if (events.MESSAGE_SWIPED) context.eventSource.on(events.MESSAGE_SWIPED, (id: unknown) => {
+    const chatId = getContext()?.getCurrentChatId?.();
+    const floor = typeof id === 'number' && Number.isInteger(id) && id >= 0 ? id : undefined;
+    // 滑楼本身也可能是新一轮生成，不清除 GENERATION_STARTED 留下的门闩。
+    runs.cancel(chatId, floor);
+    processed.clear();
+  });
+  if (events.MESSAGE_DELETED) context.eventSource.on(events.MESSAGE_DELETED, cancelAll);
   context.eventSource.on(events.CHAT_CHANGED, (...args: unknown[]) => {
     diagnostic('CHAT_CHANGED', { args, currentChatId: getContext()?.getCurrentChatId?.() ?? '' });
     cancelAll();

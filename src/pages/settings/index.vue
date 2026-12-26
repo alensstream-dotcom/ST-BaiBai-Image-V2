@@ -783,7 +783,7 @@ async function confirmUpdate() {
           <span class="bbi-field-label">二阶段剧情一致性核验（NAI 4.5）</span>
           <input v-model="settings.autoTag.groundingVerify" type="checkbox" class="bbi-checkbox" />
         </label>
-        <p class="bbi-field-hint">规划出候选画面后，自动按每张图截至锚点 P# 的局部原文窗口做一次轻量化复核与纠偏（物理隔绝后文剧透），修正时间/服装/单件衣物复制/人物关系与高危几何问题；核验异常时自动保留一阶段结果。</p>
+        <p class="bbi-field-hint">先在本地检查人物、视点、时间、场景和穿搭。低风险画面跳过复核，其余每楼最多追加一次请求，只发送风险最高的同段候选和截至该段的剧情。核验失败时保留原规划。</p>
 
         <label class="bbi-num-row">
           <span class="bbi-field-label">携带最近 AI 楼数</span>

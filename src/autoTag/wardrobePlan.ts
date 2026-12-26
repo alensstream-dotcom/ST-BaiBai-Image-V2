@@ -1,0 +1,363 @@
+import type { CharTagEntry } from '@/state/charTags';
+import { CharIdentityIndex, nameKey } from '@/state/charIdentity';
+import type { TargetSegment } from './clean';
+import type { ImageInsertion, ImagePlan, StoryEvent } from './protocol';
+import { tokenKey, visibilityMask } from './visibilityMask';
+import {
+  emptyWardrobe, garmentLayer, hasWardrobe, LAYER_ORDER, layerTokens, mergeWardrobe, parseOutfit, staleWardrobe,
+  type Condition, type GarmentLayer, type WardrobeState,
+} from './wardrobeLayers';
+import { incompatibleOutfit, invalidates, nonRealFrame, wardrobeScene, type ScenePoint } from './wardrobeScene';
+import { wardrobeDelta, wardrobeName, type WardrobeHistory } from './wardrobe';
+
+interface Track {
+  before: WardrobeState;
+  patch: WardrobeState;
+  corrected: Set<GarmentLayer>;
+  correctedConditions: Set<Condition>;
+  changing: Set<GarmentLayer>;
+  /** 混合世界线中，只有最后一个非现实段落之后点名换过的层可采纳无段号摘要。 */
+  resumed: Set<GarmentLayer>;
+  real: boolean;
+  reset: boolean;
+}
+
+const narrativeLayers: Record<GarmentLayer, RegExp> = {
+  outer: /外套|风衣|大衣|夹克|开衫|西装|披风|\b(?:coat|jacket|blazer|cardigan)\b/i,
+  dress: /连衣裙|长袍|礼服|睡衣|浴袍|泳装|婚纱|旗袍|\b(?:dress|gown|pajamas|swimsuit|robe)\b/i,
+  top: /衬[衣衫]|上衣|毛衣|短袖|卫衣|T恤|背心|\b(?:shirt|blouse|sweater|top)\b/i,
+  bottom: /(?<!连衣)裙|(?<!内)裤|\b(?:pants|trousers|skirt|jeans|shorts)\b/i,
+  legwear: /袜|丝袜|\b(?:socks|tights|stockings)\b/i,
+  footwear: /鞋|靴|\b(?:shoes|boots|sneakers|heels)\b/i,
+  innerwear: /内衣|内裤|胸罩|\b(?:underwear|bra|panties)\b/i,
+  accessory: /眼镜|围巾|手套|帽|领带|项链|\b(?:glasses|hat|scarf|gloves|tie)\b/i,
+};
+const absent: Record<GarmentLayer, string> = {
+  outer: 'no jacket', dress: 'dress removed', top: 'shirt removed', bottom: 'bottoms removed',
+  innerwear: 'underwear removed', legwear: 'no socks', footwear: 'no shoes', accessory: 'accessory removed',
+};
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const stateOf = (track: Track) => mergeWardrobe(track.before, track.patch);
+
+/** 文中的长名占用完整位置，不能把同一处“林雪”再算作另一个人“雪”。 */
+function mentionedActors(text: string, spellings: readonly string[], names: CharIdentityIndex): Set<string> {
+  const targets = new Set<string>();
+  let rest = nameKey(text);
+  for (const spelling of spellings) {
+    if (!rest.includes(spelling)) continue;
+    const found = names.resolve(spelling);
+    targets.add(found.kind === 'bound' ? found.name : '');
+    rest = rest.replaceAll(spelling, '\n');
+  }
+  return targets;
+}
+
+function advance(track: Track, point: ScenePoint, targeted: boolean): void {
+  if (invalidates(point, stateOf(track))) {
+    track.patch = staleWardrobe();
+    track.reset = true;
+    track.corrected.clear();
+    track.correctedConditions.clear();
+    track.changing.clear();
+    track.resumed.clear();
+    track.real = false;
+  }
+  if (!targeted || !point.change) return;
+  const layers = LAYER_ORDER.filter(k => narrativeLayers[k].test(point.text));
+  for (const layer of layers) track.resumed.add(layer);
+  const takeOff = /脱(?:下|掉|去|了)|摘(?:下|掉)|取下|took off|removed|takes? off/i.test(point.text);
+  const changing = /换|穿上|穿回|穿好|穿了|披上|戴上|put on|changed|switched/i.test(point.text);
+  if (!layers.length && changing && /换装|换衣|换.{0,6}(?:衣服|一套|衣裳)|changed clothes/i.test(point.text)) {
+    layers.push(...LAYER_ORDER);
+  }
+  if (layers.includes('dress') && changing) layers.push('top', 'bottom');
+  if ((layers.includes('top') || layers.includes('bottom')) && changing) layers.push('dress');
+  for (const layer of layers) {
+    track.corrected.delete(layer);
+    track.changing.add(layer);
+    if (takeOff && !changing && (layers.length === 1 || /鞋袜|袜子和鞋|鞋和袜子|shoes and socks/i.test(point.text))) {
+      track.patch.layers[layer] = { state: 'cleared', tags: [absent[layer]], conditions: {} };
+      track.corrected.add(layer);
+    } else if (changing && narrativeLayers[layer].test(point.text)) {
+      // 发生换装但没有画面证据，等待楼末声明，不沿用前一个游标的同层。
+      track.patch.layers[layer] = { state: 'stale', tags: [], conditions: {} };
+    }
+  }
+  if (/擦干|洗净|擦掉|擦去/.test(point.text)) track.correctedConditions.clear();
+  if (/擦(?:干|去|掉).{0,4}泪/.test(point.text)) {
+    track.patch.conditions.tearTrail = null;
+    track.correctedConditions.add('tearTrail');
+  }
+}
+
+function eventLayer(raw: string): GarmentLayer | undefined {
+  const key = tokenKey(raw);
+  return LAYER_ORDER.find(layer => layer === key) ?? garmentLayer(key);
+}
+
+/** 只消费能解析成已知衣物或物理状态的事件。持有衣物不等于穿上它。 */
+function applyEvent(track: Track, event: StoryEvent): void {
+  const { op, value, what } = event;
+  const subject = what ?? value ?? '';
+  const layer = eventLayer(subject);
+  const patch = emptyWardrobe();
+  if (op === 'takeOff' || op === 'handoff') {
+    if (!layer) return;
+    const removal = parseOutfit(subject + ' removed').layers[layer];
+    patch.layers[layer] = removal?.state === 'cleared' ? removal :
+      { state: 'cleared', tags: [absent[layer]], conditions: {} };
+  } else if (op === 'wear') {
+    const garment = value && eventLayer(value) ? value : subject;
+    if (!garmentLayer(garment) || garment.includes(',')) return;
+    const item = parseOutfit(garment);
+    const target = garmentLayer(garment)!;
+    if (item.layers[target]?.state !== 'set' || (layer && target !== layer)) return;
+    patch.layers[target] = item.layers[target];
+  } else if (op === 'condition' || op === 'break') {
+    const word = op === 'break' ? 'torn' : (value ?? what ?? '').replace(/^tearTrail$/, 'tear trails');
+    if (!word || word.includes(',')) return;
+    if (layer) {
+      const worn = stateOf(track).layers[layer];
+      if (worn?.state !== 'set') return;
+      const changed = parseOutfit(word + ' ' + worn.tags[0]).layers[layer];
+      if (!changed || !Object.keys(changed.conditions).length) return;
+      patch.layers[layer] = changed;
+    } else if (op === 'condition') {
+      patch.conditions = parseOutfit(word).conditions;
+      for (const k of Object.keys(patch.conditions) as Condition[]) track.correctedConditions.add(k);
+    }
+  }
+  for (const key of LAYER_ORDER) {
+    if (!patch.layers[key]) continue;
+    track.changing.delete(key);
+    track.corrected.add(key);
+  }
+  track.patch = mergeWardrobe(track.patch, patch);
+}
+
+/** 只改已知可见的衣物原子。内层、饰品、遮挡及任何显式修饰都不猜。 */
+function projectVisible(
+  base: string, tag: string, track: Track, observed: WardrobeState, revised: Set<GarmentLayer>,
+): string {
+  const mask = visibilityMask(base, tag);
+  const active = stateOf(track);
+  const remove = new Set<string>();
+  const add: string[] = [];
+  for (const layer of LAYER_ORDER) {
+    const old = active.layers[layer];
+    const shown = observed.layers[layer];
+    if (revised.has(layer) || track.changing.has(layer)) continue;
+    if (mask.exemptLayers.has(layer) || mask.modifiers.has(layer)) {
+      // 裁切造成的不可见层不能从推测性帧词更新。显式状态和核验补丁仍是证据。
+      if (shown?.state === 'set' && !mask.modifiers.has(layer) && !Object.keys(shown.conditions).length &&
+        old && !same(old, shown)) delete observed.layers[layer];
+      continue;
+    }
+    if (!old || layer === 'innerwear' || layer === 'accessory') continue;
+    if (shown?.state === 'cleared' || (shown && Object.keys(shown.conditions).length)) continue;
+    if (layer === 'top' && (active.layers.outer?.state === 'set' || observed.layers.outer?.state === 'set')) continue;
+    if (layer === 'dress' && (observed.layers.top || observed.layers.bottom)) continue;
+    if ((layer === 'top' || layer === 'bottom') && observed.layers.dress) continue;
+    if (old.state === 'stale' || (old.state === 'cleared' && !old.tags.length)) continue;
+    if (old.state === 'cleared') {
+      if (shown) for (const atom of shown.tags) remove.add(tokenKey(atom));
+      delete observed.layers[layer];
+      continue;
+    }
+    if (shown && same(old, shown)) continue;
+    if (shown) {
+      // 普通连续帧同类服装换色。穿脱动作、核验结果、材质状态均在前面豁免。
+      if (garmentLayer(shown.tags[0]) !== layer || garmentLayer(old.tags[0]) !== layer) continue;
+      for (const atom of shown.tags) remove.add(tokenKey(atom));
+      delete observed.layers[layer];
+      track.corrected.add(layer);
+    }
+    add.push(...layerTokens(old));
+  }
+  if (!remove.size && !add.length) return tag;
+  const keep = tag.split(',').map(t => t.trim()).filter(t => t && !remove.has(tokenKey(t)));
+  const seen = new Set(keep.map(tokenKey));
+  for (const atom of add) {
+    if (!seen.has(tokenKey(atom))) keep.push(atom);
+    seen.add(tokenKey(atom));
+  }
+  return keep.join(', ') || tag;
+}
+
+function observe(track: Track, frame: ImageInsertion, index: number, original?: ImageInsertion) {
+  const actor = frame.characters[index];
+  const after = parseOutfit(actor.tag);
+  const old = original?.characters[index];
+  const before = old && old.tag !== actor.tag ? parseOutfit(old.tag) : after;
+  const revised = new Set<GarmentLayer>();
+  for (const layer of LAYER_ORDER) {
+    if (same(before.layers[layer], after.layers[layer])) continue;
+    revised.add(layer);
+    track.corrected.add(layer);
+    const fixed = after.layers[layer];
+    if (fixed?.state === 'set') {
+      // 明确修掉的附着状态也要写回，否则回放同一件衣物时又会继承旧污渍。
+      for (const key of Object.keys(before.layers[layer]?.conditions ?? {}) as Condition[]) {
+        if (fixed.conditions[key] === undefined) fixed.conditions[key] = null;
+      }
+    }
+    // 修正为省略不代表脱掉。只撤回被否决的候选，不制造显式脱衣。
+    if (!after.layers[layer] && same(track.patch.layers[layer], before.layers[layer])) delete track.patch.layers[layer];
+  }
+  const keys = Object.keys({ ...before.conditions, ...after.conditions }) as Condition[];
+  for (const key of keys) {
+    if (before.conditions[key] !== after.conditions[key]) {
+      track.correctedConditions.add(key);
+      if (after.conditions[key] === undefined) after.conditions[key] = null;
+    } else if (track.correctedConditions.has(key)) delete after.conditions[key];
+  }
+  if (track.reset) {
+    // 新场合模型若原样复述旧睡衣、湿衣，不能用这帧把刚作废的层再激活。
+    for (const layer of LAYER_ORDER) {
+      const item = after.layers[layer];
+      if (!item || revised.has(layer) || track.changing.has(layer)) continue;
+      if (same(track.before.layers[layer], item) && incompatibleOutfit({ layers: { [layer]: item }, conditions: {} })) {
+        delete after.layers[layer];
+      }
+    }
+    for (const key of keys) {
+      if (after.conditions[key] === track.before.conditions[key] && !track.correctedConditions.has(key)) {
+        delete after.conditions[key];
+      }
+    }
+  }
+  actor.tag = projectVisible(frame.tag, actor.tag, track, after, revised);
+  for (const layer of LAYER_ORDER) {
+    const item = after.layers[layer];
+    if (item?.state === 'cleared' || (item && Object.keys(item.conditions).length)) track.corrected.add(layer);
+    else if (track.corrected.has(layer) && !revised.has(layer)) delete after.layers[layer];
+    if (item) track.changing.delete(layer);
+  }
+  track.patch = mergeWardrobe(track.patch, after);
+  track.real = true;
+}
+
+interface WardrobePlanInput {
+  history: WardrobeHistory;
+  profiles: readonly CharTagEntry[];
+  segments: readonly TargetSegment[];
+  plan: ImagePlan;
+  original?: readonly ImageInsertion[];
+  swipe: number;
+}
+
+/** 按段号推进，先处理转场，再应用同段最终帧，最后合并没有更强证据的楼末值。 */
+export function reconcileWardrobe({ history, profiles, segments, plan, original, swipe }: WardrobePlanInput) {
+  const names = new CharIdentityIndex(profiles);
+  const scene = wardrobeScene(segments, history.continuing, plan.events);
+  const tracks = new Map<string, Track>();
+  const proposals = new Map<string, WardrobeState>();
+  const ensure = (raw: string) => {
+    const name = wardrobeName(names, raw);
+    if (name && !tracks.has(name)) tracks.set(name, {
+      before: emptyWardrobe(), patch: emptyWardrobe(), corrected: new Set(), correctedConditions: new Set(),
+      changing: new Set(), resumed: new Set(), real: false, reset: false,
+    });
+    return name;
+  };
+  for (const entry of history.entries) {
+    const name = ensure(entry.name);
+    if (name) tracks.get(name)!.before = entry.state;
+  }
+  for (const event of plan.events ?? []) if (event.who) ensure(event.who);
+  for (const [key, text] of Object.entries(plan.wardrobe ?? {})) {
+    const name = ensure(key);
+    if (!name) continue;
+    // 先按层筛选现实证据，再做连衣裙互斥。旧照中的裙子不能提前抹掉现实的衬衫。
+    const proposed = proposals.get(name) ?? emptyWardrobe();
+    const parsed = parseOutfit(text);
+    Object.assign(proposed.layers, parsed.layers);
+    Object.assign(proposed.conditions, parsed.conditions);
+    proposals.set(name, proposed);
+  }
+  const frames = new Map<number, number[]>();
+  for (const [index, image] of plan.images.entries()) {
+    for (const c of image.characters) ensure(c.name);
+    const list = frames.get(image.sourceLine) ?? [];
+    list.push(index);
+    frames.set(image.sourceLine, list);
+  }
+  const changes = new Map<string, WardrobeState>();
+  if (plan.world === 'nonreal') return wardrobeDelta(changes, swipe);
+  const spellings = [...new Set([...tracks.keys(), ...profiles.flatMap(p => p.aliases ?? [])]
+    .map(nameKey).filter(Boolean))].sort((a, b) => b.length - a.length);
+  let isolated = scene.mixed;
+  let reset: 'day' | 'public' | undefined;
+  for (const point of scene.points) {
+    const indices = frames.get(point.line) ?? [];
+    const real = indices.filter(i => !nonRealFrame(plan.images[i]) && !(original?.[i] && nonRealFrame(original[i])));
+    if (point.away || real.length !== indices.length) {
+      isolated = true;
+      for (const track of tracks.values()) track.resumed.clear();
+      if (point.away || !real.length) continue;
+    }
+    if (point.day || point.publicScene || point.change) {
+      if (point.day) reset = 'day';
+      else if (point.publicScene && !reset) reset = 'public';
+      const named = mentionedActors(point.text, spellings, names);
+      const cast = new Set(real.flatMap(i => plan.images[i].characters.map(c => wardrobeName(names, c.name))));
+      for (const [name, track] of tracks) {
+        const targets = named.size ? named.size === 1 && named.has(name) : cast.size ? cast.size === 1 && cast.has(name) :
+          tracks.size === 1 || (proposals.size === 1 && proposals.has(name));
+        advance(track, point, targets);
+      }
+    }
+    for (const event of point.events) {
+      if (!event.who || event.op === 'world' || event.op === 'scene') continue;
+      const name = wardrobeName(names, event.who);
+      const track = tracks.get(name);
+      if (!track) continue;
+      if (event.op === 'handoff') {
+        const to = wardrobeName(names, event.to ?? '');
+        if (!to || to === name) continue;
+      }
+      applyEvent(track, event);
+    }
+    for (const i of real) {
+      const frame = plan.images[i];
+      const actors = frame.characters.map(c => wardrobeName(names, c.name));
+      actors.forEach((name, j) => {
+        if (name && actors.indexOf(name) === actors.lastIndexOf(name)) observe(tracks.get(name)!, frame, j, original?.[i]);
+      });
+    }
+  }
+  for (const [name, track] of tracks) {
+    const proposed = proposals.get(name);
+    // 混合世界线没有可靠的楼末来源，限用已定位的现实帧和明确的现实换装。
+    if (proposed && (!isolated || track.resumed.size)) {
+      const active = stateOf(track);
+      for (const layer of LAYER_ORDER) {
+        const item = proposed.layers[layer];
+        if (!item) continue;
+        const changing = track.changing.has(layer);
+        const current = active.layers[layer];
+        if ((isolated && (!changing || !track.resumed.has(layer))) || track.corrected.has(layer) ||
+          (!changing && track.reset && (same(track.before.layers[layer], item) || incompatibleOutfit(proposed))) ||
+          (!changing && current?.state === 'cleared' && item.state === 'set') ||
+          (!changing && current?.state === 'set' && item.state === 'set' && !Object.keys(item.conditions).length &&
+            !same(current, item) && !track.reset) ||
+          (!changing && track.patch.layers[layer]?.state === 'set' && item.state === 'set' &&
+            !Object.keys(item.conditions).length)) delete proposed.layers[layer];
+      }
+      for (const key of Object.keys(proposed.conditions) as Condition[]) {
+        if (isolated || track.correctedConditions.has(key) ||
+          (track.reset && (!track.real || proposed.conditions[key] === track.before.conditions[key]))) {
+          delete proposed.conditions[key];
+        }
+      }
+      track.patch = mergeWardrobe(track.patch, proposed);
+    }
+    if (hasWardrobe(track.patch)) changes.set(name, track.patch);
+  }
+  const hasWorld = plan.events?.some(e => e.op === 'world');
+  if (!changes.size && !plan.images.length && !isolated && !reset && !hasWorld) return null;
+  const delta = wardrobeDelta(changes, swipe, history.entries);
+  if (hasWorld) delta.continuing = scene.continuing;
+  if (reset) delta.reset = reset;
+  return delta;
+}

@@ -8,6 +8,7 @@ import {
   type CharTagField,
 } from '@/state/charTags';
 import { getTagGenChannel } from '@/state/settings';
+import { CharIdentityIndex } from '@/state/charIdentity';
 
 /**
  * 角色固定外貌库的「锚定」侧。
@@ -42,6 +43,7 @@ export function formatEntryForPrompt(entry: CharTagEntry, locked = false): strin
     if (v) parts.push(`${CHAR_TAG_FIELD_LABELS[f]}=${v}`);
   }
   if (!parts.length && entry.raw.trim()) parts.push(`tag=${entry.raw.trim()}`);
+  if (entry.aliases?.length) parts.push(`别名=${entry.aliases.join('、')}`);
   if (entry.nl.trim()) parts.push(`nl=${entry.nl.trim()}`);
   return `- ${entry.name}${locked ? ' [locked]' : ''}: ${parts.join(', ') || '(未记录字段)'}`;
 }
@@ -188,7 +190,7 @@ export function resolveCharAnchors(
 /* ============ @占位符 替换 ============ */
 
 /** @名 占位符;名字允许中文/字母/数字/点/下划线/间隔号(常见角色名形态)。 */
-const REF_PATTERN = /@([\p{L}\p{N}_.·]+)/gu;
+const REF_PATTERN = /@([\p{L}\p{N}_.·]+)((?:[ \t]+[\p{L}\p{N}_.·]+)*)/gu;
 
 function joinEntryTag(entry: CharTagEntry): string {
   // 与 state/charTags.buildEntryTag 同构;重复这一小段以避开循环依赖
@@ -219,23 +221,32 @@ export function applyCharRefs(
   text: string,
   entries: CharTagEntry[],
   mode: 'tag' | 'nl' = 'tag',
+  render?: (entry: CharTagEntry) => string,
 ): { text: string; unknown: string[] } {
+  if (!text.includes('@')) return { text, unknown: [] };
   const byName = new Map(entries.map(e => [e.name, e]));
+  const names = new CharIdentityIndex(entries);
   const unknown: string[] = [];
   const seen = new Set<string>();
-  const replaced = text.replace(REF_PATTERN, (_full, name: string) => {
-    const entry = byName.get(name);
+  const replaced = text.replace(REF_PATTERN, (_full, head: string, tail: string) => {
+    // 空格姓名只有整段精确命中才消费后半段；旧式 @名 后接叙述仍保留原文。
+    const whole = head + tail;
+    const name = tail && names.resolve(whole).kind !== 'unknown' ? whole : head;
+    const suffix = name === head ? tail : '';
+    const match = names.resolve(name);
+    const entry = match.kind === 'bound' ? byName.get(match.name) : undefined;
     if (entry) {
-      if (mode === 'nl' && entry.nl.trim()) return entry.nl.trim();
-      return joinEntryTag(entry);
+      if (render) return render(entry) + suffix;
+      if (mode === 'nl' && entry.nl.trim()) return entry.nl.trim() + suffix;
+      return joinEntryTag(entry) + suffix;
     }
     if (!seen.has(name)) {
       seen.add(name);
       unknown.push(name);
     }
-    return '';
+    return suffix;
   });
-  return { text: tidySeparators(replaced), unknown };
+  return { text: mode === 'nl' ? replaced : tidySeparators(replaced), unknown };
 }
 
 export interface PositionedCharOp {
