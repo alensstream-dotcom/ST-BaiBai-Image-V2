@@ -4,6 +4,7 @@ import {
   autoTagProfile,
   buildAutoTagMessages,
   buildPresetWorldInfoScanPrompts,
+  clipPreviousFloorText,
   expandNlSections,
 } from '@/autoTag/prompt';
 import {
@@ -1315,5 +1316,16 @@ describe('NAI「生成自然语言」开关与渠道画幅锁', () => {
       state.preset.promptSetId = savedSet;
       state.restore();
     }
+  });
+});
+
+describe('长篇前楼上下文尾窗裁剪 clipPreviousFloorText', () => {
+  it('不超过上限时原样返回，超长前楼保留末尾衔接段并按段落换行对齐', () => {
+    expect(clipPreviousFloorText('短前楼内容', 2400)).toBe('短前楼内容');
+    const longFloor = ['早段一'.repeat(600), '早段二'.repeat(600), '末尾场景衔接段落：夜雨未停，她收起雨伞推门进屋。'].join('\n');
+    const clipped = clipPreviousFloorText(longFloor, 2400);
+    expect(clipped).toContain('[前楼较早内容已省略，以下为前楼末尾衔接段]');
+    expect(clipped).toContain('末尾场景衔接段落：夜雨未停，她收起雨伞推门进屋。');
+    expect(clipped.length).toBeLessThan(2500);
   });
 });

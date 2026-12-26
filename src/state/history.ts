@@ -1,6 +1,7 @@
 import { reactive } from 'vue';
 
 import type { ChatMsg } from '@/api/client';
+import type { ConsistencyDiagnostic } from '@/autoTag/consistencyDiagnostic';
 import type { ImageCharacterPrompt } from '@/autoTag/protocol';
 import type { Orientation } from '@/backends/size';
 
@@ -46,6 +47,8 @@ interface BaseRecord {
 }
 
 export interface LlmRecord extends BaseRecord {
+  /** 只保留当前会话的精简结果。不得携带请求、正文、模型原始返回或设置。 */
+  diagnostic?: ConsistencyDiagnostic;
   kind: 'llm';
   /** 用途标签:'自动 tag' / '角色外貌转换' / 'ComfyUI 工作流配置' 等,由调用点传入。 */
   source: string;
@@ -159,6 +162,14 @@ function push(record: HistoryRecord): void {
  */
 function find(id: number): HistoryRecord | undefined {
   return records.find(r => r.id === id);
+}
+
+/** 按实际请求 ID 绑定整轮结果。重试、乱序返回、清空或已被挤出的记录都不会误绑。 */
+export function attachConsistencyDiagnostic(ids: readonly number[], summary: ConsistencyDiagnostic): void {
+  for (const id of ids) {
+    const record = find(id);
+    if (record?.kind === 'llm') record.diagnostic = summary;
+  }
 }
 
 export interface LlmBegin {

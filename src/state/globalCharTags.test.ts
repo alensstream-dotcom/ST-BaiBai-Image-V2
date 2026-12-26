@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CharIdentityIndex, parseAliasInput } from './charIdentity';
 
 /**
  * 全局角色库(state/globalCharTags.ts)集成测试。
@@ -60,6 +61,44 @@ afterEach(() => {
 });
 
 describe('global char tag store', () => {
+  it('normalizes multiline aliases for both scopes and keeps global aliases locked against chat and model edits', () => {
+    const aliases = parseAliasInput(' 小雪, 阿雪，SNOW\r\nＳｎｏｗ、林雪\n<bad>', '林雪');
+    expect(aliases).toEqual(['小雪', '阿雪', 'Ｓｎｏｗ']);
+    globalTags.upsertGlobalCharTag({ ...makeEntry('林雪', { hair: 'black hair' }), aliases });
+    expect(charTags.updateChatAliases('林雪', ['白雪'])).toBe(false);
+    const ops = [charTags.createCharTagSetOp('Snow', 'hair', 'red hair')!];
+    ctx.chat.push({ mes: '她来了。', extra: { [charTags.BBI_CHAR_EXTRA_KEY]: { v: 1, swipe: 0, ops } } });
+    expect(charTags.charTagsBeforeFloor(1)[0]).toMatchObject({ aliases, fields: { hair: 'black hair' } });
+    charTags.upsertCharTag(makeEntry('江雪', { hair: 'blonde hair' }));
+    expect(charTags.updateChatAliases('江雪', ['小雪', '江雪'])).toBe(true);
+    charTags.hydrateCharTags();
+    expect(new CharIdentityIndex(charTags.charTagLib.entries).resolve('小雪').kind).toBe('ambiguous');
+    expect(charTags.updateChatAliases('江雪', [])).toBe(true);
+    expect(new CharIdentityIndex(charTags.charTagLib.entries).resolve('小雪')).toEqual({ kind: 'bound', name: '林雪' });
+  });
+  it('editing just an alias preserves the automatic first profile, past changes and swipe boundaries', () => {
+    const create = charTags.createCharTagNewOp(makeEntry('林雪', { hair: 'black hair' }))!;
+    const dye = charTags.createCharTagSetOp('阿雪', 'hair', 'silver hair')!;
+    ctx.chat = [create, dye].map(op => ({
+      mes: '正文', swipe_id: 0, extra: { [charTags.BBI_CHAR_EXTRA_KEY]: { v: 1, swipe: 0, ops: [op] } },
+    }));
+    const before = JSON.stringify(ctx.chat);
+    charTags.hydrateCharTags();
+    expect(charTags.updateChatAliases('林雪', ['阿雪'])).toBe(true);
+    charTags.hydrateCharTags();
+    expect(charTags.charTagsBeforeFloor(0)).toEqual([]);
+    expect(charTags.charTagsBeforeFloor(1)[0]).toMatchObject({ aliases: ['阿雪'], fields: { hair: 'black hair' } });
+    expect(charTags.charTagsBeforeFloor(2)[0].fields.hair).toBe('silver hair');
+    expect(JSON.stringify(ctx.chat)).toBe(before);
+    expect(ctx.saveChat).not.toHaveBeenCalled();
+    ctx.chat[0].swipe_id = 1;
+    expect(charTags.charTagsBeforeFloor(2)).toEqual([]);
+    ctx.chat[0].swipe_id = 0;
+    charTags.recomputeCharTags();
+    expect(charTags.updateChatAliases('林雪', [])).toBe(true);
+    charTags.hydrateCharTags();
+    expect(charTags.charTagsBeforeFloor(2)[0].aliases).toBeUndefined();
+  });
   it('upsert 落盘 extensionSettings 且剥离 history,并合并进派生库', () => {
     const ok = globalTags.upsertGlobalCharTag({
       ...makeEntry('玩家', { sex: '1boy', hair: 'short black hair' }),

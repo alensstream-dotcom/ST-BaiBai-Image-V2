@@ -3,6 +3,8 @@ import { readBookMemoryBeforeFloor } from '@/autoTag/bookMemory';
 import { captureRunVersion, RunGuard } from '@/autoTag/runGuard';
 import { bindFrameCharacters, guardAppearance, guardProfileOps, omitUntimedChanges } from '@/autoTag/appearanceGuard';
 import { nameKey } from '@/state/charIdentity';
+import { attachConsistencyDiagnostic, safeHistory } from '@/state/history';
+import { appliedReasons, createDiagnostic, recordAppearance, wardrobeChanges } from './consistencyDiagnostic';
 import {
   applyCharRefs,
   buildLibraryText,
@@ -21,7 +23,7 @@ import {
   type FocusInjection,
   type FocusSelection,
 } from '@/autoTag/focusPlan';
-import { applyGroundingFixes, buildGroundingVerifyMessages, previousSceneHandover } from '@/autoTag/groundingVerifier';
+import { applyGroundingFixes, buildGroundingVerifyMessages, buildGroundingWindow, previousSceneHandover } from '@/autoTag/groundingVerifier';
 import { lintStoryConsistency } from '@/autoTag/storyConsistencyLint';
 import { scanDirectorExemplars } from '@/autoTag/directorExemplarLibrary';
 import { resolveTagGenSelection } from '@/autoTag/presetMode';
@@ -36,6 +38,7 @@ import {
   makeWardrobeFloorDelta,
   readWardrobeFloorDelta,
   readManualWardrobeOverrides,
+  readInheritedLayers,
 } from '@/autoTag/wardrobe';
 import { reconcileWardrobe } from '@/autoTag/wardrobePlan';
 import {
@@ -43,6 +46,7 @@ import {
   CHAR_TAG_FIELDS,
   applyCharTagOps,
   charTagsBeforeFloor,
+  chatAliasBindings,
   createCharTagNewOp,
   createCharTagSetOp,
   emptyCharFields,
@@ -392,7 +396,11 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
   const { controller } = run;
   // 与设置页相同的 0–5 次重试，核验不重试，所有截止点共用一个核验名额。
   const retries = Math.min(5, Math.max(0, Math.floor(Number(settings.autoTag.retryCount) || 0)));
-  const budget = { planning: 0, verification: 0, limit: retries + 2, path: 'off' };
+  const summary = createDiagnostic(floor, slot ? 'slot' : focusGroups ? 'focus'
+    : opts.replace ? 'replace' : opts.manual ? 'manual' : 'auto');
+  const requestIds: number[] = [];
+  const onHistoryId = (id: number) => { requestIds.push(id); };
+  const budget = { planning: 0, verification: 0, limit: retries + 2, path: summary.path };
   // 选段写回的注入结果(新槽位 seq + 旧槽位平移表)与放弃原因。对象壳同 parsed:
   // buildNext 闭包里赋值,直接 let 会被 TS 收窄成 null。
   const focusState: { injection: FocusInjection | null; failure: string } = {
@@ -407,6 +415,8 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       activeSwipeId(message) !== swipeId || message.mes !== rawSource) return forget();
     const readSeed = () => JSON.stringify([
       charTagsBeforeFloor(0), [...lockedCharTagNames()], readManualWardrobeOverrides(getContext()?.chatMetadata),
+      readInheritedLayers(getContext()?.chatMetadata),
+      [...chatAliasBindings()],
     ]);
     const versionMatches = captureRunVersion(live, floor, readSeed);
     const current = (expectedDelta?: string) => {
@@ -428,7 +438,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     const retained = opts.replace && profile.naiCharPrompts
       ? guardProfileOps(firstProfiles.map(op => ({ op, sourceLine: 0 })), before, lockedNames)
       : [];
-    const initial = applyCharTagOps(before, local ? firstProfiles : retained.map(item => item.op), floor, lockedNames);
+    const initial = applyCharTagOps(before, local ? firstProfiles : retained.map(item => item.op), floor, lockedNames, chatAliasBindings());
     // 局部任务可用本楼首次建档，但不能把不带时点的楼末 set 直接当成早帧外貌。
     const entriesBefore = local ? omitUntimedChanges(initial, savedOps, lockedNames) : initial;
     // 纯本地渲染:建档由主请求在同一次输出里完成(changes 的 field="new")
@@ -524,6 +534,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           await requestViaPreset(messages, {
             signal: controller.signal,
             source,
+            onHistoryId,
             validate,
             presetName,
             channel: channel ?? undefined,
@@ -533,12 +544,14 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           await requestCompletion(channel, messages, {
             signal: controller.signal,
             source,
+            onHistoryId,
             validate,
           });
         } else {
           await requestViaMainApi(messages, {
             signal: controller.signal,
             source,
+            onHistoryId,
             validate,
           });
         }
@@ -567,10 +580,8 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     let original: ImagePlan['images'] | undefined;
     // L0 直接沿用一阶段。其余只复核风险最高的一个截止点并保留原始 index。
     if (
-      settings.autoTag.groundingVerify !== false &&
       !profile.comic &&
       profile.naiCharPrompts &&
-      !slot &&
       plan.images.length > 0 &&
       !controller.signal.aborted
     ) {
@@ -580,6 +591,9 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           plan, segments: preparedTarget.segments, profiles: anchors.entries, ops: effectiveOps,
           history, nlOn: profile.nl, handover,
         });
+        // 关闭核验或单槽仍展示本地体检，绝不因此额外调用写词模型。
+        summary.lintHints = lintHints;
+        if (settings.autoTag.groundingVerify === false || slot) return;
         budget.path = fast ? 'L0' : lintHints.length ? 'L2' : 'L1';
         diagnostic('runForFloor:lint', { floor, path: budget.path, cutoff: group.position, lintHints });
         if (fast || !group.indices.length || budget.planning + budget.verification >= budget.limit) return;
@@ -595,15 +609,35 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           const position = preparedTarget.segments.find(p => p.sourceLine === sourceLine)?.id;
           return position ? [{ position, name: op.name, field: op.field, value: op.value }] : [];
         });
+        const groupFrames = group.indices.map(idx => plan.images[idx]).filter(Boolean);
+        const localWindowText = buildGroundingWindow(prefix, group.position);
+        const groupActorNames = new Set(
+          groupFrames.flatMap(img => img.characters.map(c => nameKey(c.name))).filter(Boolean),
+        );
+        const relevantAdditions = additions.filter(entry => {
+          if (groupActorNames.has(nameKey(entry.name))) return true;
+          if (entry.aliases?.some(alias => groupActorNames.has(nameKey(alias)))) return true;
+          if (localWindowText.includes(entry.name)) return true;
+          return Boolean(entry.aliases?.some(alias => alias && localWindowText.includes(alias)));
+        });
+        const verifyEntries = relevantAdditions.length ? relevantAdditions : additions;
         // 独立直连（含副 API 渠道直连）时置顶破限词，防止 NSFW 正戏楼层在二阶段核验被模型误拒；
         // 仅走 ST 预设且无直连渠道时，由 ST 预设本身提供破限前缀。
         const verifyJailbreak = channel || !usePreset
           ? ((settings.autoTag.prompts?.jailbreak ?? '').trim() || DEFAULT_JAILBREAK_PROMPT)
           : '';
+        // Pass-2 仅需核验当前截止点这一组候选帧，只对局部窗口 + 候选帧自身扫导演范例，
+        // 避免把整楼前几千字无关戏码的范例塞进核验请求拖慢速度。
+        const exemplarScanInput = [
+          localWindowText,
+          ...groupFrames.map(img => [img.tag, img.nl, ...img.characters.map(c => `${c.tag} ${c.nl}`)].join(' ')),
+        ]
+          .filter(Boolean)
+          .join('\n');
         const directorExemplarsText =
           settings.autoTag.builtinVisualLibrary !== false
             ? scanDirectorExemplars({
-                targetStoryText: prefix.map(s => s.text).join('\n'),
+                targetStoryText: exemplarScanInput,
                 nlOn: profile.nl,
                 lockedSize: profile.lockedSize,
               }).text
@@ -613,7 +647,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           handover, lintHints, cutoff: group.position,
           images: plan.images,
           wardrobeBlock,
-          charLibraryText: buildLibraryText(additions, lockedNames),
+          charLibraryText: buildLibraryText(verifyEntries, lockedNames),
           profileUpdates: updates,
           nlOn: profile.nl,
           lockedSize: profile.lockedSize,
@@ -625,20 +659,29 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         if (!verifyMessages.length || !current()) return;
         budget.verification++;
         if (channel) {
+          // 二阶段核验是容错增强(超时自动保留一阶段),封顶 180s 超时与 12288 max_tokens,
+          // 防止思考模型在核验环节死等 900s 或输出上万 token 拖垮整楼速度。
+          const verifyTimeoutSec = Math.min(channel.timeoutSec || 180, 180);
+          const verifyMaxTokens = Math.min(channel.maxTokens || 16384, 12288);
           rawVerify = await requestCompletion(channel, verifyMessages, {
             signal: controller.signal,
             source: verifySource,
+            onHistoryId,
+            timeoutSec: verifyTimeoutSec,
+            maxTokens: verifyMaxTokens,
           });
         } else if (usePreset) {
           rawVerify = await requestViaPreset(verifyMessages, {
             signal: controller.signal,
             source: verifySource,
+            onHistoryId,
             presetName,
           });
         } else {
           rawVerify = await requestViaMainApi(verifyMessages, {
             signal: controller.signal,
             source: verifySource,
+            onHistoryId,
           });
         }
         if (!controller.signal.aborted && rawVerify) {
@@ -650,10 +693,12 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
             new Set(group.indices),
           );
           if (fixReport.appliedCount > 0) {
+            summary.reasons = appliedReasons(fixReport.reasons, original, plan.images, profile.nl,
+              [handover, ...preparedTarget.segments.map(s => s.text)].join('\n'));
             diagnostic('runForFloor:groundingFixed', {
               floor,
               appliedCount: fixReport.appliedCount,
-              reasons: fixReport.reasons,
+              reasons: summary.reasons,
             });
           }
         }
@@ -661,6 +706,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       try {
         await verify();
       } catch (verifyError) {
+        summary.verificationFailed = budget.verification > 0;
         if (!run.owns()) return forget();
         console.warn(`[柏宝绘] 第 ${floor} 楼二阶段剧情核验跳过（保留一阶段结果）`, verifyError);
       }
@@ -688,6 +734,11 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
 
     // @占位符按正文位置替换：变化前图片用旧档，变化位置及之后用新档。
     const unknownNames = new Set<string>();
+    const guardAndCount: typeof guardAppearance = (base, tag, entry) => {
+      const fixed = guardAppearance(base, tag, entry);
+      if (fixed !== tag) recordAppearance(summary, entry.name, source);
+      return fixed;
+    };
     for (const image of plan.images) {
       // 协议只要 tag 时,模型照写的 nl 一律丢掉(ComfyUI 关自然语言同一口径):
       // 留着它就会照常发送,开关等于没关。渠道锁了方向则统一改记锁定值——出图本就按锁走,
@@ -715,7 +766,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           if (inCharacter) return entry.fields.sex.replace(/^1(girl|boy)$/, '$1');
           if (image.characters.length) return '';
           // 旧格式只有 Base 时，@姓名也只能展开当前镜头确知可见的部分。
-          return guardAppearance(image.tag, entry.fields.sex, entry);
+          return guardAndCount(image.tag, entry.fields.sex, entry);
         } : undefined);
         for (const n of res.unknown) unknownNames.add(n);
         return res.text;
@@ -729,7 +780,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         if (character.nl) character.nl = expand(character.nl, 'nl', true);
         if (!guarded) continue;
         const entry = bindings[i];
-        if (entry) character.tag = guardAppearance(image.tag, character.tag, entry);
+        if (entry) character.tag = guardAndCount(image.tag, character.tag, entry);
         if (!character.tag) throw new Error('角色提示词为空，已阻止写入');
       }
     }
@@ -866,6 +917,10 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     );
     if (result === 'saved') {
       if (!notified || !run.owns()) return forget();
+      summary.saved = true;
+      if (nextWardrobeDelta) safeHistory(() => {
+        summary.wardrobe = wardrobeChanges(history?.entries ?? [], nextWardrobeDelta, source);
+      });
       if (slot) {
         toastr.success(`已重写第 ${slot.seq + 1} 张的提示词，正在按新提示词出图`, '柏宝绘');
         return;
@@ -918,6 +973,12 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     toastr.error(message, '柏宝绘自动 tag 失败');
   } finally {
     run.finish();
+    safeHistory(() => {
+      const { path, planning, verification } = budget;
+      summary.path = path;
+      summary.calls = { planning, verification, total: planning + verification };
+      attachConsistencyDiagnostic(requestIds, summary);
+    });
     diagnostic('runForFloor:budget', { floor, ...budget, total: budget.planning + budget.verification });
   }
 }

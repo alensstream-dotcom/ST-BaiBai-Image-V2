@@ -94,7 +94,8 @@ const VERIFIER_SYSTEM_PROMPT = `你是严谨的 NovelAI V5 / V4.5 剧情插画�
    - **非镜子玻璃窗场景**：Base 无 mirror 时严禁 looking at reflection（会画出窗外裸体克隆人）。
 6. **固定外貌保真**：修补时必须保留角色原有的固定发色、瞳色、体型、标志发饰与中文 name，禁止篡改或删丢；只修正出错的场景、服装、动作、关系或视角部分。
 
-【输出格式（严格 JSON，不要 Markdown 代码块，不要多余解释）】
+【输出格式（极速模式：严格单行/紧凑 JSON，禁止 <thinking>、禁止 Markdown 代码块、禁止解释）】
+- **严禁输出 <thinking> 块或逐帧复述**，心算核对后直接输出最终 JSON，最大程度节省推理与输出耗时。
 仅返回：
 {"fixes":[{"index":0,"reason":"简短中文说明修正了什么","size":"portrait","tag":"修正后的Base tag","nl":"修正后的英文Base nl","characters":[{"name":"原中文名","tag":"修正后的角色tag","nl":"修正后的英文角色nl"}]}]}
 - 若所有帧均已忠实剧情且无高危缺陷，直接返回：{"fixes":[]}

@@ -19,6 +19,10 @@ export function normalizeAliases(raw: unknown, name: string): string[] {
   return [...aliases.values()];
 }
 
+export function parseAliasInput(value: string, name: string): string[] {
+  return normalizeAliases(value.split(/[,，、\r\n]+/), name);
+}
+
 export class CharIdentityIndex {
   private readonly names = new Map<string, Set<string>>();
 

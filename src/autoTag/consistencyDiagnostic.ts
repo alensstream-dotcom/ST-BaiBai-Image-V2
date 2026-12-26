@@ -1,0 +1,114 @@
+import type { LintHint } from './storyConsistencyLint';
+import type { ActiveWardrobeEntry, WardrobeFloorDelta } from './wardrobe';
+import {
+  LAYER_ORDER, emptyWardrobe, layerTokens, mergeWardrobe, parseOutfit, staleWardrobe,
+  type Condition, type Conditions, type GarmentLayer, type LayerStatus, type WardrobeState,
+} from './wardrobeLayers';
+import { invalidates } from './wardrobeScene';
+
+type Attachment = { added: Condition[]; removed: Condition[] };
+type LayerChange = Attachment & { layer: GarmentLayer; state: LayerStatus };
+type OutfitChange = Attachment & { name: string; layers: LayerChange[] };
+type Fix = { index: number; position: string; reason: string; nl: 'synced' | 'preserved' | 'off' };
+
+export interface ConsistencyDiagnostic {
+  floor: number;
+  mode: 'auto' | 'manual' | 'replace' | 'focus' | 'slot';
+  saved: boolean;
+  lintHints: LintHint[];
+  appearance: { name: string; count: number }[];
+  wardrobe: OutfitChange[];
+  path: 'off' | 'L0' | 'L1' | 'L2';
+  verificationFailed: boolean;
+  reasons: Fix[];
+  calls: { planning: number; verification: number; total: number };
+}
+
+/** 只允许短说明和姓名。可疑自由文本整字段丢弃，避免截断后仍暴露部分密钥。 */
+const suspect = /(?:https?:|www\.|@|[<>{}\p{Cc}\p{Cf}]|(?:api[\s_-]*)?key\s*[:=]|api[\s_-]*key|authorization|bearer|password|token|secret|密钥|密码|sk[-_]|[a-z0-9_+=/-]{20,})/iu;
+function safeName(raw: string, source: string) {
+  const name = raw.trim();
+  return !name || name.length > 24 || suspect.test(name.normalize('NFKC')) ||
+    !/^[\p{L}\p{M}\d ·.'’_-]+$/u.test(name) || source.trim() === name ? '匿名角色' : name;
+}
+function safeReason(raw: string, source: string) {
+  const value = raw.trim();
+  if (!value || value.length > 72 || suspect.test(value.normalize('NFKC')) || /[「」“”"‘’]/.test(value)) {
+    return '已隐藏原始说明';
+  }
+  const normalized = value.normalize('NFKC').replace(/\s/g, '').toLowerCase();
+  if (source.includes(normalized) || source.split('\n').some(line => line.length >= 3 && normalized.includes(line))) {
+    return '已隐藏原始说明';
+  }
+  // 原因中夹带正文时也整段隐藏。仅在应用过补丁的短句上比较。
+  for (let i = 0; i + 8 <= normalized.length; i++) {
+    if (source.includes(normalized.slice(i, i + 8))) return '已隐藏原始说明';
+  }
+  return value;
+}
+
+function attachments(before: Conditions, after: Conditions): Attachment {
+  const keys = Object.keys({ ...before, ...after }) as Condition[];
+  return {
+    added: keys.filter(k => after[k] && !before[k]),
+    removed: keys.filter(k => before[k] && !after[k]),
+  };
+}
+
+/** 按层比较实际写入与当前分支前缀，包含跨日失效和连身装互斥产生的隐式变化。 */
+export function wardrobeChanges(previous: readonly ActiveWardrobeEntry[], delta: WardrobeFloorDelta | null,
+  source: string): OutfitChange[] {
+  if (!delta) return [];
+  const before = new Map(previous.map(item => [item.name, item.state]));
+  const patches = new Map<string, WardrobeState>(delta.states ? Object.entries(delta.states) :
+    Object.entries(delta.entries).map(([name, text]) => [name, parseOutfit(text, true)]));
+  const changes: OutfitChange[] = [];
+  const boundary = { day: delta.reset === 'day', publicScene: delta.reset === 'public' };
+  const names = new Set(patches.keys());
+  if (delta.reset) for (const [name, state] of before) if (invalidates(boundary, state)) names.add(name);
+  for (const name of names) {
+    const prev = before.get(name) ?? emptyWardrobe();
+    const base = before.has(name) && invalidates(boundary, prev) ? staleWardrobe() : prev;
+    const next = mergeWardrobe(base, patches.get(name) ?? emptyWardrobe());
+    const layers: LayerChange[] = [];
+    for (const layer of LAYER_ORDER) {
+      const a = prev.layers[layer];
+      const b = next.layers[layer];
+      if (!b || a === b) continue;
+      const diff = attachments(a?.conditions ?? {}, b.conditions);
+      if (a?.state === b.state && !diff.added.length && !diff.removed.length &&
+          layerTokens(a).join(', ') === layerTokens(b).join(', ')) continue;
+      layers.push({ layer, state: b.state, ...diff });
+    }
+    const diff = attachments(prev.conditions, next.conditions);
+    if (layers.length || diff.added.length || diff.removed.length) {
+      changes.push({ name: safeName(name, source), layers, ...diff });
+    }
+  }
+  return changes;
+}
+
+/** 每次 run 独占。只投影确定性字段，不持有原始 messages、标签、NL、模型返回或元数据。 */
+export function createDiagnostic(floor: number, mode: ConsistencyDiagnostic['mode']): ConsistencyDiagnostic {
+  return {
+    floor, mode, saved: false, path: 'off', verificationFailed: false,
+    lintHints: [], appearance: [], wardrobe: [], reasons: [],
+    calls: { planning: 0, verification: 0, total: 0 },
+  };
+}
+
+export function recordAppearance(report: ConsistencyDiagnostic, name: string, source: string) {
+  const label = safeName(name, source);
+  const hit = report.appearance.find(item => item.name === label);
+  if (hit) hit.count++;
+  else report.appearance.push({ name: label, count: 1 });
+}
+
+export function appliedReasons(fixes: Omit<Fix, 'nl'>[], before: readonly { nl: string }[],
+  after: readonly { nl: string }[], nlOn: boolean, source: string): Fix[] {
+  const story = source.normalize('NFKC').replace(/[^\S\n]/g, '').toLowerCase();
+  return fixes.map(({ index, position, reason }) => ({
+    index, position, reason: safeReason(reason, story),
+    nl: !nlOn ? 'off' : before[index]?.nl === after[index]?.nl ? 'preserved' : 'synced',
+  }));
+}

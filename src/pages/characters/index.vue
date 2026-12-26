@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import BbiSelect from '@/components/BbiSelect.vue';
 import BbiTextarea from '@/components/BbiTextarea.vue';
+import WardrobeCard from './WardrobeCard.vue';
+import { layerNames } from '@/pages/wardrobeLabels';
+import { parseAliasInput } from '@/state/charIdentity';
+import { outfitText, type GarmentLayer } from '@/autoTag/wardrobeLayers';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import Icon from '@/components/Icon.vue';
 import ModalMask from '@/components/ModalMask.vue';
@@ -25,6 +29,7 @@ import {
   findCharTag,
   removeCharTag,
   rollbackCharTag,
+  updateChatAliases,
   upsertCharTag,
   type CharTagChangeRecord,
   type CharTagEntry,
@@ -49,7 +54,7 @@ import {
   type NaiPreciseRef,
 } from '@/state/settings';
 import { getContext } from '@/st/context';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 
 /**
  * 角色管理 —— 两层固定外貌库:
@@ -75,6 +80,10 @@ const editingName = ref<string | null>(null);
 const editingScope = ref<Scope>('chat');
 const draftScope = ref<Scope>('chat');
 const draft = ref<Draft | null>(null);
+let initialAppearance = '';
+function appearanceSnapshot({ name, fields, raw, nl }: Draft) {
+  return JSON.stringify([name, fields, raw, nl]);
+}
 // 草稿来源:手改内容即转 manual;「从柏宝书重新生成」后转 book。
 const draftSource = ref<CharTagEntry['source']>('manual');
 const draftDesc = ref('');
@@ -149,6 +158,7 @@ function openEntry(entry: CharTagEntry, scope: Scope) {
     nl: entry.nl,
   };
   draftSource.value = entry.source;
+  initialAppearance = appearanceSnapshot(draft.value);
   draftDesc.value = entry.desc;
   historyOpen.value = false;
 }
@@ -301,9 +311,15 @@ function confirmEntry() {
     toastr.warning('至少填一个外貌字段(或整串 tag)', '柏宝绘');
     return;
   }
+  const aliases = parseAliasInput(d.aliases, name);
+  if (editingName.value && draftScope.value === 'chat' && appearanceSnapshot(d) === initialAppearance) {
+    if (updateChatAliases(name, aliases)) closeEntry();
+    else toastr.warning('角色已变化或属于锁定的全局档案，请重新打开角色页', '柏宝绘');
+    return;
+  }
   const entryData: CharTagEntry = {
     name,
-    aliases: d.aliases.split(/[,，、]/),
+    aliases,
     fields: d.fields,
     raw: d.raw,
     nl: d.nl,
@@ -434,30 +450,28 @@ const wardrobeEntries = computed<ActiveWardrobeEntry[]>(() => {
   return currentChatWardrobeEntries();
 });
 const wardrobeOpen = ref(true);
-const layerNames = {
-  outer: '外套', dress: '连身装', top: '上装', bottom: '下装',
-  legwear: '袜类', footwear: '鞋', innerwear: '内层衣物', accessory: '配饰',
-};
-function wardrobeStatus(item: ActiveWardrobeEntry): string {
-  const removed: string[] = [];
-  const stale: string[] = [];
-  for (const key of Object.keys(layerNames) as Array<keyof typeof layerNames>) {
-    const layer = item.state.layers[key];
-    if (layer?.state === 'cleared' && layer.tags.length) removed.push(layerNames[key]);
-    if (layer?.state === 'stale') stale.push(layerNames[key]);
-  }
-  return [
-    removed.length ? '已移除 ' + removed.join('、') : '',
-    stale.length ? '待确认 ' + stale.join('、') : '',
-  ].filter(Boolean).join(' · ');
+function releaseLayer(item: ActiveWardrobeEntry, layer: GarmentLayer) {
+  if (removeManualWardrobeOverride(item.name, layer)) {
+    wardrobeTick.value++;
+    toastr.info(item.name + '的' + layerNames[layer] + '已恢复自动继承', '柏宝绘');
+  } else toastr.warning('衣着记录已变化，请确认当前聊天和角色别名', '柏宝绘');
 }
 const wardrobeDraft = ref<{ name: string; outfit: string; isNew: boolean; isManual: boolean } | null>(null);
+
+// 宿主切换聊天时重新水合角色库。旧聊天的草稿不能覆盖新聊天中的同名角色。
+watch(() => {
+  void charTagLib.entries;
+  return getContext()?.getCurrentChatId?.();
+}, () => {
+  wardrobeDraft.value = null;
+  if (draftScope.value === 'chat') closeEntry();
+});
 
 function openWardrobeEdit(item?: ActiveWardrobeEntry) {
   if (item) {
     wardrobeDraft.value = {
       name: item.name,
-      outfit: item.outfit,
+      outfit: item.source === 'image-fallback' ? outfitText(item.state) : item.outfit,
       isNew: false,
       isManual: item.source === 'manual',
     };
@@ -471,6 +485,7 @@ function saveWardrobeEdit() {
   if (!d) return;
   const name = d.name.trim();
   const outfit = d.outfit.trim();
+  if (!outfit && d.isManual) return resetWardrobeManual();
   if (!name || !outfit) {
     toastr.warning('请填写角色名与英文衣着描述', '柏宝绘');
     return;
@@ -479,7 +494,7 @@ function saveWardrobeEdit() {
     wardrobeTick.value += 1;
     wardrobeDraft.value = null;
     toastr.success(`已更新「${name}」的当前穿着（不修改永久外貌库）`, '柏宝绘');
-  }
+  } else toastr.warning('未能保存，请检查角色名是否有歧义及衣着格式', '柏宝绘');
 }
 
 function resetWardrobeManual() {
@@ -606,12 +621,13 @@ function resetWardrobeManual() {
               <span class="bbi-char-card-head">
                 <span class="bbi-char-name">{{ entry.name }}</span>
                 <span class="bbi-char-pills">
-                  <span class="bbi-char-pill is-global">全局</span>
+                  <span class="bbi-char-pill is-global" title="仅允许在全局库手动维护，AI 只读">全局 · AI 只读</span>
                   <span v-if="charTagBaseNames.has(entry.name)" class="bbi-char-pill is-override" title="本聊天有同名角色,当前聊天以本聊天的为准">
                     本聊天已覆盖
                   </span>
                 </span>
               </span>
+              <span v-if="entry.aliases?.length" class="bbi-char-aliases">别名 · {{ entry.aliases.join('、') }}</span>
               <span v-if="chipsOf(entry).length" class="bbi-char-chips">
                 <span v-for="chip in chipsOf(entry)" :key="chip.label" class="bbi-chip" :title="chip.label">
                   {{ chip.value }}
@@ -677,6 +693,7 @@ function resetWardrobeManual() {
                   </span>
                 </span>
               </span>
+              <span v-if="entry.aliases?.length" class="bbi-char-aliases">别名 · {{ entry.aliases.join('、') }}</span>
               <span v-if="chipsOf(entry).length" class="bbi-char-chips">
                 <span v-for="chip in chipsOf(entry)" :key="chip.label" class="bbi-chip" :title="chip.label">
                   {{ chip.value }}
@@ -713,23 +730,11 @@ function resetWardrobeManual() {
       <div class="bbi-fold-wrap" :class="{ 'is-collapsed': !wardrobeOpen }">
         <div class="bbi-fold-inner">
           <p class="bbi-field-hint">
-            按服装部位记录当前穿着与湿、破等状态。跨日或换场后不再沿用的部位标为待确认。点卡片可手动修正。
+            每层单独追踪来源。已移除的衣物不会自动补回，待确认表示跨日或换场后暂停沿用。点「恢复」仅解除该层手动设定。
           </p>
-          <ul v-if="wardrobeEntries.length" class="bbi-char-grid">
-            <li v-for="item in wardrobeEntries" :key="item.name" class="bbi-char-card">
-              <button class="bbi-char-card-btn" type="button" @click="openWardrobeEdit(item)">
-                <span class="bbi-char-card-head">
-                  <span class="bbi-char-name">{{ item.name }}</span>
-                  <span class="bbi-char-pills">
-                    <span class="bbi-char-pill" :class="{ 'is-ai': item.source === 'floor', 'is-override': item.source === 'manual' }">
-                      {{ item.source === 'manual' ? '手动覆盖' : item.source === 'floor' ? `第${item.floor}楼末` : `第${item.floor}楼兜底` }}
-                    </span>
-                  </span>
-                </span>
-                <span class="bbi-char-raw">{{ item.outfit || '暂无可沿用的衣着' }}</span>
-                <span v-if="wardrobeStatus(item)" class="bbi-field-hint">{{ wardrobeStatus(item) }}</span>
-              </button>
-            </li>
+          <ul v-if="wardrobeEntries.length" class="bbi-char-grid wardrobe-grid">
+            <WardrobeCard v-for="item in wardrobeEntries" :key="item.name" :item="item"
+              @edit="openWardrobeEdit(item)" @release="releaseLayer(item, $event)" />
           </ul>
           <p v-else class="bbi-char-empty">
             暂无当前衣着记录。生成一楼插图后会自动保存各角色楼末穿着，也可点右上角「+」手动指定。
@@ -763,7 +768,8 @@ function resetWardrobeManual() {
             />
           </label>
           <p class="bbi-field-hint">
-            仅影响当前聊天的服装延续，不会改动角色永久外貌库。
+            保存会用整串内容覆盖当前聊天的穿着。
+            <template v-if="wardrobeDraft.isManual">清空后保存可解除手动设定，恢复自动继承。</template>
           </p>
         </div>
         <footer class="bbi-modal-foot">
@@ -828,7 +834,8 @@ function resetWardrobeManual() {
 
         <label class="bbi-modal-field">
           <span class="bbi-modal-label">别名（可选）</span>
-          <input v-model="draft.aliases" class="bbi-input" placeholder="多个别名用顿号分隔" @input="markManual" />
+          <BbiTextarea v-model="draft.aliases" :rows="2" :max-rows="5"
+            placeholder="用逗号、顿号或换行分隔" />
         </label>
         <span class="bbi-field-hint">仅精确匹配。多个角色共用同一称谓时，暂停该称谓的自动归档与补词。</span>
 
@@ -1102,6 +1109,11 @@ function resetWardrobeManual() {
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 10px;
 }
+.bbi-char-grid.wardrobe-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  align-items: start;
+}
+.bbi-char-aliases { font-size: 12px; color: var(--bbi-ink-muted); overflow-wrap: anywhere; }
 .bbi-char-card {
   min-width: 0;
 }

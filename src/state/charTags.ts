@@ -99,12 +99,18 @@ const HISTORY_CAP = 50;
 interface CharTagStore {
   version: 3;
   entries: CharTagEntry[];
+  /** AI 首档的人工别名，只有该角色在活跃分支建档后才生效。 */
+  aliases?: Record<string, string[]>;
 }
 
 export const charTagLib = reactive<{ entries: CharTagEntry[] }>({ entries: [] });
 /** 本聊天基线(手动层)里的名字,响应式——UI 用它判断「本聊天覆盖全局」。随 recompute 同步。 */
 export const charTagBaseNames = reactive<Set<string>>(new Set());
 let baseEntries: CharTagEntry[] = [];
+const floorAliases = new Map<string, string[]>();
+export function chatAliasBindings(): ReadonlyMap<string, string[]> {
+  return floorAliases;
+}
 
 /**
  * 全局角色库(跨聊天)的条目来源,由 globalCharTags.ts 启动时注入。
@@ -345,6 +351,7 @@ export function applyCharTagOps(
   ops: CharTagAutoOp[],
   floor: number,
   locked?: ReadonlySet<string>,
+  aliases?: ReadonlyMap<string, string[]>,
 ): CharTagEntry[] {
   const out = entries.map(cloneEntry);
   const names = new CharIdentityIndex(entries);
@@ -373,8 +380,10 @@ export function applyCharTagOps(
         floor,
         at: op.at,
       });
+      const bound = aliases?.get(entry.name);
+      if (bound?.length) entry.aliases = [...bound];
       out.push(entry);
-      names.add(entry.name);
+      names.add(entry.name, entry.aliases);
       continue;
     }
 
@@ -405,6 +414,7 @@ export function deriveCharTags(
   chat: STMessage[],
   upToExclusive = chat.length,
   locked?: ReadonlySet<string>,
+  aliases?: ReadonlyMap<string, string[]>,
 ): CharTagEntry[] {
   let entries = seedEntries.map(cloneEntry);
   const end = Math.min(Math.max(0, upToExclusive), chat.length);
@@ -412,14 +422,14 @@ export function deriveCharTags(
     const message = chat[floor];
     const delta = readCharTagFloorDelta(message);
     if (!delta || delta.swipe !== activeSwipe(message)) continue;
-    entries = applyCharTagOps(entries, delta.ops, floor, locked);
+    entries = applyCharTagOps(entries, delta.ops, floor, locked, aliases);
   }
   return entries;
 }
 
 export function charTagsBeforeFloor(floor: number): CharTagEntry[] {
   const chat = getContext()?.chat ?? [];
-  return deriveCharTags(mergedSeedEntries(), chat, floor, lockedCharTagNames());
+  return deriveCharTags(mergedSeedEntries(), chat, floor, lockedCharTagNames(), floorAliases);
 }
 
 export function makeCharTagFloorDelta(ops: CharTagAutoOp[], swipe: number): CharTagFloorDelta | undefined {
@@ -428,7 +438,7 @@ export function makeCharTagFloorDelta(ops: CharTagAutoOp[], swipe: number): Char
 
 export function recomputeCharTags(): void {
   const chat = getContext()?.chat ?? [];
-  charTagLib.entries = deriveCharTags(mergedSeedEntries(), chat, chat.length, lockedCharTagNames());
+  charTagLib.entries = deriveCharTags(mergedSeedEntries(), chat, chat.length, lockedCharTagNames(), floorAliases);
   charTagBaseNames.clear();
   for (const entry of baseEntries) charTagBaseNames.add(entry.name);
 }
@@ -437,6 +447,14 @@ export function hydrateCharTags(): void {
   const raw = getContext()?.chatMetadata?.[META_KEY];
   // v2 的整库快照无法可靠反推来源楼层,迁移时作为基线保留,避免丢用户现有数据。
   baseEntries = normalizeCharTagStore(raw);
+  floorAliases.clear();
+  const aliases = (raw as Partial<CharTagStore> | undefined)?.aliases;
+  if (aliases && typeof aliases === 'object' && !Array.isArray(aliases)) {
+    for (const [name, values] of Object.entries(aliases)) {
+      const normalized = normalizeAliases(values, name);
+      if (normalized.length) floorAliases.set(name, normalized);
+    }
+  }
   recomputeCharTags();
 }
 
@@ -446,6 +464,7 @@ function persistBase(): void {
   const store: CharTagStore = {
     version: 3,
     entries: baseEntries.map(cloneEntry),
+    ...(floorAliases.size ? { aliases: Object.fromEntries(floorAliases) } : {}),
   };
   context.chatMetadata[META_KEY] = store;
   context.saveMetadataDebounced?.();
@@ -499,6 +518,21 @@ export function findCharTag(name: string): CharTagEntry | undefined {
   return charTagLib.entries.find(entry => entry.name === name);
 }
 
+/** 只改称呼不能接管外貌、抹去历史楼层或把全局角色变为聊天覆盖。 */
+export function updateChatAliases(name: string, values: string[]): boolean {
+  if (!getContext()?.chatMetadata || lockedCharTagNames().has(name) || !findCharTag(name)) return false;
+  const aliases = normalizeAliases(values, name);
+  const base = baseEntries.find(entry => entry.name === name);
+  floorAliases.delete(name);
+  if (base) {
+    if (aliases.length) base.aliases = aliases;
+    else delete base.aliases;
+  } else if (aliases.length) floorAliases.set(name, aliases);
+  persistBase();
+  recomputeCharTags();
+  return true;
+}
+
 export interface UpsertOptions {
   recordChanges?: boolean;
 }
@@ -547,6 +581,8 @@ export function upsertCharTag(
   }
 
   detachFromExistingFloors(oldName, name);
+  if (oldName) floorAliases.delete(oldName);
+  floorAliases.delete(name);
   if (oldName && oldName !== name) {
     const oldIndex = baseEntries.findIndex(candidate => candidate.name === oldName);
     if (oldIndex >= 0) baseEntries.splice(oldIndex, 1);
@@ -563,6 +599,7 @@ export function removeCharTag(name: string): boolean {
   const cleanName = name.trim();
   if (!cleanName || !findCharTag(cleanName)) return false;
   detachFromExistingFloors(cleanName);
+  floorAliases.delete(cleanName);
   const index = baseEntries.findIndex(entry => entry.name === cleanName);
   if (index >= 0) baseEntries.splice(index, 1);
   persistBase();

@@ -309,12 +309,18 @@ function alternateUrl(url: string): string {
 }
 
 export interface RequestOptions {
+  /** 只在本地关联本轮请求，绝不传入 API 请求体。 */
+  onHistoryId?: (id: number) => void;
   signal?: AbortSignal;
   /**
    * 用途标签,只用于请求历史页的展示(如「自动 tag」)。
    * 不传也不影响请求本身,历史里显示为「未标注」。
    */
   source?: string;
+  /** 可选单次超时覆盖(秒):如二阶段剧情核验封顶 180s,避免继承 900s 死等。 */
+  timeoutSec?: number;
+  /** 可选单次 max_tokens 覆盖:防止小核验任务在思考模型上无止境输出。 */
+  maxTokens?: number;
   /**
    * 调用方验收回调:拿到文本后、记入历史前执行。
    *
@@ -324,6 +330,58 @@ export interface RequestOptions {
    * 由调用方决定重试/放弃。
    */
   validate?: (content: string) => void;
+}
+
+/**
+ * 同渠道端点串行门控:防止连续手动点多楼或批量触发时,多个超大上下文请求同时轰炸同一反代/公益站
+ * 造成排队卡死或集体超时。排队期间响应 AbortSignal 立即退出,且排队时间不计入单次请求超时。
+ */
+const channelQueues = new Map<string, Promise<void>>();
+
+async function acquireChannelSlot(key: string, signal?: AbortSignal): Promise<() => void> {
+  if (signal?.aborted) {
+    throw new DOMException('The operation was aborted.', 'AbortError');
+  }
+  const prev = channelQueues.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const tail = prev.then(() => current, () => current);
+  channelQueues.set(key, tail);
+
+  let released = false;
+  const done = () => {
+    if (released) return;
+    released = true;
+    release();
+    if (channelQueues.get(key) === tail) {
+      channelQueues.delete(key);
+    }
+  };
+
+  try {
+    if (signal) {
+      await new Promise<void>((resolve, reject) => {
+        if (signal.aborted) {
+          reject(new DOMException('The operation was aborted.', 'AbortError'));
+          return;
+        }
+        const onAbort = () => reject(new DOMException('The operation was aborted.', 'AbortError'));
+        signal.addEventListener('abort', onAbort, { once: true });
+        prev.finally(() => {
+          signal.removeEventListener('abort', onAbort);
+          resolve();
+        });
+      });
+    } else {
+      await prev;
+    }
+  } catch (e) {
+    done();
+    throw e;
+  }
+  return done;
 }
 
 /* ============ 请求历史埋点(纯辅助,绝不允许影响主流程) ============ */
@@ -505,21 +563,28 @@ async function requestCompletionAtUrl(
   if (!ctx) throw new ApiError('SillyTavern 上下文不可用');
   if (!channel.url || !channel.model) throw new ApiError('副 API 渠道未配置完整(缺 url 或 model)');
 
-  const stream = channel.stream ?? false;
-  const body = buildRequestBody(channel, messages, reverseProxy, stream);
+  const effectiveChannel: ApiChannel =
+    typeof opts.maxTokens === 'number' && Number.isFinite(opts.maxTokens) && opts.maxTokens > 0
+      ? { ...channel, maxTokens: Math.floor(opts.maxTokens) }
+      : channel;
+  const stream = effectiveChannel.stream ?? false;
+  const body = buildRequestBody(effectiveChannel, messages, reverseProxy, stream);
 
-  const timeoutSec = validTimeoutSec(channel.timeoutSec);
+  const timeoutSec = validTimeoutSec(opts.timeoutSec ?? effectiveChannel.timeoutSec);
+  const slotKey = `${reverseProxy}|${effectiveChannel.model}`;
+  const releaseSlot = await acquireChannelSlot(slotKey, opts.signal);
 
-  // 历史埋点:登记在真正发请求之前,失败/超时也留痕(排查时要看的往往正是失败那次)。
+  // 历史埋点:拿到并发槽位、即将真正发请求时登记,这样耗时反映真实网络响应而非排队等待。
   const historyId = safeHistory(() =>
     beginLlm({
       source: opts.source || '未标注',
-      channelName: channel.name || channel.model || '(未命名渠道)',
-      model: channel.model,
+      channelName: effectiveChannel.name || effectiveChannel.model || '(未命名渠道)',
+      model: effectiveChannel.model,
       stream,
       messages,
     }),
   );
+  if (historyId !== null) safeHistory(() => opts.onHistoryId?.(historyId));
 
   try {
     const result = await withTimeout(timeoutSec, opts.signal, '副 API 请求', async signal => {
@@ -578,6 +643,8 @@ async function requestCompletionAtUrl(
       safeHistory(() => failLlm(historyId, e instanceof Error ? e.message : String(e), aborted));
     }
     throw e;
+  } finally {
+    releaseSlot();
   }
 }
 
@@ -737,6 +804,7 @@ export async function requestViaMainApi(messages: ChatMsg[], opts: RequestOption
       messages,
     }),
   );
+  if (historyId !== null) safeHistory(() => opts.onHistoryId?.(historyId));
 
   try {
     const content = (await ctx.generateRaw({ prompt: messages, responseLength: MAIN_API_RESPONSE_LENGTH }))?.trim();
@@ -1058,6 +1126,7 @@ export async function requestViaPreset(
       messages: tailMessages,
     }),
   );
+  if (historyId !== null) safeHistory(() => opts.onHistoryId?.(historyId));
   const onAbort = () => helper.stopGenerationById?.(generationId);
   type RemovableEventSource = NonNullable<typeof context>['eventSource'] & {
     removeListener?: (event: string, handler: (...args: any[]) => void) => void;

@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 
 import Collapsible from '@/components/Collapsible.vue';
+import ConsistencyDetails from './ConsistencyDetails.vue';
 import Icon from '@/components/Icon.vue';
 import ModalMask from '@/components/ModalMask.vue';
 import {
@@ -204,6 +205,7 @@ function copyAll(record: HistoryRecord): void {
         </div>
 
         <p v-if="record.error" class="bbi-hist-error">{{ record.error }}</p>
+        <ConsistencyDetails v-if="record.kind === 'llm' && record.diagnostic" :diagnostic="record.diagnostic" />
 
         <p
           v-if="record.kind === 'llm' && record.tokensEstimated && record.promptTokens !== null"

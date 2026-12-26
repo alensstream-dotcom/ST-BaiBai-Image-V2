@@ -112,4 +112,12 @@ describe('story consistency hints', () => {
     const images = [frame('P1', '1girl, solo, upper body, rain, neon lights, wet reflections, night', ['girl, silver hair'])];
     expect(scan(images).lintHints.map(h => h.code)).not.toContain('NO_MIRROR');
   });
+  it('fast-paths clean low-risk two-character frames to L0 while escalating high-risk interactions and 3+ casts', () => {
+    const calmPair = frame('P1', '1girl, 1boy, indoors, medium shot', ['girl, standing, smiling', 'boy, standing, looking at another']);
+    expect(scan([calmPair]).fast).toBe(true);
+    const riskyPair = frame('P1', '1girl, 1boy, piggyback, cowboy shot', ['girl, arms around another\'s neck', 'boy, carrying']);
+    expect(scan([riskyPair]).fast).toBe(false);
+    const trio = frame('P1', '2girls, 1boy, indoors', ['girl, standing', 'girl, standing', 'boy, standing']);
+    expect(scan([trio]).fast).toBe(false);
+  });
 });

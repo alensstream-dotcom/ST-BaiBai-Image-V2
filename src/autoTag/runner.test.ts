@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cancelFloorTags, requestFloorTags, requestFocusedFloorTags, requestSlotTag } from './runner';
 import { clearAutoGenerateFlags, consumeAutoGenerate } from '@/floor/autoGenerate';
+import { beginLlm, records, resetHistory, type LlmRecord } from '@/state/history';
+import { diagnosticView } from '@/pages/history/diagnosticView';
 import { parseImageTags, parseImageTagContent } from '@/st/imageTagRegex';
 import {
   BBI_CHAR_EXTRA_KEY, charTagsBeforeFloor, emptyCharFields, hydrateCharTags,
@@ -15,7 +17,10 @@ const { ask, build, config } = vi.hoisted(() => ({
     autoGenerate: true, builtinVisualLibrary: false, prompts: {} },
 }));
 vi.mock('@/api/client', () => ({
-  requestViaMainApi: async (input: Array<{ role: string; content: string }>, options: { validate?: (text: string) => void }) => {
+  requestViaMainApi: async (input: Array<{ role: string; content: string }>, options: {
+    validate?: (text: string) => void; source: string; onHistoryId?: (id: number) => void;
+  }) => {
+    options.onHistoryId?.(beginLlm({ source: options.source, messages: [], channelName: 'private', model: '', stream: false }));
     const text = await ask(input); // 模拟不支持 abort 的渠道，响应仍可迟到。
     options.validate?.(text);
     return text;
@@ -60,8 +65,10 @@ const plan = (color = 'black', shot = 'medium shot', person = 'girl, red hair, b
 });
 const first = (floor: number) => parseImageTagContent(parseImageTags(ctx.chat[floor].mes)[0]);
 const flag = (floor: number) => consumeAutoGenerate('story', floor, 0, 0);
+const reports = () => records.map(r => (r as LlmRecord).diagnostic!);
 
 beforeEach(() => {
+  resetHistory();
   ctx = createContext();
   vi.stubGlobal('window', { SillyTavern: { getContext: () => ctx } });
   vi.stubGlobal('document', { querySelector: () => null });
@@ -113,6 +120,7 @@ describe('runner ownership with real protocol, state replay and message writes',
     await later;
     expect(ctx.saveChat).toHaveBeenCalledOnce();
     expect(ctx.chat[1].mes).toBe('她停下脚步。');
+    expect(reports()).toMatchObject([{ floor: 0, saved: true }, { floor: 1, saved: false, wardrobe: [] }]);
     expect(ctx.chat[1].extra).toEqual({});
     expect(flag(1)).toBeNull();
     expect(flag(0)).toBe('auto');
@@ -435,6 +443,37 @@ describe('wardrobe integration through both API passes', () => {
 });
 
 describe('grounding cutoff, fast path and budget', () => {
+  it('links planning and verification, counting only actual guard edits and accepted NL fixes', async () => {
+    config.groundingVerify = true;
+    const raw = JSON.parse(plan('black', 'morning sunlight, 2girls'));
+    raw.images[0].nl = 'She stands in morning sunlight.';
+    ask.mockResolvedValueOnce(JSON.stringify(raw)).mockResolvedValueOnce(JSON.stringify({
+      fixes: [
+        { index: 0, tag: 'night, warm lamp, 1girl', nl: 'She waits by a warm lamp at night.', reason: '晨光改为夜景' },
+        { index: 1, tag: 'unused', reason: '无效补丁' },
+      ],
+    }));
+    await requestFloorTags(0);
+    const [verification, planning] = reports();
+    expect(verification).toEqual(planning);
+    expect(planning).toMatchObject({
+      mode: 'manual', floor: 0, saved: true, path: 'L2', verificationFailed: false,
+      calls: { total: 2, planning: 1, verification: 1 },
+      appearance: [{ name: '林雪', count: 1 }],
+      reasons: [{ index: 0, position: 'P1', reason: '晨光改为夜景', nl: 'synced' }],
+      wardrobe: [{ name: '林雪', layers: [{ layer: 'top', state: 'set' }] }],
+    });
+    expect(planning.lintHints).toContainEqual(expect.objectContaining({ code: 'CAST_COUNT', position: 'P1', index: 0 }));
+    const copied = diagnosticView(planning).text;
+    expect(copied).toContain('Base.nl 已同步');
+    expect(copied).not.toMatch(/private|red hair|white shirt|warm lamp|她走到门边|无效补丁/);
+  });
+  it('does not claim wardrobe writes in a local rewrite, or report unmodified masked traits', async () => {
+    ask.mockResolvedValueOnce(plan()).mockResolvedValueOnce(plan('black', 'head out of frame', 'girl, hands only'));
+    await requestFloorTags(0);
+    await requestSlotTag(0, 0);
+    expect(reports()[0]).toMatchObject({ saved: true, mode: 'slot', wardrobe: [], appearance: [], path: 'off' });
+  });
   const ordinary = (tag = '1girl, upper body', nl = 'She stands still.') => JSON.stringify({
     images: [{ position: 'P1', tag, nl, characters: [{ name: '林雪', tag: 'girl, standing' }] }],
     changes: [],
@@ -449,6 +488,10 @@ describe('grounding cutoff, fast path and budget', () => {
     await requestFloorTags(1);
     expect(ask).toHaveBeenCalledTimes(2);
     expect(ctx.saveChat).toHaveBeenCalledTimes(2);
+    expect(reports()).toMatchObject([
+      { path: 'off', calls: { total: 1 }, lintHints: expect.arrayContaining([expect.objectContaining({ code: 'CAST_COUNT' })]) },
+      { path: 'L0', calls: { total: 1 }, lintHints: [], reasons: [] },
+    ]);
     expect(budgets()).toMatchObject([
       { path: 'L0', planning: 1, verification: 0, total: 1 },
       { path: 'off', planning: 1, verification: 0, total: 1 },
@@ -464,6 +507,10 @@ describe('grounding cutoff, fast path and budget', () => {
     expect(first(0).nl).toBe('She stands still.');
     expect(ask).toHaveBeenCalledTimes(3);
     expect(budgets()).toMatchObject([{ path: 'L1', planning: 2, verification: 1, total: 3, limit: 3 }]);
+    expect(reports()).toHaveLength(3);
+    for (const d of reports()) expect(d).toMatchObject({
+      path: 'L1', saved: true, verificationFailed: true, calls: { total: 3, planning: 2, verification: 1 }, reasons: [],
+    });
   });
   it('caps an invalid retry setting at the existing UI limit, including exhausted runs', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});

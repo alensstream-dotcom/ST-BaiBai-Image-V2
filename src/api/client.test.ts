@@ -272,6 +272,14 @@ describe('validate:历史「成功」= 调用方验收通过', () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(okPayload)));
   });
 
+  it('把真实记录 ID 交给本轮，回调异常不影响请求', async () => {
+    h.beginLlm.mockReturnValueOnce(118);
+    const onHistoryId = vi.fn(() => { throw new Error('history unavailable'); });
+    await expect(requestCompletion(channel, messages, { onHistoryId })).resolves.toBe('答案文本');
+    expect(onHistoryId).toHaveBeenCalledWith(118);
+    expect(h.finishLlm).toHaveBeenCalledWith(118, expect.anything());
+  });
+
   it('验收通过 → 返回文本,历史记成功', async () => {
     const seen: string[] = [];
     const text = await requestCompletion(channel, messages, {
@@ -311,5 +319,48 @@ describe('validate:历史「成功」= 调用方验收通过', () => {
     await expect(requestCompletion(channel, messages, { validate })).rejects.toThrow('500');
     expect(validate).not.toHaveBeenCalled();
     expect(h.failLlm).toHaveBeenCalledTimes(1);
+  });
+
+  it('同渠道端点并发请求自动串行排队,排队中可被 AbortSignal 立即取消且不阻塞后续请求', async () => {
+    const order: string[] = [];
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>(r => {
+      releaseFirst = r;
+    });
+    let callIdx = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url, init) => {
+        const idx = ++callIdx;
+        order.push(`start-${idx}`);
+        const parsed = JSON.parse(String(init?.body ?? '{}'));
+        if (idx === 1) {
+          await firstGate;
+        }
+        order.push(`end-${idx}(max=${parsed.max_tokens})`);
+        return jsonResponse(okPayload);
+      }),
+    );
+
+    const p1 = requestCompletion(channel, messages, { source: 'r1' });
+    const ac = new AbortController();
+    const p2 = requestCompletion(channel, messages, { source: 'r2', signal: ac.signal });
+    const p3 = requestCompletion(channel, messages, { source: 'r3', maxTokens: 512 });
+
+    // 等微任务冲刷后只有第 1 个请求发出 fetch
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(order).toEqual(['start-1']);
+
+    // 取消排队中的第 2 个请求,不应发起 fetch 且立即 reject AbortError
+    ac.abort();
+    await expect(p2).rejects.toMatchObject({ name: 'AbortError' });
+    expect(order).toEqual(['start-1']);
+
+    // 放行第 1 个后第 3 个立即依次执行,并应用单次 maxTokens 覆盖
+    releaseFirst();
+    await expect(p1).resolves.toBe('答案文本');
+    await expect(p3).resolves.toBe('答案文本');
+    expect(order).toEqual(['start-1', 'end-1(max=1024)', 'start-2', 'end-2(max=512)']);
   });
 });

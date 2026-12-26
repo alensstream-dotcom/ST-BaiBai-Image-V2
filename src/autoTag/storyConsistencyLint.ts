@@ -76,6 +76,20 @@ const space = (t: string) => /\bindoors?\b|室内|屋内/.test(t) ? 'inside'
 const timingCue = /天亮|破晓|日落|天黑|入夜|黎明|黄昏|日出|天色.{0,4}(?:亮|暗)|(?:小时|时辰)后|到了(?:早|晚)|次日|过夜|夜幕|hours later|sunrise|night fell/i;
 const movingCue = /进门|出门|进屋|出屋|走进|走出|进入|离开|踏入|踏出|跨过.{0,3}门|回到|赶到|来到|转场|切换|室内|室外|屋外|户外|entered|stepped (?:in|out)|went outside|left the/i;
 const pendingCue = /正要|差点|还没|未曾|即将|悬停|险些|刚要|准备|尚未|将要|almost|about to|not yet/i;
+/** 双人同框时真正容易触发肢体/遮挡/物理/武器/NSFW 错位的高危互动词；纯站立对话且体检全绿可直通 L0 省去二次大模型调用。 */
+const highRiskInteractionCue =
+  /\b(?:piggyback|carrying|bridal carry|princess carry|hug|hugging|embrace|kiss|kissing|grabbing|holding another|pinning|pinned|kabedon|collar|weapon|sword|knife|dagger|gun|pistol|rifle|sex|vaginal|penis|pussy|crotch|missionary|doggystyle|cunnilingus|fellatio|foot licking|barefoot|breast|groping|twintails|straddling|lap|lap sitting|pov)\b|source#|target#/i;
+
+function isHighRiskMultiFrame(image: ImageInsertion): boolean {
+  if (image.characters.length >= 3) return true;
+  if (image.characters.length < 2) return false;
+  const combined = [
+    image.tag,
+    image.nl,
+    ...image.characters.map(c => `${c.tag} ${c.nl}`),
+  ].join(' ');
+  return highRiskInteractionCue.test(combined);
+}
 
 /** 只选择一个截止点；同分优先较早者。保留原始序号，禁止按子数组重新编号。 */
 export function selectGroundingGroup(images: ImageInsertion[], hints: readonly LintHint[], risks: ReadonlySet<string> = new Set()) {
@@ -148,7 +162,7 @@ export function lintStoryConsistency({
       const cast = checkCast(base, actors);
       if (cast === 'CAST_COUNT') add(cast, '核对 Base 人数与人物块数量，保留合法画外观察者。');
       if (cast === 'CAST_GENDER') add(cast, '人物块性别与 Base 计数冲突，按实际角色核对。');
-      if (image.characters.length > 1 || nonRealFrame(image)) { risks.add(position); risk = true; }
+      if (isHighRiskMultiFrame(image) || nonRealFrame(image)) { risks.add(position); risk = true; }
       const visual = [base, ...actors].flat();
       const eyeGroups = actors.length === 1 ? [visual] : [base, ...actors];
       if (eyeGroups.some(tags => tags.some(t => /^(?:closed eyes|eyes closed|shut eyes|eyes shut|eyes tightly closed|tightly closed eyes)$/.test(t)) &&

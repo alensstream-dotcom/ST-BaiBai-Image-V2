@@ -183,6 +183,22 @@ function roleLabel(context: STContext, floor: number): string {
   return `assistant（${message.name || context.name2 || 'Assistant'}）`;
 }
 
+/** 单层前楼上下文最大保留字符数：长篇小说单楼常达 7000~9000 字，前楼仅用于承接尾幕衔接，
+ *  跨楼外貌/衣着已由角色固定外貌库与衣着状态机维护，超长前楼保留末尾窗口可大幅降低 prefill 耗时与爆窗风险。 */
+export const MAX_PREVIOUS_FLOOR_CHARS = 2400;
+
+export function clipPreviousFloorText(text: string, maxChars = MAX_PREVIOUS_FLOOR_CHARS): string {
+  const trimmed = text.trim();
+  if (maxChars <= 0 || trimmed.length <= maxChars) return trimmed;
+  let slice = trimmed.slice(-maxChars);
+  // 尽量从段落换行处切齐，避免拦腰截断半句话
+  const nlIdx = slice.indexOf('\n');
+  if (nlIdx >= 0 && nlIdx < Math.floor(maxChars * 0.35)) {
+    slice = slice.slice(nlIdx + 1).trimStart();
+  }
+  return `[前楼较早内容已省略，以下为前楼末尾衔接段]\n${slice}`;
+}
+
 export async function buildAutoTagMessages(
   context: STContext,
   targetFloor: number,
@@ -218,9 +234,11 @@ export async function buildAutoTagMessages(
     .filter(floor => floor !== targetFloor)
     .map(
       floor =>
-        `--- 上下文｜${roleLabel(context, floor)} ---\n${cleanHistoryText(
-          context.chat[floor].mes,
-          settings.excludes.customStripTags,
+        `--- 上下文｜${roleLabel(context, floor)} ---\n${clipPreviousFloorText(
+          cleanHistoryText(
+            context.chat[floor].mes,
+            settings.excludes.customStripTags,
+          ),
         )}`,
     )
     .join('\n\n');

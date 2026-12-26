@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   BBI_WARDROBE_EXTRA_KEY,
   WARDROBE_META_OVERRIDE_KEY,
@@ -6,10 +6,12 @@ import {
   extractRecentWardrobes,
   makeWardrobeFloorDelta,
   readWardrobeFloorDelta, wardrobeDelta, wardrobeHistory,
+  currentChatWardrobeEntries, layerOrigin, readInheritedLayers,
+  setManualWardrobeOverride, removeManualWardrobeOverride,
   wardrobeStateBeforeFloor,
 } from '@/autoTag/wardrobe';
 import type { STMessage } from '@/st/context';
-import { emptyCharFields, type CharTagEntry } from '@/state/charTags';
+import { emptyCharFields, hydrateCharTags, type CharTagEntry } from '@/state/charTags';
 import { mergeWardrobe, parseOutfit, outfitText } from './wardrobeLayers';
 import { reconcileWardrobe } from './wardrobePlan';
 import { parseImagePlan } from './protocol';
@@ -144,6 +146,60 @@ const latest = (chat: STMessage[]) => wardrobeStateBeforeFloor(chat, chat.length
 const legacy = (tag: string, text = '她站在门前。') => aiMsg(text + '\n' + imgTag('full body', [{ name: '阿雪', tag }]));
 
 describe('sparse ledger replay', () => {
+  it('shows the last contributing floor for every layer, including mixed fallback and stale barriers', () => {
+    const chat = [legacy('brown shoes, tear trails'), saved('white blouse, blue skirt, wet hair'), saved('wet black blouse')];
+    const entry = latest(chat);
+    expect(entry.conditionOrigins).toMatchObject({
+      wet: { source: 'floor', floor: 1 }, tearTrail: { source: 'image-fallback', floor: 0 },
+    });
+    expect(layerOrigin(entry, 'footwear')).toEqual({ source: 'image-fallback', floor: 0 });
+    expect(layerOrigin(entry, 'bottom')).toEqual({ source: 'floor', floor: 1 });
+    expect(layerOrigin(entry, 'top')).toEqual({ source: 'floor', floor: 2 });
+    const stale = latest([...chat, aiMsg('次日清晨，她走出门。')]);
+    expect(stale.state.layers.bottom?.state).toBe('stale');
+    expect(layerOrigin(stale, 'bottom')).toEqual({ source: 'floor', floor: 3 });
+  });
+  it('restores only one manual layer, follows swipe and cleared barriers and releases the final override', () => {
+    const ctx = {
+      chat: [saved('green skirt, white shoes'), saved('no shoes')],
+      chatMetadata: { baibai_image_char_tags: { version: 3, entries: [{ ...person, raw: 'black hair' }] } },
+      saveMetadataDebounced: vi.fn(),
+    };
+    vi.stubGlobal('window', { SillyTavern: { getContext: () => ctx } });
+    try {
+      hydrateCharTags();
+      const entry = () => currentChatWardrobeEntries()[0];
+      expect(setManualWardrobeOverride('阿雪', 'wet red blouse, blue boots')).toBe(true);
+      expect(removeManualWardrobeOverride('ＳＮＯＷ', 'footwear')).toBe(true);
+      expect(entry().state.layers.footwear?.state).toBe('cleared');
+      expect(layerOrigin(entry(), 'footwear')).toEqual({ source: 'floor', floor: 1 });
+      expect(layerOrigin(entry(), 'top').source).toBe('manual');
+      expect(entry().state.layers.bottom).toBeUndefined();
+      expect(removeManualWardrobeOverride('阿雪', 'footwear')).toBe(false);
+      ctx.chat[1].swipe_id = 1;
+      expect(entry().outfit).toBe('wet red blouse, white shoes');
+      ctx.chat.push(aiMsg('次日清晨，她走到门外。'));
+      const nextDay = buildRecentWardrobeBlock(ctx.chat, 2, ctx.chatMetadata, [person]);
+      expect(nextDay).toContain('wet red blouse');
+      expect(nextDay).not.toContain('white shoes');
+      expect(entry().state.layers.footwear?.state).toBe('stale');
+      ctx.chat.pop();
+      expect(removeManualWardrobeOverride('阿雪', 'top')).toBe(true);
+      expect(entry().outfit).toBe('green skirt, white shoes');
+      expect(readInheritedLayers(ctx.chatMetadata)).toEqual({});
+      expect(ctx.saveMetadataDebounced).toHaveBeenCalledTimes(3);
+      setManualWardrobeOverride('林雪', 'white shirt, blue heels');
+      removeManualWardrobeOverride('林雪', 'top');
+      setManualWardrobeOverride('林雪', 'red shirt');
+      expect(entry().outfit).toBe('red shirt');
+      expect(readInheritedLayers(ctx.chatMetadata)).toEqual({});
+      expect(removeManualWardrobeOverride('林雪')).toBe(true);
+      expect(entry().source).toBe('floor');
+    } finally {
+      vi.unstubAllGlobals();
+      hydrateCharTags();
+    }
+  });
   it('keeps missing layers through close-ups, no-image floors and exact alias changes', () => {
     const chat = [saved(outfit), saved('white blouse', '只看见上身。', '阿雪'), aiMsg('她点头。'),
       saved('sweat, tear trails', '近景。', 'ＳＮＯＷ')];

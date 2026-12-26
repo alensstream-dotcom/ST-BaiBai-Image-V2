@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { createDiagnostic } from '@/autoTag/consistencyDiagnostic';
 
 import {
   beginImage,
+  attachConsistencyDiagnostic,
   beginLlm,
   clearHistory,
   failImage,
@@ -36,6 +38,19 @@ beforeEach(() => {
 });
 
 describe('环形缓冲', () => {
+  it('按 ID 绑定同轮规划与核验，不串到同名并发请求或清空后的新条目', () => {
+    const plan = llm();
+    const other = llm();
+    const verify = llm();
+    const report = createDiagnostic(3, 'auto');
+    attachConsistencyDiagnostic([plan, verify], report);
+    expect(records.map(r => (r as LlmRecord).diagnostic?.floor)).toEqual([3, undefined, 3]);
+    clearHistory();
+    llm();
+    attachConsistencyDiagnostic([other], report);
+    expect(records).toHaveLength(1);
+    expect(records[0]).not.toHaveProperty('diagnostic');
+  });
   it('新记录在前', () => {
     llm('第一条');
     llm('第二条');
