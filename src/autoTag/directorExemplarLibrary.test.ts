@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { DIRECTOR_EXEMPLARS, scanDirectorExemplars } from './directorExemplarLibrary';
 
-describe('directorExemplarLibrary (52 single-prototype cards)', () => {
-  it('ships 52 distinct single-prototype director exemplars with unique ids', () => {
-    expect(DIRECTOR_EXEMPLARS).toHaveLength(52);
+describe('directorExemplarLibrary (53 single-prototype cards)', () => {
+  it('ships 53 distinct single-prototype director exemplars with unique ids', () => {
+    expect(DIRECTOR_EXEMPLARS).toHaveLength(53);
     const ids = new Set(DIRECTOR_EXEMPLARS.map(e => e.id));
-    expect(ids.size).toBe(52);
+    expect(ids.size).toBe(53);
   });
 
   it('matches compound actions (single-hand pin + grope, face-to-face hug + grope + kiss, behind hug + grope + neck)', () => {
@@ -135,5 +135,14 @@ describe('directorExemplarLibrary (52 single-prototype cards)', () => {
     });
     expect(shield.matchedIds).toContain('D52_shield_guard_combat');
     expect(shield.text).toContain('right hand empty');
+
+    const deepKiss = scanDirectorExemplars({
+      targetStoryText: '他用双手捧住她的脸庞，将嘴唇贴了上去与她唇舌交缠深吻起来。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(deepKiss.matchedIds).toContain('D53_2p_deep_kiss');
+    expect(deepKiss.matchedIds).not.toContain('D08_2p_kabedon_wall_kiss');
+    expect(deepKiss.text).toContain('three-quarter view');
   });
 });

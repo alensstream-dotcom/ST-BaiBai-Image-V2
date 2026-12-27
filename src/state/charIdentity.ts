@@ -1,6 +1,6 @@
 import type { STMessage } from '@/st/context';
 import { stripImageTags } from '@/st/imageTagRegex';
-/** 只接受档案上人工声明的别名。规范键仅用于查找，保留原始显示名。 */
+/** 规范键仅用于查找，保留原始显示名。 */
 export function nameKey(name: string): string {
   return name.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();
 }
@@ -25,7 +25,17 @@ export function parseAliasInput(value: string, name: string): string[] {
   return normalizeAliases(value.split(/[,，、\r\n]+/), name);
 }
 
+/** Derived spellings live only in this lookup, never in the stored alias list. */
+export function shortName(name: string): string | undefined {
+  const key = nameKey(name);
+  const given = key.match(/^(\p{L}{2,})\s*[·・•]\s*\p{L}/u)?.[1] ??
+    key.match(/^\p{Script=Han}(\p{Script=Han}{2})$/u)?.[1];
+  if (!given || /^(?:先生|女士|小姐|老师|同学|阿姨|管家|太太|夫人|少爷|大人|叔叔|姐姐|哥哥|妹妹|弟弟|医生|护士|队长|老板|同事|朋友|师傅|师父|师兄|师姐|公子|姑娘|殿下|公主|路人|女主|男主)$/.test(given)) return;
+  return given;
+}
+
 export class CharIdentityIndex {
+  private readonly prefixes = new Set<string>();
   private readonly names = new Map<string, Set<string>>();
 
   constructor(entries: readonly { name: string; aliases?: readonly string[] }[]) {
@@ -33,7 +43,9 @@ export class CharIdentityIndex {
   }
 
   add(name: string, aliases: readonly string[] = []): void {
-    for (const value of [name, ...aliases]) {
+    const short = shortName(name);
+    if (short && /[·・•]/.test(name)) this.prefixes.add(short);
+    for (const value of [name, ...aliases, ...(short ? [short] : [])]) {
       const key = nameKey(value);
       if (!this.names.has(key)) this.names.set(key, new Set());
       this.names.get(key)!.add(name);
@@ -41,7 +53,14 @@ export class CharIdentityIndex {
   }
 
   resolve(spelling: string): NameResolution {
-    const names = this.names.get(nameKey(spelling));
+    const key = nameKey(spelling);
+    let names = this.names.get(key);
+    if (this.prefixes.has(key)) {
+      names = new Set(names);
+      for (const [other, owners] of this.names) {
+        if (other.startsWith(key)) for (const owner of owners) names.add(owner);
+      }
+    }
     if (!names?.size) return { kind: 'unknown' };
     if (names.size !== 1) return { kind: 'ambiguous', candidates: [...names] };
     return { kind: 'bound', name: [...names][0] };

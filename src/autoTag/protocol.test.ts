@@ -798,6 +798,97 @@ describe('lintAndFixFrame deterministic post-processing', () => {
     // F10_4: 正面无遮挡全裸自动补 nipples 防小胸贴纸/胶带幻觉
     expect(legLock.characters[0].tag).toContain('nipples');
   });
+
+  it('fixes v2.10 live-audit POV kiss, 2girls foot-licking, duplicate breast-grab hands, mating press, and standing-behind double head', () => {
+    // F4#3 / F37#2: 双人互吻禁 POV，防止 NAI 4.5 画成大男手捂脸或空气吻
+    const povKissRaw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        size: 'portrait',
+        tag: '1girl, 1boy, hetero, pov, pov hands, from slightly above, close-up, kissing, french kiss',
+        nl: 'First-person close-up as hands cup her cheeks during a deep kiss.',
+        characters: [
+          { name: '女', tag: 'girl, purple hair, closed eyes, mutual#kiss', nl: '' },
+          { name: '男', tag: 'boy, head out of frame, pov hands, cupping cheeks, mutual#kiss', nl: '' },
+        ],
+      }],
+    });
+    const povKiss = parseImagePlan(povKissRaw, segments, 1).images[0];
+    expect(povKiss.tag).not.toContain('pov');
+    expect(povKiss.tag).toContain('three-quarter view');
+    expect(povKiss.characters[1].tag).not.toContain('head out of frame');
+    expect(povKiss.characters[1].tag).toContain('profile');
+
+    // F22#5: 2girls 百合舔脚不得给跪着舔脚的一方塞 one leg extended forward
+    const yuriFootRaw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        size: 'landscape',
+        tag: '2girls, yuri, foot licking, foot focus, from side, medium shot',
+        nl: 'Side view foot licking.',
+        characters: [
+          { name: '左女', tag: 'girl, silver hair, sitting on bed, target#foot licking', nl: '' },
+          { name: '右女', tag: 'girl, brown hair, kneeling, leaning forward, source#foot licking, one leg extended forward, other leg flat on bed', nl: '' },
+        ],
+      }],
+    });
+    const yuriFoot = parseImagePlan(yuriFootRaw, segments, 1).images[0];
+    expect(yuriFoot.characters[0].tag).toContain('one leg extended forward');
+    expect(yuriFoot.characters[1].tag).not.toContain('one leg extended forward');
+
+    // F8#4 / F9#1: 背后抱揉胸去重 source#grabbing another's breast 与抢手的 arms around another's torso
+    const behindGropeRaw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        size: 'portrait',
+        tag: '1girl, 1boy, hetero, hug from behind, breast grab, three-quarter view, upper body',
+        nl: 'Hug from behind groping chest.',
+        characters: [
+          { name: '女', tag: 'girl, auburn hair, standing, target#breast grab, target#grabbing another\'s breast', nl: '' },
+          { name: '男', tag: 'boy, short black hair, profile, standing behind another, arms around another\'s torso, hands on another\'s breasts, source#breast grab, source#grabbing another\'s breast', nl: '' },
+        ],
+      }],
+    });
+    const behindGrope = parseImagePlan(behindGropeRaw, segments, 1).images[0];
+    expect(behindGrope.characters[1].tag).not.toContain('arms around another\'s torso');
+    expect(behindGrope.characters[1].tag).not.toContain('source#grabbing another\'s breast');
+    expect(behindGrope.characters[1].tag).toContain('source#breast grab');
+
+    // F11#5: mating press 移除冲突 missionary，并把侧角肩扛腿改三四分斜角防穿模
+    const matingRaw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        size: 'landscape',
+        tag: '1girl, 1boy, hetero, missionary, mating press, sex, vaginal, from side, cowboy shot',
+        nl: 'Mating press.',
+        characters: [
+          { name: '女', tag: 'girl, auburn hair, nude, lying on back, legs on another\'s shoulders, target#sex', nl: '' },
+          { name: '男', tag: 'boy, short dark hair, nude, source#sex', nl: '' },
+        ],
+      }],
+    });
+    const mating = parseImagePlan(matingRaw, segments, 1).images[0];
+    expect(mating.tag).toContain('mating press');
+    expect(mating.tag).not.toContain('missionary');
+    expect(mating.tag).toContain('three-quarter view');
+
+    // F35#2: 窄空间站姿后入侧拍男方保留 profile 单头向，去掉引发双头的 looking at another
+    const standBehindRaw = JSON.stringify({
+      images: [{
+        position: 'P1',
+        size: 'landscape',
+        tag: '1girl, 1boy, hetero, standing sex, sex from behind, from side, cowboy shot',
+        nl: 'Standing from behind.',
+        characters: [
+          { name: '女', tag: 'girl, brown hair, bent over, hands on wall, target#sex', nl: '' },
+          { name: '男', tag: 'boy, short black hair, profile, standing behind another, hands on another\'s hips, looking at another, source#sex', nl: '' },
+        ],
+      }],
+    });
+    const standBehind = parseImagePlan(standBehindRaw, segments, 1).images[0];
+    expect(standBehind.characters[1].tag).toContain('profile');
+    expect(standBehind.characters[1].tag).not.toContain('looking at another');
+  });
 });
 
 import { collectEvidence as collectS4, atPoint as readS4 } from './storyEvidence';

@@ -45,6 +45,17 @@ function hairParts(key: string): Partial<Record<Part, string>> | null {
   return Object.keys(parts).length ? parts : null;
 }
 
+/** Keep all original colours for frame-wide ownership checks, including compound hair tags. */
+export function appearanceColors(tag: string) {
+  const hair = new Set<string>(), eyes = new Set<string>();
+  for (const key of split(tag).map(tokenKey)) {
+    const color = hairParts(key)?.color;
+    if (color) hair.add(color.slice(0, -5));
+    if (isColorTrait(key, 'eyes')) eyes.add(key.slice(0, -5));
+  }
+  return { hair, eyes, mixed: /\b(?:heterochromia|multicolored|two-tone|gradient|mismatched eyes)\b/i.test(tokenKey(tag)) };
+}
+
 function validTrait(field: CharTagField, key: string): boolean {
   if (transient.test(key)) return false;
   switch (field) {
@@ -318,6 +329,20 @@ export interface SceneLook {
   style: string;
   end?: true;
 }
+/** Only stable axes are eligible for a cold reference. Never carry a temporary silhouette. */
+export function stableLook(x: SceneLook): SceneLook | undefined {
+  const hair = new Set<string>();
+  for (const atom of split(x.hair + ', ' + x.style)) {
+    const parts = hairParts(tokenKey(atom));
+    if (parts?.color) hair.add(parts.color);
+    if (parts?.length) hair.add(parts.length + ' hair');
+    if (parts?.bangs && parts.bangs.endsWith('bangs')) hair.add(parts.bangs);
+  }
+  if (!hair.size) return;
+  const eyes = split(x.eyes).map(tokenKey).filter(t => isColorTrait(t, 'eyes')).join(', ');
+  return { name: x.name, hair: [...hair].join(', '), eyes, style: '' };
+}
+
 export function readLooks(raw: unknown): SceneLook[] {
   if (!shotsEnabled() || !Array.isArray(raw)) return [];
   return raw.slice(0, 16).flatMap((v) => {
@@ -344,7 +369,7 @@ export function readLooks(raw: unknown): SceneLook[] {
           .filter(
             (t) =>
               (witnessesEnabled() && t === 'side ponytail') ||
-              /^(?:one side up|blunt bangs|hair down)$/.test(t) ||
+              /^(?:one side up|blunt bangs|parted bangs|swept bangs|hair down)$/.test(t) ||
               (factsEnabled() && /^(?:black hair|straight hair|long hair|short hair)$/.test(t)),
           )
           .join(', '),

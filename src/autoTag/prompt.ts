@@ -534,12 +534,10 @@ ${comicSizeRule}
       : '';
   const wardrobeSegment = wardrobeBlock ? `${wardrobeBlock}\n\n` : '';
   const taskBlock = taskNote?.trim() ? `${taskNote.trim()}\n\n` : '';
-  const beats =
-    naiCharPromptsOn && !profile.comic && !focusCount && !taskNote
-      ? turningPoints(preparedTarget.segments)
-      : [];
+  const planning = naiCharPromptsOn && !profile.comic && !focusCount && !taskNote;
+  const beats = planning ? turningPoints(preparedTarget.segments) : [];
   const suggested =
-    (beats.length ? planningEvidence(preparedTarget.segments) : '') +
+    (planning ? planningEvidence(preparedTarget.segments) : '') +
     (beats.length ? '可画转折（仅供选段，保持配额）' + beats.join('、') + '\n' : '');
   const userContent = `${memoryText}\n\n${libraryBlock}\n\n${wardrobeSegment}${taskBlock}${suggested}${previous ? `${previous}\n\n` : ''}--- 目标正文｜${roleLabel(context, targetFloor)} ---\n${preparedTarget.promptText}`;
   if (mode !== 'independent') {

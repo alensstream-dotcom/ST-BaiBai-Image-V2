@@ -1,15 +1,46 @@
 import { witnessesEnabled, factsEnabled, shotsEnabled, nextEnabled } from './visibilityMask';
 import type { TargetSegment } from './clean';
 import type { ImageInsertion, StoryEvent } from './protocol';
-import { outfitText, type WardrobeState } from './wardrobeLayers';
+import { outfitText, removalOnly, type WardrobeState } from './wardrobeLayers';
 
 const alternate = /回忆(?:中|里|起|画面|片段|往事|当年|开始|[：:，。])|陷入回忆|记忆[中里]|闪回|梦(?:境|里|中|见|到)|做了个梦|幻想[中里]|想象[中里]|想象着|脑海中浮现|(?:照片|相片|旧照|合照|相册|照片上|相片上|相框|手机屏幕|录像)[中里上内的]|旧照|翻看.{0,6}(?:照片|相册)|\b(?:flashback|dream(?:ing| sequence)?|memory scene|daydream|imagined scene|in (?:the |a )?(?:photo|photograph|memory)|old photo(?:graph)?|photo inset|photo within a photo|picture in picture)\b/i;
 const resume = /回到(?:了)?(?:现实|眼前|现在|当下)|现实[中里]|(?:梦|惊|猛然|忽然|终于)醒|醒来|从梦中醒|(?:回忆|梦境|闪回|幻想)结束|\b(?:back to (?:reality|the present)|woke up|wakes up|present day|end of flashback)\b/i;
 const crossDay = /(?<!首|每|上|这|第)次(?:日(?!本)|晨)|翌[日晨]|隔[天日]|第二天|第[三四五六七八九十\d]+天|[一二两三四五六七八九十几数多\d]+(?:个多?|多)?(?:天|日|周|星期|个月|年)(?:(?:之|以)?后|过去了)|一夜过去|过了(?:一夜|几天|[一二两三四五六七八九十几数多\d]+天)|日上三竿|住了一晚|\b(?:next (?:day|morning)|following (?:day|morning)|(?:days?|weeks?|months?|years?) later|overnight)\b/i;
 const sameOutfit = /(?:仍(?:然|旧)?|还|依旧|一直)穿|(?:没|未|不曾|没有)换(?:过)?(?:衣|装)|还是(?:昨晚|昨天|原来)那|still wearing|same (?:clothes|outfit)|without changing/i;
-const publicScene = /(?:到了?|走进|进入|来到|抵达|踏进|站在|身处|赶往|走上|前往|回到).{0,8}(?:公司|办公室|学校|校园|教室|会场|大街|街上|街道|商场|餐厅|宴会|车站|机场)|出门(?:上班|上学|见客)|(?:arrived at|entered|walked into) (?:the )?(?:office|school|classroom|street)/i;
+const socialVenue = /茶室|茶会|茶沙龙|大厅|会客厅|餐厅|宴会厅|宴会/;
+const publicScene = new RegExp(
+  '(?:到了?|走进|进入|来到|抵达|踏进|站在|身处|赶往|走上|前往|回到|步入|出席|参加|走入).{0,8}(?:公司|办公室|学校|校园|教室|会场|大街|街上|街道|商场|车站|机场|' + socialVenue.source + ')' +
+  '|(?:^|，|在|【)(?:' + socialVenue.source + ')(?:里|内|中|上|开始|举行|，|】|$)' +
+  '|出门(?:上班|上学|见客)|(?:arrived at|entered|walked into) (?:the )?(?:office|school|classroom|street|tea room|tea party|lobby|hall|restaurant|banquet hall)', 'i');
 const incompatible = /\b(?:sleepwear|nightgown|p[ay]jamas|pyjamas|pajama|bathrobe|robe|swimsuit|bikini|wet|soaked|drenched|nude|naked|barefoot|undressed)\b/i;
 const change = /(?:换(?:了|好|成|回|上|掉|下|装|衣)|穿(?:好|上|回|了)|脱(?:了|下|去|掉)|戴(?:上|好)|取下|摘(?:下|掉)|披上|系上|解开|卷起|拉下|弄湿|淋湿|撕破|擦干|洗净|擦掉|擦去)|\b(?:chang(?:ed|es|ing) (?:into|out of|clothes)|put(?:s|ting)? on|took off|takes? off|removed|donned|switched to)\b/i;
+
+export type Era = 'modern' | 'wuxia' | 'fantasy' | 'period';
+
+// A carriage or a robe alone cannot distinguish an eastern from a western setting.
+export function sceneEra(raw: string): Era | undefined {
+  const text = raw.replace(/_/g, ' ');
+  const explicit = text.match(/\[(modern|wuxia|fantasy)(?:\/|\])/i);
+  if (explicit) return explicit[1].toLowerCase() as Era;
+  if (/现代(?:都市|城市|校园|社会|世界|副本)|回到现代|都市校园|\bmodern (?:city|school|campus|world)\b/i.test(text)) return 'modern';
+  if (/武侠|江湖|古风|汉服|古装|仙侠|古代(?:石室|医馆|学院|建筑)|\b(?:wuxia|xianxia|hanfu|ruqun|martial arts robes?|ancient chinese)\b/i.test(text)) return 'wuxia';
+  if (/中世纪|西幻|奇幻|魔法学院|骑士|贵族庄园|魔法师|\b(?:medieval|fantasy|knights?|magic(?:al)? academy|noble manor|bodice vest|tunic)\b/i.test(text)) return 'fantasy';
+  if (/马车|古代|长袍|盔甲|铠甲|\b(?:horse[ -]drawn carriage|carriage interior|inside (?:a |the )?carriage|ancient stone chamber|breastplate|armou?r)\b/i.test(text)) return 'period';
+  if (/现代|都市|校园|校服|地铁|写字楼|教学楼|学校|教室|办公室|\b(?:school uniform|school blazer|campus|classroom|casual (?:pants|trousers)|sneakers|jeans|t[ -]?shirt|hoodie|necktie)\b/i.test(text)) return 'modern';
+}
+
+export function differentEra(a: Era, b: Era) {
+  return a !== b && (a === 'modern' || b === 'modern' || (a !== 'period' && b !== 'period'));
+}
+
+export function eraConflict(state: WardrobeState, next?: Era, previous?: Era): boolean {
+  if (!next) return false;
+  const outfit = outfitText(state);
+  const old = sceneEra(outfit) ?? previous;
+  if (old) return differentEra(old, next);
+  // Old v1 snapshots can lack scene text. Only retire specific incompatible remnants.
+  return next !== 'modern' && /\b(?:frilled apron|lab coat|business suit|loafers|school shoes)\b/i.test(outfit);
+}
 
 export function isOtherWorld(value: unknown): boolean {
   return typeof value === 'string' &&
@@ -179,7 +210,7 @@ export function wardrobeScene(
         active &&
         !keepOutfit &&
         (publicScene.test(narrative) ||
-          /\b(?:office|school|classroom|public|street)\b|公司|学校|教室|街上/.test(changes)),
+          socialVenue.test(changes) || /\b(?:office|school|classroom|public|street)\b|公司|学校|教室|街上/.test(changes)),
       change:
         active &&
         !keepOutfit &&
@@ -192,12 +223,13 @@ export function wardrobeScene(
 }
 
 export function incompatibleOutfit(s: WardrobeState): boolean {
-  return incompatible.test(outfitText(s).replace(/_/g, ' '));
+  return removalOnly(s) || incompatible.test(outfitText(s).replace(/_/g, ' '));
 }
 
 export function invalidates(point: Pick<ScenePoint, 'day' | 'publicScene'>, s: WardrobeState): boolean {
   return (
-    !('keepOutfit' in point && point.keepOutfit) && (point.day || (point.publicScene && incompatibleOutfit(s)))
+    !('away' in point && point.away) && !('keepOutfit' in point && point.keepOutfit) &&
+    (point.day || (point.publicScene && incompatibleOutfit(s)))
   );
 }
 

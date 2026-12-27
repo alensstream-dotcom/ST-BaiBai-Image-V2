@@ -10,6 +10,7 @@ import {
   sceneContradiction,
   inspectBeat,
   candidateAt,
+  adjacentActions,
   excessForce,
   trimForce,
   beatSlice,
@@ -28,10 +29,12 @@ import {
   lookProfiles,
   type SceneLook,
   bindFrameCharacters,
+  appearanceColors,
   lookCollision,
   guardAppearance,
 } from './appearanceGuard';
-import { nonRealFrame } from './wardrobeScene';
+import { nonRealFrame, sceneEra, wardrobeScene } from './wardrobeScene';
+import { matchingColdLooks } from './wardrobe';
 import { CharIdentityIndex } from '@/state/charIdentity';
 import type { TargetSegment } from './clean';
 import {
@@ -42,6 +45,8 @@ import {
   shotsEnabled,
   revisionRights,
   buildMask,
+  isColorTrait,
+  tokenKey,
   projectionPolicy,
   nextEnabled,
 } from './visibilityMask';
@@ -86,6 +91,92 @@ export function copyFrames(images: readonly ImageInsertion[]) {
   return images.map((frame) => ({ ...frame, characters: frame.characters.map((c) => ({ ...c })) }));
 }
 
+const modernEvidence = /手机|智能机|电脑|显示器|汽车|轿车|摩天(?:大楼|楼)|现代武器|枪械|手枪|步枪|冲锋枪|机枪|现代道具|办公椅|白大褂|\b(?:smartphone|cell phone|mobile phone|laptop|computer|car seat|skyscrapers?|modern weapons?|rifle|pistol|handgun|office chair|lab coat)\b/i;
+
+function cleanPeriodScene(frame: ImageInsertion, text: string) {
+  if (modernEvidence.test(text)) return;
+  const era = sceneEra(text) ?? sceneEra([frame.tag, frame.nl, ...frame.characters.map(c => c.tag)].join(', '));
+  if (!era || era === 'modern') return;
+  for (const field of [frame, ...frame.characters]) {
+    const atoms = field.tag.split(',');
+    const clean = atoms.map(atom => {
+      const key = tokenKey(atom);
+      if (/\b(?:computer monitors?|(?:modern )?skyscrapers?)\b/.test(key)) return '';
+      return atom.replace(/\b(?:leather[ _])?car[ _]seat\b/gi, 'wooden carriage bench')
+        .replace(/\bcity[ _]skyline\b/gi, era === 'wuxia' ? 'ancient town skyline' : 'medieval town skyline')
+        .replace(/\boffice[ _]chair\b/gi, 'wooden chair')
+        .replace(/\b(?:white[ _])?lab[ _]coat[ _]sleeve(s?)\b/gi, 'white linen sleeve$1')
+        .replace(/\b(?:white[ _])?lab[ _]coat\b/gi, 'white linen robe');
+    });
+    if (clean.some((atom, i) => atom !== atoms[i]))
+      field.tag = clean.map(t => t.trim()).filter(Boolean).join(', ');
+  }
+}
+
+const unclearAppearance = /\b(?:no|not|never|without|neither|nor|instead|rather|another|someone|other|both|their|each|respectively|whose|his and her|beside him|beside her|(?:her|his) (?:friend|sister|brother|partner)|heterochromia|mismatched|multicolored|two-tone|one eye|left eye|right eye)\b|n['’]t\b/i;
+type Colors = ReturnType<typeof appearanceColors>;
+const singleColor = (colors: Set<string>) => colors.size === 1 ? [...colors][0] : undefined;
+
+/** Match original phrases once. A replacement can itself be the other actor's old colour. */
+function syncAppearanceNl(f: ImageInsertion, before: Colors[], story: string) {
+  const solo = before.length === 1;
+  if (/heterochromia|multicolored eyes|mismatched eyes/i.test(f.tag)) return;
+  const after = f.characters.map(c => appearanceColors(c.tag));
+  // In a solo hair gesture the strand itself carries an explicit local colour.
+  // Preserve that legacy correction only on the actor's own strand, never on Base.
+  if (solo && /捋|撩|拨|梳/.test(story) && !before[0].mixed && !after[0].mixed &&
+      before[0].eyes.size <= 1 && after[0].eyes.size <= 1) {
+    const actor = f.characters[0], hair = singleColor(after[0].hair);
+    if (hair && hair === singleColor(before[0].hair) && !unclearAppearance.test(actor.nl)) {
+      actor.nl = actor.nl.replace(/\ba lock of ([a-z -]+) hair\b/i, (phrase, shade) =>
+        isColorTrait(tokenKey(shade) + ' hair', 'hair') ? 'a lock of ' + hair + ' hair' : phrase);
+    }
+  }
+  const changes = before.map((old, i) => {
+    const next = after[i];
+    if (old.mixed || next.mixed || old.eyes.size > 1 || next.eyes.size > 1) return;
+    const hair = singleColor(old.hair), eyes = singleColor(old.eyes);
+    if (!solo && (!hair || before.filter(c => c.hair.has(hair)).length !== 1)) return;
+    const newHair = hair && singleColor(next.hair), newEyes = eyes && singleColor(next.eyes);
+    return { hair, eyes, newHair: newHair !== hair ? newHair : undefined,
+      newEyes: newEyes !== eyes ? newEyes : undefined };
+  });
+  if (!changes.some(c => c?.newHair || c?.newEyes)) return;
+  // Only isColorTrait-validated words enter the pattern. Prefer the whole shade over its suffix.
+  const colors = [...new Set(before.flatMap(c => [...c.hair, ...c.eyes]))].sort((a, b) => b.length - a.length).join('|');
+  const phrase = new RegExp(
+    '\\b(?:(' + colors + ')( hair\\b(?! (?:tie|ribbon|clip|band|pin|ornament)\\b)|(?:[ -]haired)? (?:girl|woman|boy|man|lady|person)\\b)' +
+    '(?: with (' + colors + ') eyes\\b)?|(' + colors + ') eyes\\b)', 'gi');
+  const sync = (nl: string, self?: number) => {
+    if (!nl || unclearAppearance.test(nl)) return nl;
+    return nl.replace(phrase, (match, hair, noun, linked, standalone, offset) => {
+      const prefix = nl.slice(0, offset);
+      const shade = prefix.match(/([a-z]+) $/i)?.[1];
+      if (/-$/.test(prefix) || (shade && isColorTrait(tokenKey(shade + ' ' + (hair || standalone) + ' hair'), 'hair')))
+        return match;
+      const oldHair = hair?.toLowerCase(), oldEyes = (linked || standalone)?.toLowerCase();
+      const i = changes.findIndex((c, j) => c && (self === undefined || self === j) &&
+        (hair ? c.hair === oldHair : c.eyes === oldEyes));
+      const c = changes[i];
+      if (!c) return match;
+      if (standalone) {
+        if (!solo) {
+          if (before.filter(x => x.eyes.has(oldEyes)).length !== 1) return match;
+          const name = f.characters[i].name;
+          if (self === undefined && !(name && (prefix.endsWith(name + ' has ') || prefix.endsWith(name + "'s ")))) return match;
+        }
+        return c.newEyes ? c.newEyes + ' eyes' : match;
+      }
+      const implicit = !/hair/i.test(noun);
+      if (implicit && !/\b(?:blonde?|brunette|ginger)$/i.test(hair)) return match;
+      const head = c.newHair ? c.newHair + (implicit ? '-haired' : '') + noun : hair + noun;
+      return linked ? head + ' with ' + (oldEyes === c.eyes && c.newEyes || linked) + ' eyes' : head;
+    });
+  };
+  f.nl = sync(f.nl);
+  f.characters.forEach((c, i) => { c.nl = sync(c.nl, i); });
+}
+
 /** Always retain plan indices. Same-position siblings have a common read barrier. */
 export function previewFloor(tape: FloorEvidence, clean: Readonly<ImagePlan>, options: ProjectionOptions = {}) {
   const images = copyFrames(clean.images);
@@ -101,9 +192,29 @@ export function previewFloor(tape: FloorEvidence, clean: Readonly<ImagePlan>, op
   const appearance: Array<{ index: number; actorIndex: number; name: string }> = [];
   const looks = new Map((options.wardrobe?.history.looks ?? []).map((x) => [x.name, x]));
   const observations = new Map<string, SceneLook>();
+  const history = options.wardrobe?.history;
   for (const point of tape.points) {
     const p = point.id;
     const group = groups.get(p) ?? [];
+    // Only seed a temporary overlay for an otherwise unbound actor. No profile operation.
+    if (witnessesEnabled() && history?.cold?.length && !point.away && !clean.world && group.length) {
+      const frames = group.map(i => images[i]).filter(f => !nonRealFrame(f));
+      const actors = frames.flatMap(f => f.characters);
+      const existing = new CharIdentityIndex([
+        ...profilesAt(options.profiles ?? [], options.ops ?? [], point.line, options.locked),
+        ...looks.values(),
+      ]);
+      const { index: names, matches } = matchingColdLooks(history, point.text, actors.map(c => c.name));
+      for (const actor of actors) {
+        if (existing.resolve(actor.name).kind !== 'unknown' || /wig|cosplay|costume/i.test(actor.tag)) continue;
+        const match = names.resolve(actor.name);
+        if (match.kind !== 'bound' || existing.resolve(match.name).kind !== 'unknown') continue;
+        const x = matches.find(item => item.name === match.name);
+        if (!x || history.coldConflicts?.includes(actor.name)) continue;
+        looks.set(x.name, x);
+        actor.name = x.name;
+      }
+    }
     const initial = group.length && shotsEnabled() ? new Map(looks) : undefined;
     if (
       shotsEnabled() &&
@@ -111,7 +222,7 @@ export function previewFloor(tape: FloorEvidence, clean: Readonly<ImagePlan>, op
       !point.away &&
       (group.length || looks.size || /齐刘海|发绳|散发|披散|黑长直|剪短/.test(point.narrative))
     ) {
-      const current = group.map((i) => clean.images[i]).filter((f) => !nonRealFrame(f));
+      const current = group.map((i) => images[i]).filter((f) => !nonRealFrame(f));
       const news = advanceLooks(looks, point.narrative, point.day, options.profiles ?? [], current);
       for (const x of news) {
         const prior = observations.get(x.name);
@@ -127,6 +238,7 @@ export function previewFloor(tape: FloorEvidence, clean: Readonly<ImagePlan>, op
       const image = images[index];
       const earlier = beatSlice(point, image);
       trimForce(earlier ?? point.text, image);
+      if (factsEnabled()) cleanPeriodScene(image, earlier ?? point.text);
       if (witnessesEnabled() && !clean.world && !point.away && !nonRealFrame(image))
         projectContact(tape, image, earlier ?? point.text);
       const available = earlier
@@ -163,6 +275,8 @@ export function previewFloor(tape: FloorEvidence, clean: Readonly<ImagePlan>, op
       if (witnessesEnabled() && !point.away && !clean.world && !nonRealFrame(image)) {
         projectPossession(tape, image, visible);
       }
+      const sync = factsEnabled() && !image.layout && (image.nl || image.characters.some(c => c.nl));
+      const before = sync ? image.characters.map(c => appearanceColors(c.tag)) : [];
       image.characters.forEach((actor, actorIndex) => {
         const entry = bound[actorIndex];
         if (!entry) return;
@@ -172,6 +286,7 @@ export function previewFloor(tape: FloorEvidence, clean: Readonly<ImagePlan>, op
         if (after !== actor.tag) appearance.push({ index, actorIndex, name: entry.name });
         actor.tag = after;
       });
+      if (sync) syncAppearanceNl(image, before, earlier ?? point.narrative);
     }
   }
   let delta = options.wardrobe
@@ -225,7 +340,13 @@ export function previewFloor(tape: FloorEvidence, clean: Readonly<ImagePlan>, op
       }
     }
   }
-  if (factsEnabled()) images.forEach(finalizeProjection);
+  if (factsEnabled()) {
+    for (const image of images) {
+      const point = tape.points[tape.index.get(image.position) ?? -1];
+      if (point) cleanPeriodScene(image, beatSlice(point, image) ?? point.text);
+      finalizeProjection(image);
+    }
+  }
   return {
     images,
     groups,
@@ -1021,6 +1142,8 @@ export function selectShots(
 ) {
   if (!shotsEnabled()) return images.slice(0, max);
   const byId = new Map(segments.map((s) => [s.id, s.text]));
+  const points = witnessesEnabled() && images.length > max ? wardrobeScene(segments).points : [];
+  const positions = new Map(segments.map((s, i) => [s.id, i]));
   const ranks = new Map(rankedTurns(segments).map((t) => [t.id, 4 + t.score]));
   const seen = new Set<string>();
   const valid = images.flatMap((f, i) => {
@@ -1029,6 +1152,8 @@ export function selectShots(
     let utility = 0;
     if (factsEnabled()) {
       if (witnessesEnabled()) {
+        const n = positions.get(f.position)!;
+        if (points[n] && adjacentActions(points, n, f, inferBeat(points[n], f)).length) utility -= 5;
         const shot = [f.tag, ...f.characters.map((c) => c.tag)].join(', ');
         if (/伏在.{0,6}肩|拍掉.{0,6}手|挡住.{0,6}嘴|握了握手/.test(story)) {
           if (/shoulder|wrist|clasp|shaking hands|finger.*lips/i.test(shot)) utility += 4;
@@ -1096,7 +1221,6 @@ export function finalizeProjection(f: ImageInsertion) {
       if (!field.nl || /\b(?:another|someone|other|beside him|beside her|his and her)\b/i.test(field.nl))
         continue;
       for (const pattern of [
-        /\b(?:black|brown|red|white|blonde|blue|silver|pink|gray) hair\b/gi,
         witnessesEnabled()
           ? /\b(?:wrap robe|nightgown|bathrobe|wrapped towel)\b/gi
           : /\b(?:nightgown|bathrobe)\b/gi,

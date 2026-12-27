@@ -268,7 +268,21 @@ export function visibleRegion(base: string, tag: string, region: string) {
 
 
 // Compute output visibility separately from permission to infer a new wearing event.
+export const periodUpper = /\b(?:hanfu|ruqun|martial arts robes?|medieval (?:[\w-]+ ){0,3}(?:dress|gown|robes?)|bodice(?: vest)?|armou?r|breastplate|tunic)\b/;
+export const uncoveredTop = /^(?:bare shoulders|topless|shirtless|no shirt|bare chest|nude|naked|undressed|fully undressed|no clothes)$/;
+export function shoulderView(view: string) {
+  return /\b(?:portrait|close[ -]?up|upper body)\b/.test(view) &&
+    !/\b(?:eyes? focus|hair focus|extreme close[ -]?up|face only|head only|under (?:a |the )?(?:bedsheet|blanket|duvet)|shoulders (?:hidden|covered|out of frame))\b/.test(view) &&
+    !HEADLESS_CROP_TOKENS.some(t => view.includes(t));
+}
+
 function concealed(view: string, atom: string) {
+  if (/\b(?:eyes? focus|hair focus)\b/.test(view) &&
+      (periodUpper.test(atom) || uncoveredTop.test(atom) ||
+       /\b(?:collar|neckline|sleeves?|necktie|shoulders|dress|shirt|blouse|jacket|coat|vest)\b/.test(atom)))
+    return true;
+  if (shoulderView(view) && periodUpper.test(atom) && !/\b(?:hemline|skirt|boots?|leggings)\b/.test(atom))
+    return false;
   if (
     /\b(?:holding|carrying|gripping|handing|torn|lifted|lowered|removed|rolled|off shoulder|collar|neckline|ripped|unbuttoned)\b/.test(
       atom,
@@ -333,7 +347,14 @@ function cropFields(target: { tag: string; nl: string }, view: string) {
 export function projectCrop(frame: ImageInsertion) {
   if (!factsEnabled()) return;
   const common = frame.tag;
-  for (const actor of frame.characters) cropFields(actor, tokenKey(common + ', ' + actor.tag));
+  for (const actor of frame.characters) {
+    const view = tokenKey(common + ', ' + actor.tag);
+    if (shoulderView(view) && /\b(?:close[ -]?up|portrait)\b/.test(view) &&
+        visibilityMask(common, actor.tag).face &&
+        actor.tag.split(',').some(t => uncoveredTop.test(tokenKey(t))) && !/\bbare shoulders\b/.test(view))
+      actor.tag += ', bare shoulders';
+    cropFields(actor, view);
+  }
   cropFields(frame, tokenKey(common + (frame.characters.length === 1 ? ', ' + frame.characters[0].tag : '')));
 }
 export function fabricConflict(f: ImageInsertion) {

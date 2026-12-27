@@ -405,7 +405,34 @@ export function lintAndFixFrame(
     }
   }
 
-  // 2. 旁观他人互动禁 POV + 男主显头禁 POV
+  // 2. 旁观他人互动禁 POV + 男主显头禁 POV + 双人深吻/互吻禁 POV（眼位 POV 看不见自己的嘴，必翻车成手捂脸或空气吻！）
+  const kissLipRe = /^(?:kiss|french kiss|deep kiss|mutual#kiss|(?:source|target)#(?:kiss|french kiss))$/i;
+  const kissNonLipRe = /^(?:kissing viewer|forehead kiss|cheek kiss|hand kiss|neck kiss|kissing toes|foot licking)$/i;
+  const isMutualLipKiss =
+    chars.length >= 2
+    && (baseTags.some(t => kissLipRe.test(t)) || chars.some(ch => ch.tags.some(t => kissLipRe.test(t))))
+    && !baseTags.some(t => kissNonLipRe.test(t))
+    && !chars.some(ch => ch.tags.some(t => kissNonLipRe.test(t)));
+  if (isMutualLipKiss && baseTags.some(t => /^pov$/i.test(t))) {
+    baseTags = baseTags.filter(t => !/^(?:pov|pov hands|pov hand|from slightly above|from above|high angle)$/i.test(t));
+    if (!baseTags.some(t => /^(?:from side|three-quarter(?: side| front)? view)$/i.test(t))) {
+      baseTags.push('three-quarter view');
+    }
+    if (baseNl) {
+      baseNl = baseNl
+        .replace(/\bFirst-person\s+(?:close-up\s+)?view\b/gi, 'Three-quarter view')
+        .replace(/\bFirst-person\s+close-up\b/gi, 'Three-quarter close-up');
+    }
+    for (const ch of chars) {
+      if (ch.tags.some(t => /^boy$/i.test(t)) && isPartialObserverBlock(ch.tags)) {
+        ch.tags = ch.tags.filter(t => !/^(?:head out of frame|pov hands|pov hand)$/i.test(t));
+        if (!ch.tags.some(t => /^(?:profile|three-quarter view)$/i.test(t))) {
+          ch.tags.push('profile');
+        }
+      }
+    }
+  }
+
   const fullCharCount = chars.filter(ch => !isPartialObserverBlock(ch.tags)).length;
   const hasMaleHeadVisible = chars.some(ch => {
     const isMale = ch.tags.some(t => /^boy$/i.test(t));
@@ -556,7 +583,11 @@ export function lintAndFixFrame(
         .filter(t => !/^(legs on another's shoulders|legs up|both legs raised|sex|vaginal|(?:source|target)#(?:sex|vaginal))$/i.test(t))
         .map(t => (/^sucking toes$/i.test(t) ? 'licking another\'s toes' : t));
       // 锁定单腿连续伸出 + 另一条腿平放床上，杜绝双腿凌空纠缠产生“凭空多出一只断脚”
-      if (ch.tags.some(t => /^girl$/i.test(t))) {
+      // 注意 2girls 百合舔脚场景（F22#5）：绝不给跪着舔脚的主动方（source#foot licking / kneeling）塞伸腿词，并主动清掉已误带的伸腿词！
+      const isFootLicker = ch.tags.some(t => /^(?:source#foot licking|kneeling|licking another's toes)$/i.test(t));
+      if (isFootLicker) {
+        ch.tags = ch.tags.filter(t => !/^(?:one leg extended forward|other leg flat on bed)$/i.test(t));
+      } else if (ch.tags.some(t => /^girl$/i.test(t))) {
         if (!ch.tags.some(t => /one leg extended|one leg raised/i.test(t))) {
           ch.tags.push('one leg extended forward');
         }
@@ -564,6 +595,59 @@ export function lintAndFixFrame(
           ch.tags.push('other leg flat on bed');
         }
       }
+    }
+  }
+
+  // (h) mating press 防混写 missionary 及侧角折叠腿穿模（F11#5）
+  const isMatingPress = baseTags.some(t => /^mating press$/i.test(t))
+    || chars.some(ch => ch.tags.some(t => /^mating press$/i.test(t)));
+  if (isMatingPress) {
+    baseTags = baseTags.filter(t => !/^missionary$/i.test(t));
+    const hasShoulderLegs = chars.some(ch => ch.tags.some(t => /^legs on another's shoulders$/i.test(t)));
+    if (hasShoulderLegs && baseTags.some(t => /^from side$/i.test(t))) {
+      baseTags = baseTags.map(t => (/^from side$/i.test(t) ? 'three-quarter view' : t));
+    }
+  }
+
+  // (i) 窄空间站姿后入侧拍防男主重影双头（F35#2）：保留 profile 单一头向，移除冲突的 looking at another
+  const isStandingFromBehindSide = baseTags.some(t => /^standing sex$/i.test(t))
+    && baseTags.some(t => /^sex from behind$/i.test(t))
+    && baseTags.some(t => /^from side$/i.test(t));
+  if (isStandingFromBehindSide) {
+    for (const ch of chars) {
+      if (
+        ch.tags.some(t => /^boy$/i.test(t))
+        && ch.tags.some(t => /^profile$/i.test(t))
+        && ch.tags.some(t => /^standing behind another$/i.test(t))
+      ) {
+        ch.tags = ch.tags.filter(t => !/^looking at another$/i.test(t));
+      }
+    }
+  }
+
+  // (j) 同角色语义重复 source#/target# 去重 & 背后抱揉胸去多余抱腰手（F8#4 / F9#1 / F5#3 防第三只手）
+  const isPovCowgirl = stillPov && baseTags.some(t => /^cowgirl position$/i.test(t));
+  for (const ch of chars) {
+    const hasBreastGrabSource = ch.tags.some(t => /^source#breast grab$/i.test(t));
+    const hasBreastGrabTarget = ch.tags.some(t => /^target#breast grab$/i.test(t));
+    if (hasBreastGrabSource) {
+      ch.tags = ch.tags.filter(t => !/^source#grabbing another's breasts?$/i.test(t));
+    }
+    if (hasBreastGrabTarget) {
+      ch.tags = ch.tags.filter(t => !/^target#grabbing another's breasts?$/i.test(t));
+    }
+    const isBehindGropeMale = ch.tags.some(t => /^boy$/i.test(t))
+      && ch.tags.some(t => /^(?:standing behind another|behind another)$/i.test(t))
+      && ch.tags.some(t => /^(?:source#breast grab|hands on another's breasts?|hands on another's chest)$/i.test(t));
+    if (isBehindGropeMale) {
+      ch.tags = ch.tags.filter(t => !/^arms around another's (?:torso|waist)$/i.test(t));
+    }
+    if (
+      isPovCowgirl
+      && ch.tags.some(t => /^boy$/i.test(t))
+      && ch.tags.some(t => /^hands on another's breasts?$/i.test(t))
+    ) {
+      ch.tags = ch.tags.filter(t => !/^pov hands$/i.test(t));
     }
   }
 

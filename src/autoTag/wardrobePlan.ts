@@ -1,10 +1,13 @@
 import type { CharTagEntry } from '@/state/charTags';
-import { CharIdentityIndex, nameKey } from '@/state/charIdentity';
+import { CharIdentityIndex, shortName, nameKey } from '@/state/charIdentity';
 import type { TargetSegment } from './clean';
 import type { ImageInsertion, ImagePlan, StoryEvent } from './protocol';
 import {
   witnessesEnabled,
   projectCrop,
+  periodUpper,
+  shoulderView,
+  uncoveredTop,
   factsEnabled,
   shotsEnabled,
   nextEnabled,
@@ -13,6 +16,7 @@ import {
 } from './visibilityMask';
 import {
   cleanWardrobeNote,
+  transientGarment,
   emptyWardrobe,
   globalRemoval,
   garmentLayer,
@@ -28,6 +32,10 @@ import {
   type WardrobeState,
 } from './wardrobeLayers';
 import {
+  type Era,
+  sceneEra,
+  eraConflict,
+  differentEra,
   outfitTransitions,
   outfitTransition,
   bedScene,
@@ -42,6 +50,10 @@ import { inferBeat, type FloorEvidence } from './storyEvidence';
 import { withContinuity, packEvidence, wardrobeDelta, wardrobeName, type WardrobeHistory } from './wardrobe';
 
 interface Track {
+  era?: Era;
+  retired?: Set<string>;
+  /** Same-floor transient bare/nude state so a follow-up close-up keeps bare shoulders instead of resurrecting pre-floor clothes. */
+  bareInFloor?: boolean;
   context: string;
   home?: boolean;
   protectSocks?: boolean;
@@ -148,20 +160,32 @@ export function clothingSubjects(text: string, spellings: readonly string[], nam
   }
   return byName;
 }
-function advance(track: Track, point: ScenePoint, targeted: boolean): void {
-  if (invalidates(point, stateOf(track))) {
-    track.suspended.clear();
-    track.explicit.clear();
-    track.removed.clear();
-    track.patch = staleWardrobe();
-    track.reset = true;
-    track.outfit = undefined;
-    track.corrected.clear();
-    track.correctedConditions.clear();
-    track.changing.clear();
-    track.resumed.clear();
-    track.real = false;
+function resetTrack(track: Track) {
+  track.suspended.clear();
+  track.explicit.clear();
+  track.removed.clear();
+  track.patch = staleWardrobe();
+  track.reset = true;
+  track.outfit = undefined;
+  track.corrected.clear();
+  track.correctedConditions.clear();
+  track.changing.clear();
+  track.resumed.clear();
+  track.real = false;
+  track.bed = track.home = track.protectSocks = track.avoidStockings = false;
+}
+
+function enterEra(track: Track, next: Era) {
+  const state = stateOf(track);
+  if (hasWardrobe(state) && eraConflict(state, next, track.era)) {
+    track.retired = new Set(Object.values(state.layers).flatMap(item => item.tags.map(tokenKey)));
+    resetTrack(track);
   }
+  if (next !== 'period' || !track.era || track.era === 'modern') track.era = next;
+}
+
+function advance(track: Track, point: ScenePoint, targeted: boolean): void {
+  if (invalidates(point, stateOf(track))) resetTrack(track);
   if (point.day || point.publicScene) track.bed = false;
   if (!targeted) return;
   if (bedScene(point.text)) track.bed = true;
@@ -341,6 +365,7 @@ function eventLayer(raw: string): GarmentLayer | undefined {
 function applyEvent(track: Track, event: StoryEvent): void {
   const { op, value, what } = event;
   const subject = what ?? value ?? '';
+  if (transientGarment(subject) || (value && transientGarment(value))) return;
   const layer = eventLayer(subject);
   const patch = emptyWardrobe();
   if (op === 'takeOff' || op === 'handoff') {
@@ -408,6 +433,28 @@ function projectVisible(
   const active = stateOf(track);
   const remove = new Set<string>();
   const add: string[] = [];
+  const view = tokenKey(base + ', ' + tag);
+  if (mask.face && shoulderView(view) && /\b(?:portrait|close[ -]?up)\b/.test(view)) {
+    const upper = ['outer', 'dress', 'top'] as const;
+    const shown = upper.some(k => observed.layers[k]?.state === 'set');
+    if (!shown && !tag.split(',').some(t => uncoveredTop.test(tokenKey(t)))) {
+      if (track.bareInFloor && !veto.includes('top')) {
+        add.push('bare shoulders');
+      } else {
+        for (const k of upper) {
+          if (veto.includes(k) || track.suspended.has(k) || track.changing.has(k) || mask.modifiers.has(k)) continue;
+          const item = active.layers[k];
+          if (item?.state !== 'set') continue;
+          const core = item.tags.find(t => periodUpper.test(tokenKey(t)));
+          if (core) add.push(core);
+          break;
+        }
+        if (!add.length && !veto.includes('top') && !upper.some(k => active.layers[k]?.state === 'set') &&
+            active.layers.top?.tags.some(t => uncoveredTop.test(tokenKey(t))))
+          add.push('bare shoulders');
+      }
+    }
+  }
   for (const layer of LAYER_ORDER) {
     if (nextEnabled() && veto.includes(layer)) continue;
     if (
@@ -547,6 +594,18 @@ function observe(track: Track, frame: ImageInsertion, index: number, original?: 
   if (shotsEnabled()) actor.tag = cleanWardrobeNote(actor.tag);
   actor.tag = eligibleAtoms(actor.tag, track);
   const after = parseOutfit(actor.tag);
+  // Explicit nulls retire any legacy motion conditions while keeping the worn item.
+  if (actor.tag.split(',').some(transientGarment)) {
+    const active = stateOf(track);
+    for (const [layer, marks] of buildMask(frame.tag, actor.tag).modifiers) {
+      const worn = active.layers[layer];
+      if (after.layers[layer] || worn?.state !== 'set') continue;
+      const conditions = { ...worn.conditions };
+      if (marks.has('lifted')) conditions.lifted = null;
+      if (marks.has('lowered')) conditions.lowered = null;
+      if (marks.has('lifted') || marks.has('lowered')) after.layers[layer] = { ...worn, conditions };
+    }
+  }
   if (
     factsEnabled() &&
     track.suspended.has('footwear') &&
@@ -561,6 +620,9 @@ function observe(track: Track, frame: ImageInsertion, index: number, original?: 
         .join(',');
     delete after.layers.footwear;
   }
+  const hasUpperSet = (['outer', 'dress', 'top'] as const).some(k => after.layers[k]?.state === 'set');
+  if (hasUpperSet) track.bareInFloor = false;
+  else if (actor.tag.split(',').some(t => uncoveredTop.test(tokenKey(t)))) track.bareInFloor = true;
   for (const layer of LAYER_ORDER) {
     if (after.layers[layer]?.tags.some(globalRemoval)) delete after.layers[layer];
   }
@@ -635,6 +697,7 @@ export function reconcileWardrobe({ history, profiles, segments, plan, original,
     if (name && !tracks.has(name))
       tracks.set(name, {
         context: '',
+        era: history.era,
         epoch: 0,
         suspended: new Set(),
         removed: new Set(),
@@ -688,7 +751,8 @@ export function reconcileWardrobe({ history, profiles, segments, plan, original,
     }
   const changes = new Map<string, WardrobeState>();
   if (plan.world === 'nonreal') return wardrobeDelta(changes, swipe);
-  const spellings = [...new Set([...tracks.keys(), ...profiles.flatMap(p => p.aliases ?? [])]
+  const spellings = [...new Set([...tracks.keys(), ...profiles.flatMap(p => p.aliases ?? []),
+    ...[...tracks.keys()].map(shortName).filter((s): s is string => !!s)]
     .map(nameKey).filter(Boolean))].sort((a, b) => b.length - a.length);
   let isolated = scene.mixed;
   let reset: 'day' | 'public' | undefined;
@@ -756,7 +820,25 @@ export function reconcileWardrobe({ history, profiles, segments, plan, original,
       for (const track of tracks.values()) track.resumed.clear();
       if (point.away || !real.length) continue;
     }
+    if (!point.keepOutfit) {
+      const scene = sceneEra(point.narrative);
+      const byActor = new Map<string, Era>();
+      for (const i of real) {
+        const frame = plan.images[i];
+        for (const actor of frame.characters) {
+          const cue = sceneEra(frame.tag) ?? sceneEra(actor.tag);
+          if (cue) byActor.set(wardrobeName(names, actor.name), cue);
+        }
+      }
+      for (const [name, track] of tracks) {
+        const cue = scene ?? byActor.get(name);
+        if (cue) enterEra(track, cue);
+      }
+    }
     if (point.day || point.publicScene || point.change || bedScene(point.text)) {
+      if (point.day || point.publicScene) {
+        for (const track of tracks.values()) track.bareInFloor = false;
+      }
       if (point.day && !point.keepOutfit) reset = 'day';
       else if (point.publicScene && !point.keepOutfit && !reset) reset = 'public';
       const named = mentionedActors(point.narrative, spellings, names);
@@ -1263,6 +1345,11 @@ function eligibleAtoms(tag: string, t: Track) {
   const held = state.layers.accessory?.tags ?? [];
   const keep = tag.split(',').filter((atom) => {
     const key = tokenKey(atom);
+    if (t.retired && t.era) {
+      const cue = sceneEra(key);
+      if (cue && differentEra(cue, t.era)) return false;
+      if (t.retired.has(key) && !cue && /apron|loafers|lab coat|school|casual pants/.test(key)) return false;
+    }
     if (witnessesEnabled()) {
       if (t.home && !/鞋|靴|赤脚/.test(t.context) && /barefoot|boots?|heels?|sneakers?/.test(key))
         return false;

@@ -143,7 +143,7 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
     id: 'D08_2p_kabedon_wall_kiss',
     title: '壁咚 / 抵墙近距离对视（首选第一人称 POV 防男背遮挡）',
     priority: 8,
-    anyMatchers: [/壁咚/, /(?:按在墙|抵在墙|推到墙|困在墙|撑在墙).{0,10}(?:吻|亲|贴近|低头|耳侧|身侧)/, /(?:挑起|抬起|捏住).{0,4}下巴/, /(?:深吻|热吻|激吻|吻住|唇瓣相贴|撬开唇齿)/],
+    anyMatchers: [/壁咚/, /(?:按在墙|抵在墙|推到墙|困在墙|撑在墙).{0,10}(?:贴近|低头|耳侧|身侧)/, /(?:挑起|抬起|捏住).{0,4}下巴/],
     size: 'portrait',
     directorNote: '【视角权衡：首选第一人称 POV！】第三人称侧拍壁咚常被男主肩膀挡掉半边画面；用 portrait, pov, pov hands, kabedon, against wall 让男主单掌从左侧撑墙、正面零遮挡展现女主脸红仰望（仅当剧情必须同时看男主正脸表情时切第三人称 three-quarter view）。',
     baseTag: '1girl, 1boy, girl focus, pov, pov hands, kabedon, against wall, upper body, indoors, school hallway, warm golden sunset light',
@@ -855,6 +855,23 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
       '持盾者(前右): boy, <极简短发与可见衣物>, standing in front on right, left arm raised holding glowing round shield, right hand empty at side, braced stance, determined expression',
     ],
   },
+  {
+    id: 'D53_2p_deep_kiss',
+    title: '深吻 / 舌吻 / 捧脸热吻（强制第三人称侧角露双唇，严禁 POV 捂嘴）',
+    priority: 11,
+    anyMatchers: [/(?:深吻|热吻|激吻|舌吻|吻住|唇瓣相贴|唇舌交缠|撬开唇齿|将嘴唇贴了上去|将舌头伸进)/],
+    cooccurMatchers: [
+      [/(?:嘴唇|唇瓣|舌头|唾液)/, /(?:吻|亲|吸吮|交缠|贴上去)/],
+    ],
+    size: 'portrait',
+    directorNote: '双人唇吻严禁使用 pov / pov hands / head out of frame（眼位第一人称根本看不见男方自己的嘴，模型必翻车成大男手捂住女主脸或空气吻）！必用 portrait, three-quarter view / from side, upper body, kiss, french kiss 露出双方清晰侧脸与双唇接触，男方 profile 简写即可！',
+    baseTag: '1girl, 1boy, hetero, girl focus, kiss, french kiss, three-quarter view, eye level, upper body, indoors, dimly lit bedroom, warm bedside lamp light, night',
+    baseNl: 'Seen from an intimate three-quarter side angle under warm bedside lamplight, the boy cups the girl\'s cheek with one hand leaning in for a passionate lip-to-lip kiss as she closes her eyes and wraps her arms around his neck.',
+    chars: [
+      '女: girl, <固定外貌与可见衣物或裸肩>, closed eyes, blush, mutual#kiss, arms around another\'s neck, leaning in',
+      '男: boy, <简洁短发与可见衣物或裸肩>, profile, hand on another\'s cheek, mutual#kiss, leaning forward',
+    ],
+  },
 ];
 
 export interface DirectorExemplarScanOptions {
@@ -925,7 +942,7 @@ export function scanDirectorExemplars(options: DirectorExemplarScanOptions): Dir
     '【本楼按需导演范例参考（仅用于学习构图、物理受力、机位、全肢体预算与自然语言组织方式）】',
     '⚠ 铁律：(1) 选帧隔离：先严格按正文 7 档剧情优先级选定要画的瞬间，再对照下方相符范例；未选中的动作直接忽略，绝不为了用范例而强行多选帧！',
     '(2) 事实优先：永远服从正文 0.1 秒瞬时状态（悬停/未接触时留间隙）、角色固定外貌与锁定服装指纹，绝不照抄范例里的外貌、衣物或未发生的接触！',
-    '(3) 视角与景深双向权衡（优先 POV！）：凡男主在场直接面向/接触/压制/被侍奉于女主且 POV 看得清动作全貌的戏码（如面对面环腰揉胸亲嘴、俯视按双腕+揉胸、壁咚、仰视膝枕、汽车后座捧脸、花洒湿身壁咚、项圈牵绳俯视、玄关系领带、传教士/骑乘/后入/侍奉、两女 FFM 侍奉），优先使用第一人称 pov（天然消除男主躯干后背遮挡与近侧袖子串接，最大化代入感！）；仅当 POV 会看不全（背后抱/背后挟持/背人公主抱扛肩/餐桌下切面/地板碎手机全景/侧角舔阴/正立私处特写）或旁观 2 名以上其他人互动作时，才果断切第三人称外部视角！',
+    '(3) 视角与景深双向权衡（优先 POV！）：凡男主在场直接面向/接触/压制/被侍奉于女主且 POV 看得清动作全貌的戏码（如俯视按双腕+揉胸、壁咚、仰视膝枕、汽车后座捧脸、花洒湿身壁咚、项圈牵绳俯视、玄关系领带、传教士/骑乘/后入/侍奉、两女 FFM 侍奉），优先使用第一人称 pov（天然消除男主躯干后背遮挡与近侧袖子串接，最大化代入感！）；仅当 POV 会看不全（双人唇吻/深吻、背后抱/背后挟持、背人公主抱扛肩、餐桌下切面、地板碎手机全景、侧角舔阴、正立私处特写）或旁观 2 名以上其他人互动作时，才果断切第三人称外部视角！',
     '(4) 物理与全肢体核查：逐人核查重力贴合、左右双臂双腿零失踪零多余、武器握柄与停点不穿模、地面物件真实透视平面；举一反三组合新动作。',
   ];
 

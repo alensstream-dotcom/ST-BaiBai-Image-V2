@@ -1,4 +1,4 @@
-import { cleanProfileField, readLooks, type SceneLook } from './appearanceGuard';
+import { cleanProfileField, stableLook, readLooks, type SceneLook } from './appearanceGuard';
 import { witnessesEnabled, factsEnabled, shotsEnabled, nextEnabled } from './visibilityMask';
 import {
   collectEvidence,
@@ -17,17 +17,21 @@ import {
 } from '@/st/imageTagRegex';
 
 import { charTagsBeforeFloor, type CharTagEntry } from '@/state/charTags';
-import { CharIdentityIndex, branchKeys, wrongBranch, storyStamp } from '@/state/charIdentity';
+import { CharIdentityIndex, nameKey, shortName, branchKeys, wrongBranch, storyStamp } from '@/state/charIdentity';
 import { prepareTargetText, type TargetSegment } from './clean';
-import { usableLine,shirtEvidence, incompatibleOutfit, invalidates, nonRealFrame, wardrobeScene } from './wardrobeScene';
+import { type Era, sceneEra, eraConflict, usableLine, shirtEvidence, incompatibleOutfit, invalidates, nonRealFrame, wardrobeScene } from './wardrobeScene';
 import {
   cleanWardrobeNote,
+  transientGarment,
+  upperRemoval,
+  garmentLayer,
   safeOutfit,
   contactPhrase,
   LAYER_ORDER,
   RE_MALE_STABLE_TRAIT,
   emptyWardrobe,
   hasWardrobe,
+  removalOnly,
   layerTokens,
   mergeWardrobe,
   outfitText,
@@ -105,10 +109,16 @@ const MAX_CHARACTERS = 16;
 
 function sanitizeWardrobeText(raw: unknown): string {
   if (typeof raw !== 'string') return '';
+  const atoms = raw.split(/[,，;；]/).map(t => t.trim());
+  const stable = atoms.filter(t => !transientGarment(t));
+  const dressed = stable.some(upperRemoval) &&
+    stable.some(t => !upperRemoval(t) && garmentLayer(t) === 'dress' && !/removed|without|^no /i.test(t));
+  const kept = dressed ? stable.filter(t => !upperRemoval(t)) : stable;
+  const filtered = kept.length === atoms.length ? raw : kept.join(', ');
   // Preserve the legacy display suffix for v1 readers. Prompt and layer parsing
   // always strip registered annotations before use.
   const cleaned = (
-    factsEnabled() && /\[sleep\/home\]$/i.test(raw.trim()) ? raw.trim() : cleanWardrobeNote(raw)
+    factsEnabled() && /\[sleep\/home\]$/i.test(filtered.trim()) ? filtered.trim() : cleanWardrobeNote(filtered)
   )
     .replace(/[\r\n]+/g, ' ')
     .slice(0, 320);
@@ -152,6 +162,7 @@ export function wardrobeDelta(
   states: Map<string, WardrobeState>, swipe: number, previous: readonly ActiveWardrobeEntry[] = [],
 ): WardrobeFloorDelta {
   const patches = [...states]
+    .map(([name, state]): [string, WardrobeState] => [name, readState(state) ?? emptyWardrobe()])
     .filter(([, s]) => hasWardrobe(s))
     .sort(([, a], [, b]) => Number(onlyStale(a)) - Number(onlyStale(b)))
     .slice(0, 32);
@@ -369,7 +380,9 @@ export function wardrobeName(names: CharIdentityIndex, raw: string): string {
 }
 
 export interface WardrobeHistory {
+  era?: Era;
   cold?: readonly SceneLook[];
+  coldConflicts?: string[];
   looks?: SceneLook[];
   opening?: CarryData;
   initialWorld?: 'dream' | 'memory';
@@ -474,16 +487,66 @@ function ordinaryLooks(message: STMessage) {
   observed.set(message, { source: message.mes, swipe, items });
   return items;
 }
+const changedLook = /剪短|染成|发色变成|瞳色变成|原本就是/;
+const temporaryLook = /回忆|梦中|梦里|旧照|扮演|舞台妆|戏[装服]|(?:临时|舞台|特殊|剧组)(?:造型|扮相)|假发|发套|染发喷雾|美瞳/;
+
+function localMentions(story: string, name: string, index: CharIdentityIndex, blocked: readonly string[] = []) {
+  const short = shortName(name);
+  const match = short && !blocked.includes(short) ? index.resolve(short) : undefined;
+  const spellings = [name];
+  if (short && match?.kind === 'bound' && match.name === name) spellings.push(short);
+  const windows: string[] = [];
+  for (const sentence of story.split(/[。！？；!?\n]/)) {
+    for (const spelling of spellings) {
+      if ([...spelling].length < 2 && /[金银铜铁黑白红蓝绿紫粉灰棕黄大小老少男女]/.test(spelling)) continue;
+      const i = sentence.indexOf(spelling);
+      if (i < 0 || (spelling !== name && /^[·・•]/.test(sentence.slice(i + spelling.length)))) continue;
+      windows.push(sentence.slice(Math.max(0, i - 32), i + spelling.length + 32));
+      break;
+    }
+  }
+  return windows;
+}
+
+export function matchingColdLooks(history: WardrobeHistory, story: string, actors?: readonly string[]) {
+  const index = new CharIdentityIndex([...(history.cold ?? []), ...history.entries, ...(history.looks ?? [])]);
+  // A newly introduced full name can also make the old short form ambiguous.
+  for (const actor of actors ?? []) if (index.resolve(actor).kind === 'unknown') index.add(actor);
+  const matches = (history.cold ?? []).filter(({ name }) => {
+    const local = localMentions(story, name, index, history.coldConflicts);
+    if (local.some(s => changedLook.test(s) || temporaryLook.test(s))) return false;
+    if (!actors) return !!local.length && !history.coldConflicts?.includes(name) &&
+      index.resolve(name).kind === 'bound' && !local.some(s => /染发|换了发色|改色|染了|染为|(?:发色|瞳色)(?:变|改|换)|变成.{0,4}(?:发|瞳)/.test(s));
+    if (local.some(s => /(?:黑|棕|金|灰|蓝|红|绿|白|银|紫|粉)色?(?:长|短)?发|发色|瞳色|刘海|剪发|染发/.test(s))) return false;
+    return actors.some(a => {
+      if (history.coldConflicts?.includes(a)) return false;
+      const match = index.resolve(a);
+      return match.kind === 'bound' && match.name === name;
+    });
+  });
+  return { index, matches };
+}
+
 export function coldReference(history: WardrobeHistory, story: string) {
-  if (!witnessesEnabled()) return '';
+  if (!witnessesEnabled() || (!history.looks?.length && !history.cold?.length)) return '';
+  // Only merge for planning. A hot tombstone also shadows an older cold observation.
+  const candidates = new Map((history.looks ?? []).map(x => [nameKey(x.name), x]));
+  for (const x of history.cold ?? []) {
+    const key = nameKey(x.name);
+    if (!candidates.has(key)) candidates.set(key, x);
+  }
+  const { matches } = matchingColdLooks({ ...history, cold: [...candidates.values()] }, story);
   const rows: string[] = [];
-  for (const { name, hair, eyes } of history.cold ?? []) {
-    if (!story.includes(name) || /剪短|染成|原本就是|发色变成|假发|瞳色变成/.test(story)) continue;
+  const encoder = new TextEncoder();
+  for (const look of matches) {
+    const stable = !look.end && stableLook(look);
+    if (!stable) continue;
+    const { name, hair, eyes } = stable;
     const row = name + ' ' + [hair, eyes].filter(Boolean).join(', ');
-    if (new TextEncoder().encode([...rows, row].join('\n')).length > 540) break;
+    if (encoder.encode([...rows, row].join('\n')).length > 540) continue;
     rows.push(row);
   }
-  return rows.length ? '\n【同名首见弱参考，服从当前正文与正式档，不写永久档】\n' + rows.join('\n') : '';
+  return rows.length ? '\n【同名外貌弱参考，服从当前正文与正式档，不写永久档】\n' + rows.join('\n') : '';
 }
 function replay(
   chat: readonly STMessage[], targetFloor: number, meta: Record<string, unknown> | null | undefined,
@@ -501,8 +564,11 @@ function replay(
   }
   const from = floors[Math.max(0, floors.length - Math.max(1, limit))] ?? 0;
   let continuing = false;
+  let era: Era | undefined;
   const looks = new Map<string, SceneLook>();
   const first = new Map<string, SceneLook>();
+  const registered = new CharIdentityIndex(profiles);
+  const encountered = new CharIdentityIndex(profiles);
   const revoked = new Set<string>();
   const superseded = new Map<string, { stamp: string; release: Set<GarmentLayer> }>();
   let opening = emptyCarry();
@@ -538,21 +604,22 @@ function replay(
     const resetDay = delta?.reset === 'day' || (!delta?.states && scene.points.some((p) => !p.away && p.day));
     if (witnessesEnabled() && !imagesOnly && !staleBranch && !initialAway && !scene.continuing) {
       const prose = segments.map((s) => s.text).join('\n');
-      const changed = /剪短|染成|发色变成|瞳色变成|原本就是/.test(prose);
-      if (changed) for (const key of first.keys()) if (prose.includes(key)) revoked.add(key);
       const candidates = delta?.looks?.length ? delta.looks : ordinaryLooks(message);
+      for (const spelling of Object.keys(delta?.entries ?? {})) encountered.add(spelling);
+      for (const x of candidates) encountered.add(x.name);
+      if (changedLook.test(prose)) {
+        for (const key of first.keys())
+          if (localMentions(prose, key, encountered).some(s => changedLook.test(s))) revoked.add(key);
+      }
       for (const x of candidates) {
-        if (x.end || (changed && prose.includes(x.name))) revoked.add(x.name);
-        if (
-          !x.hair ||
-          x.style ||
-          first.has(x.name) ||
-          names.resolve(x.name).kind !== 'unknown' ||
-          /回忆|梦中|旧照|扮演|舞台妆|戏装|造型|假发/.test(prose) ||
-          !/^[\p{L}\p{N} ·._'-]{1,48}$/u.test(x.name)
-        )
-          continue;
-        first.set(x.name, { name: x.name, hair: x.hair, eyes: x.eyes, style: '' });
+        if (x.end) revoked.add(x.name);
+        if (!x.hair || first.has(x.name) || registered.resolve(x.name).kind !== 'unknown' ||
+            !/^[\p{L}\p{N} ·._'-]{1,48}$/u.test(x.name)) continue;
+        const local = localMentions(prose, x.name, encountered);
+        if (local.some(s => changedLook.test(s))) revoked.add(x.name);
+        if (local.some(s => temporaryLook.test(s))) continue;
+        const stable = stableLook(x);
+        if (stable) first.set(x.name, stable);
       }
     }
     if (shotsEnabled() && floor >= (floors.at(-8) ?? 0)) {
@@ -588,19 +655,35 @@ function replay(
       opening = reducePoint(opening, { away: false, day: false, props, facts: [] });
     }
     if (initialAway && delta?.continuing === undefined && scene.points.every(point => point.away)) continue;
+    for (const point of scene.points) {
+      if (point.away || point.keepOutfit) continue;
+      const next = sceneEra(point.narrative);
+      if (!next) continue;
+      for (const [name, entry] of ledger) {
+        if (eraConflict(entry.state, next, era)) ledger.delete(name);
+      }
+      for (const [name, entry] of fallback) {
+        if (eraConflict(entry.state, next, era)) fallback.delete(name);
+      }
+      if (next !== 'period' || !era || era === 'modern') era = next;
+    }
+    // Older structured floors may predate the venue rule. Infer only the new
+    // residual-state boundary, without reinterpreting their saved day/world.
+    const residualBoundary = !!delta?.states && !delta.reset && scene.points.some(p => p.publicScene);
     const boundaries = delta?.states
-      ? [{ day: delta.reset === 'day', publicScene: delta.reset === 'public' }]
+      ? [{ day: delta.reset === 'day', publicScene: delta.reset === 'public' || residualBoundary }]
       : scene.points;
     const expired = new Map<string, WardrobeState>();
     for (const point of boundaries) {
       if (!point.day && !point.publicScene) continue;
       for (const [key, entry] of ledger) {
-        if (!invalidates(point, entry.state)) continue;
+        if ((residualBoundary && !removalOnly(entry.state)) || !invalidates(point, entry.state)) continue;
         expired.set(key, entry.state);
+        fallback.delete(key);
         ledger.set(key, { name: key, source: 'floor', floor, state: staleWardrobe(), outfit: '' });
       }
       for (const [key, snap] of fallback) {
-        if (!invalidates(point, snap.state)) continue;
+        if ((residualBoundary && !removalOnly(snap.state)) || !invalidates(point, snap.state)) continue;
         fallback.delete(key);
         if (!ledger.has(key)) ledger.set(key, { name: key, source: 'floor', floor, state: staleWardrobe(), outfit: '' });
       }
@@ -648,10 +731,13 @@ function replay(
       for (const [spelling, patch] of Object.entries(changes)) {
         const name = wardrobeName(names, spelling);
         if (!name || !hasWardrobe(patch)) continue;
-        if (!delta.states && expired.has(name) && incompatibleOutfit(patch) &&
+        if ((!delta.states || removalOnly(patch)) && expired.has(name) && incompatibleOutfit(patch) &&
           outfitText(expired.get(name)!) === outfitText(patch) && !scene.points.some(p => p.change)) continue;
+        const next = sceneEra(outfitText(patch));
+        if (next && fallback.has(name) && eraConflict(fallback.get(name)!.state, next)) fallback.delete(name);
         const prev = ledger.get(name);
-        const state = mergeWardrobe(prev?.state ?? emptyWardrobe(), patch);
+        const base = prev && !eraConflict(prev.state, next) ? prev.state : emptyWardrobe();
+        const state = mergeWardrobe(base, patch);
         const origins: ActiveWardrobeEntry['origins'] = {};
         for (const k of LAYER_ORDER) {
           if (prev && state.layers[k] && state.layers[k] === prev.state.layers[k]) {
@@ -684,7 +770,11 @@ function replay(
       if (foreign) continue;
       for (const ch of content.characters) {
         const name = wardrobeName(names, ch.name);
-        if (name) rememberLegacy(fallback, name, ch.tag, floor);
+        if (!name) continue;
+        const next = sceneEra(ch.tag) ?? sceneEra(content.tag);
+        const prior = fallback.get(name);
+        if (prior && eraConflict(prior.state, next)) fallback.delete(name);
+        rememberLegacy(fallback, name, ch.tag, floor);
       }
     }
   }
@@ -746,6 +836,10 @@ function replay(
       const prior = automatic.get(name);
       if (prior) {
         entry.state = mergeWardrobe(prior.state, state);
+        for (const k of Object.keys(prior.state.conditions) as Condition[]) {
+          if (!(k in state.conditions) && prior.state.conditions[k])
+            (entry.conditionOrigins ??= {})[k] = prior.conditionOrigins?.[k] ?? { source: prior.source, floor: prior.floor };
+        }
         for (const k of LAYER_ORDER)
           if (k !== 'top' && entry.state.layers[k] === prior.state.layers[k] && prior.state.layers[k]) {
             (entry.origins ??= {})[k] = layerOrigin(prior, k);
@@ -775,12 +869,22 @@ function replay(
   const entries = [...ledger.values()].sort(
     (a, b) => Number(b.source === 'manual') - Number(a.source === 'manual') || b.floor - a.floor,
   );
+  const coldConflicts = new Set<string>();
+  for (const name of new Set([...first.keys(), ...looks.keys()])) {
+    const short = shortName(name);
+    if (short && encountered.resolve(short).kind === 'ambiguous') coldConflicts.add(short);
+    // The hot overlay can include permanent profiles and temporary costumes.
+    if (looks.has(name) && (registered.resolve(name).kind !== 'unknown' || revoked.has(name) || !first.has(name)))
+      coldConflicts.add(name);
+  }
   return {
     entries,
     continuing,
     fallback,
+    era,
     opening,
     initialWorld,
+    coldConflicts: [...coldConflicts],
     cold: [...first.values()].filter((x) => !revoked.has(x.name) && !looks.has(x.name)),
     looks: [...looks.values()],
   };
@@ -797,7 +901,7 @@ export function wardrobeHistory(
   chat: readonly STMessage[], targetFloor: number, chatMetadata?: Record<string, unknown> | null,
   profiles: readonly CharTagEntry[] = charTagsBeforeFloor(targetFloor),
 ): WardrobeHistory {
-  const { entries, continuing, opening, initialWorld, looks, cold } = replay(
+  const { entries, continuing, opening, initialWorld, era, looks, cold, coldConflicts } = replay(
     chat,
     targetFloor,
     chatMetadata,
@@ -809,7 +913,9 @@ export function wardrobeHistory(
     continuing,
     opening,
     initialWorld,
+    ...(era ? { era } : {}),
     ...(cold.length ? { cold } : {}),
+    ...(coldConflicts.length ? { coldConflicts } : {}),
     ...(looks.length ? { looks } : {}),
   };
 }
@@ -860,13 +966,24 @@ export function formatWardrobeBlock(history: WardrobeHistory, segments: readonly
           ? { ...original, outfit: cleanWardrobeNote(original.outfit) }
           : original;
     if (!e.outfit) return [];
-    if (!opening || !invalidates(opening, e.state)) return [e];
-    if (e.source !== 'manual') return [];
-    if (!e.origins) return [e];
+    if (opening && !opening.keepOutfit && eraConflict(e.state, sceneEra(opening.narrative), history.era)) return [];
+    if (!opening) return [e];
+    if (e.source !== 'manual') return invalidates(opening, e.state) ? [] : [e];
+    if (!e.origins && !e.conditionOrigins) return [e];
     // 混合覆盖在转场时只保留手动部分，不能让自动继承的旧衣借用手动豁免。
     const layers = { ...e.state.layers };
-    for (const k of LAYER_ORDER) if (e.origins[k]) delete layers[k];
-    const outfit = outfitText({ ...e.state, layers });
+    const conditions = { ...e.state.conditions };
+    const inherited = emptyWardrobe();
+    for (const k of LAYER_ORDER) if (e.origins?.[k]) {
+      inherited.layers[k] = layers[k];
+      delete layers[k];
+    }
+    for (const k of Object.keys(e.conditionOrigins ?? {}) as Condition[]) {
+      inherited.conditions[k] = conditions[k];
+      delete conditions[k];
+    }
+    if (!invalidates(opening, inherited)) return [e];
+    const outfit = outfitText({ ...e.state, layers, conditions, notes: undefined });
     return outfit ? [{ ...e, outfit }] : [];
   }).slice(0, MAX_CHARACTERS);
   if (opening?.away || !entries.length) return '';

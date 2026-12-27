@@ -9,7 +9,7 @@ import {
   shotsEnabled,
   nextEnabled,
 } from './visibilityMask';
-import { pending } from './wardrobeScene';
+import { pending, storyBeats, type StoryBeat } from './wardrobeScene';
 import type { TargetSegment } from './clean';
 import type { StoryEvent } from './protocol';
 import type { CharTagEntry } from '@/state/charTags';
@@ -1056,6 +1056,48 @@ export function carryAtFrame(tape: FloorEvidence, frame: Candidate) {
   });
   return reducePoint(previous, prefix.points[0]);
 }
+// Mutually exclusive phases only. A carried object, pose detail or expression can persist.
+const opposites: readonly [typeof actions[number], typeof actions[number]][] = [
+  [[/伸出.{0,3}手|伸手/, /\b(?:reach(?:ing|es) out|outstretched hand|extend(?:ing|ed) (?:her |his )?(?:right |left )?hand)\b/i],
+   [/收回.{0,3}手|缩回.{0,3}手|抽回.{0,3}手/, /\b(?:withdraw\w*|pulling (?:her |his )?hand back)\b/i]],
+  [[/举手|(?:举起|抬起).{0,3}手(?!机)|挥手|挥了挥手/, /\b(?:rais(?:es?|ed|ing) (?:her |his |a |one )?hands?|hands? raised|waving)\b/i],
+   [/(?:放下|垂下).{0,3}手(?!机)/, /\b(?:lower\w* (?:her |his )?hands?|hands? lowered)\b/i]],
+  [[/坐下|落座|坐在/, /\b(?:seated|sitting)\b/i], [/起身|站起|站在/, /\b(?:standing|rising to (?:her|his) feet)\b/i]],
+  [[/跑向|跑近|跑来|跑过来|奔跑/, /\brunning\b/i], [/停下|停住|站定|停步/, /\b(?:stopping|standing still|standing motionless|stopped)\b/i]],
+  [[/闭上.{0,2}眼|闭眼/, /\b(?:closed eyes|eyes closed)\b/i], [/睁开.{0,2}眼|睁眼/, /\b(?:open eyes|eyes open)\b/i]],
+  [[/握手|握了握手|握住.{0,4}手/, /\b(?:handshake|shaking hands|hands clasped together)\b/i],
+   [/松开.{0,4}手|抽回.{0,3}手/, /\b(?:releasing|letting go of|withdrawing) (?:her |his |the )?hands?\b/i]],
+];
+const actualAction = (b: StoryBeat) => b.phase === 'actual' &&
+  !/[“”「」『』"‘’《》？?]|不|未|没|别|勿|仿佛|似乎|好像|也许|可能|或许|以为|听说|提到|想象|回想|建议|要求|希望|打趣|命令|计划|想要|试图|本来|假设|要不要|(?:他|她)们中|其中一|有人|不知谁/.test(b.text);
+
+/** Soft evidence only. Never feed this into blocked, inspectBeat or a dispatch decision. */
+export function adjacentActions(points: readonly ScenePoint[], n: number, image: Candidate, beat: number) {
+  const current = points[n], focus = current.beats?.[beat];
+  const conflicts: { owner: Candidate['characters'][number]; here: RegExp; there: RegExp }[] = [];
+  if (!witnessesEnabled() || current.away || nonRealFrame(image) || !focus || !actualAction(focus) ||
+      ('ambiguous' in current && current.ambiguous) || /依然|仍|继续|一直|保持|接着|一边|同时|另一只|另只|左右手/.test(current.text)) return conflicts;
+  const adjacent = [points[n - 1], points[n + 1]].filter(p => p && p.scope === current.scope &&
+    !p.away && !(p === points[n - 1] ? current.day : p.day) && !('ambiguous' in p && p.ambiguous));
+  const named = (s: string) => image.characters.filter(c => c.name && s.includes(c.name));
+  const owners = named(focus.text);
+  if (owners.length !== 1) return conflicts;
+  const owner = owners[0];
+  const visual = image.characters.length === 1 ? wordsOf(image) + ' ' + wordsOf(owner) : wordsOf(owner);
+  for (const pair of opposites) {
+    const i = pair.findIndex(([cn]) => cn.test(focus.text));
+    if (i < 0) continue;
+    const [, here] = pair[i], [cn, there] = pair[1 - i];
+    if (current.beats?.some(b => actualAction(b) && cn.test(b.text))) continue;
+    if (!here.test(visual) || !there.test(visual)) continue;
+    if (adjacent.some(p => p.beats?.some(b => actualAction(b) && b.text.includes(owner.name) &&
+        named(b.text).length === 1 && cn.test(b.text) &&
+        !(/左手/.test(b.text + focus.text) && /右手/.test(b.text + focus.text)))))
+      conflicts.push({ owner, here, there });
+  }
+  return conflicts;
+}
+
 export function candidateAt(tape: FloorEvidence, image: Candidate) {
   const n = tape.index.get(image.position),
     point = n === undefined ? undefined : tape.points[n];
@@ -1115,10 +1157,21 @@ export function candidateAt(tape: FloorEvidence, image: Candidate) {
     [image.tag, image.nl, ...image.characters.flatMap((c) => [c.tag, c.nl])].some((s) =>
       unsupported.some(([cn, en]) => cn.test(suffix) && en.test(s.replaceAll('_', ' '))),
     );
-  const scrub = (c: { tag: string; nl: string }) => ({
-    tag: anonymous(cleanTag(c.tag)),
-    nl: unsafe(c.nl) ? '' : anonymous(c.nl),
-  });
+  const conflicts = adjacentActions(tape.points, n, image, beat);
+  const scrub = (c: { tag: string; nl: string }) => {
+    let tag = anonymous(cleanTag(c.tag));
+    let nl = unsafe(c.nl) ? '' : anonymous(c.nl);
+    for (const { owner, here, there } of conflicts) {
+      if (image.characters.length > 1 && c !== owner) continue;
+      // Never discard the current action together with a compound atom.
+      tag = tag.split(',').filter(atom => {
+        const words = atom.replaceAll('_', ' ');
+        return !there.test(words) || here.test(words);
+      }).join(',').trim();
+      if (there.test(nl.replaceAll('_', ' '))) nl = '';
+    }
+    return { tag, nl };
+  };
   return {
     image: { ...image, ...scrub(image), characters: image.characters.map((c) => ({ ...c, ...scrub(c) })) },
     blocked,
@@ -1136,23 +1189,18 @@ export function boundedFacts(lines: string[], budget: number) {
 }
 export function planningEvidence(segments: readonly TargetSegment[]) {
   if (!nextEnabled()) return '';
-  const turns = new Set(turningPoints(segments));
-  const high = segments.filter((s) => turns.has(s.id) || /扛起|扛在|拉住|撞在|揉了揉|握住|接过/.test(s.text));
-  const selected = [...high.filter((p) => turns.has(p.id)), ...high.filter((p) => !turns.has(p.id))].slice(
-    0,
-    6,
-  );
-  const buckets = new Map<string, string[]>();
-  for (const s of selected) {
-    const hint = /扛/.test(s.text)
-      ? '核对动作阶段、支撑者肩部与被扛者躯干接触及遮挡。'
-      : '核对本拍施受者、接触位置及先后，勿提前画出下一动作。';
-    buckets.set(hint, [...(buckets.get(hint) ?? []), s.id]);
+  const lines: string[] = [];
+  const core = /拉住|抓住|拦住|挡住|抱住|扛起|扛在|撞[到在上]|摔碎|打碎|抢回|夺走|踹开|救[出下]|递给|接过|拍掉|握住|握手|握了握手|松开|伸出.{0,3}手|收回.{0,3}手/;
+  for (const s of segments) {
+    if (!usableLine(s.text)) continue;
+    const candidates = storyBeats(s.text).filter(b => actualAction(b) && b.text.length <= 48 &&
+      !/^[她他它]|^对方|^那人|或者|还是谁|说[：:]|[<>{}]/.test(b.text.trim()));
+    const focus = candidates.find(b => core.test(b.text)) ?? candidates.find(b =>
+      shotActions.some(([cn]) => cn.test(b.text)) || evidenceRules.some(([cn]) => cn.test(b.text)) ||
+      /起身|坐下|站起|停下|转身|冲进|扑向|跌倒|醒来|举起|拿起|放下|推开|抱起|弯腰|拍下|走进|递出|点头|摇头/.test(b.text));
+    if (focus) lines.push(s.id + ' ' + focus.text.trim());
   }
-  return boundedFacts(
-    [...buckets].map(([hint, ids]) => ids.join('、') + ' ' + hint),
-    640,
-  );
+  return boundedFacts(lines, 640);
 }
 
 const punch =
