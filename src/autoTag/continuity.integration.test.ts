@@ -10,6 +10,7 @@ const { ask, build, config } = vi.hoisted(() => ({
   ask: vi.fn<(input: Array<{ role: string; content: string }>) => Promise<string>>(),
   build: vi.fn(async (..._args: unknown[]) => []),
   config: {
+    pipelineVersion: 'v2',
     enabled: true,
     retryCount: 0,
     minImages: 0,

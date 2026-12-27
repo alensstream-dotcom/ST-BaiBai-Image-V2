@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cancelFloorTags, requestFloorTags, requestFocusedFloorTags, requestSlotTag } from './runner';
+import { requestCompletion, requestViaPreset } from '@/api/client';
+import { BBI_V3_STATE_EXTRA_KEY, readV3FloorState } from '@/v3/storyStore';
 import { clearAutoGenerateFlags, consumeAutoGenerate } from '@/floor/autoGenerate';
 import { beginLlm, records, resetHistory, type LlmRecord } from '@/state/history';
 import { diagnosticView } from '@/pages/history/diagnosticView';
@@ -10,10 +12,11 @@ import {
 } from '@/state/charTags';
 import { BBI_WARDROBE_EXTRA_KEY, readWardrobeFloorDelta, wardrobeStateBeforeFloor } from './wardrobe';
 
-const { ask, build, config } = vi.hoisted(() => ({
+const { ask, build, config, route } = vi.hoisted(() => ({
+  route: { preset: false, channel: false, nai: true, comic: false },
   ask: vi.fn<(input: Array<{ role: string; content: string }>) => Promise<string>>(),
   build: vi.fn(async (..._args: unknown[]) => []),
-  config: { enabled: true, retryCount: 0, minImages: 0, maxImages: 6, groundingVerify: false,
+  config: { pipelineVersion: 'v2', enabled: true, retryCount: 0, minImages: 0, maxImages: 6, groundingVerify: false,
     autoGenerate: true, builtinVisualLibrary: false, prompts: {} },
 }));
 vi.mock('@/api/client', () => ({
@@ -28,13 +31,16 @@ vi.mock('@/api/client', () => ({
   requestViaPreset: vi.fn(), requestCompletion: vi.fn(),
 }));
 vi.mock('@/autoTag/prompt', () => ({
-  autoTagProfile: () => ({ comic: false, naiCharPrompts: true, nl: true, lockedSize: null }),
+  autoTagProfile: () => ({ comic: route.comic, naiCharPrompts: route.nai, nl: true, lockedSize: null }),
   buildAutoTagMessages: build, buildPresetWorldInfoScanPrompts: () => [],
 }));
-vi.mock('@/autoTag/presetMode', () => ({ resolveTagGenSelection: () => ({ mode: 'independent' }) }));
+vi.mock('@/autoTag/presetMode', () => ({
+  resolveTagGenSelection: () => ({ mode: route.preset ? 'named-preset' : 'independent', presetName: 'test' }),
+}));
 vi.mock('@/state/settings', () => ({
   settings: { enabled: true, autoTag: config, excludes: { customStripTags: [] } },
-  getTagGenChannel: () => null, isCurrentChatExcluded: () => false, DEFAULT_JAILBREAK_PROMPT: '',
+  getTagGenChannel: () => route.channel ? { id: 'test' } : null,
+  isCurrentChatExcluded: () => false, DEFAULT_JAILBREAK_PROMPT: '',
 }));
 
 function deferred<T>() {
@@ -75,6 +81,7 @@ beforeEach(() => {
   vi.stubGlobal('toastr', { error: vi.fn(), warning: vi.fn(), success: vi.fn(), info: vi.fn() });
   vi.spyOn(console, 'info').mockImplementation(() => {});
   config.groundingVerify = false;
+  config.pipelineVersion = 'v2';
   config.retryCount = 0;
   ask.mockReset();
   build.mockClear();
@@ -85,6 +92,170 @@ afterEach(() => {
   setGlobalCharTagSource(() => []);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe('V3 runner 集成', () => {
+  beforeEach(() => {
+    config.pipelineVersion = 'v3';
+    config.groundingVerify = true;
+  });
+  afterEach(() => {
+    route.preset = false;
+    route.channel = false;
+    route.nai = true;
+    route.comic = false;
+  });
+  function stage1(count = 1, location = '校门') {
+    return JSON.stringify({
+      world: { id: 'W3', name: '校园', era: 'modern' },
+      identityUpdates: [{ id: 'C08', canonical: '林雪', gender: 'girl', body: { hair: 'black hair', source: 'explicit' } }],
+      events: [{ id: 'e', location, actors: ['C08'], timeline: 'present', wardrobePatch: { C08: { top: 'white shirt' } } }],
+      shots: Array.from({ length: count }, (_, i) => ({
+        id: 'S' + i, eventId: 'e', pos: 'P' + (i + 1) + '.1', visible: ['C08'], action: '推开门',
+      })),
+    });
+  }
+  const stage2 = (tag = 'ink', shotId = 'S0') => JSON.stringify({ images: [{
+    shotId, tag, characters: [{ name: '林雪', tag: 'girl, black hair' }],
+  }] });
+  it('双棒及补翻均记录历史，按句锚点注入并同次保存状态、首档和出图标记', async () => {
+    ctx.chat[0] = message('林雪拎起书包。她转身。\n\n她推开门。');
+    ask.mockResolvedValueOnce(stage1(2)).mockResolvedValueOnce(stage2('night', 'S1'))
+      .mockResolvedValueOnce(stage2('dawn'));
+    await requestFloorTags(0, { note: '从侧面看' });
+    expect(build).not.toHaveBeenCalled();
+    expect(records.map(r => (r as LlmRecord).source).reverse()).toEqual([
+      '自动 tag · 场记分镜(第 0 楼)', '自动 tag · 视觉翻译(第 0 楼)', '自动 tag · 缺帧补翻(第 0 楼)',
+    ]);
+    expect(ctx.saveChat).toHaveBeenCalledOnce();
+    expect(ctx.chat[0].mes).toMatch(/她转身。\n<bbi_image>dawn[\s\S]*她推开门。\n<bbi_image>night/);
+    expect(readV3FloorState(ctx.chat[0])).toMatchObject({ version: 3, floor: 0, swipe: 0, worldId: 'W3' });
+    expect(charTagsBeforeFloor(1)).toMatchObject([{ name: '林雪', fields: { hair: 'black hair' } }]);
+    expect(flag(0)).toBe('auto');
+    expect(consumeAutoGenerate('story', 0, 0, 1)).toBe('auto');
+  });
+  it('0 图无角色变化也提交，后楼从刚提交的前楼继承，未配置版本同样走 V3', async () => {
+    Reflect.deleteProperty(config, 'pipelineVersion');
+    const firstFloor = JSON.stringify({
+      world: { id: 'W7', name: '旧城' },
+      events: [{ id: 'e', location: '灯塔', wardrobePatch: { 小林: { outer: '风衣' } } }], shots: [],
+    });
+    ask.mockResolvedValueOnce(firstFloor).mockResolvedValueOnce(JSON.stringify({
+      events: [{ id: 'e', timeOfDay: '夜晚' }], shots: [],
+    }));
+    await Promise.all([requestFloorTags(0), requestFloorTags(1)]);
+    expect(ctx.saveChat).toHaveBeenCalledTimes(2);
+    expect(ctx.chat[0].mes).toBe('她走到门边。');
+    expect(Object.keys(ctx.chat[0].extra)).toEqual([BBI_V3_STATE_EXTRA_KEY]);
+    expect(readV3FloorState(ctx.chat[1])?.snapshot.lastScene).toMatchObject({
+      worldId: 'W7', location: '灯塔', timeOfDay: '夜晚',
+    });
+    expect(flag(0)).toBeNull();
+  });
+  it.each(['slot', 'focus'])('%s 只改图片，不覆盖本楼任何角色或 V3 快照', async mode => {
+    ask.mockResolvedValueOnce(stage1()).mockResolvedValueOnce(stage2());
+    await requestFloorTags(0);
+    const msg = ctx.chat[0];
+    const before = JSON.stringify(msg.extra);
+    expect(readV3FloorState(msg)?.snapshot.lastScene.location).toBe('校门');
+    flag(0);
+    ask.mockResolvedValueOnce(stage1(1, '新场景')).mockResolvedValueOnce(stage2('sunset'));
+    if (mode === 'slot') await requestSlotTag(0, 0);
+    else await requestFocusedFloorTags(0, { lines: [0], notes: { 0: '逆光' }, snapshot: msg.mes });
+    expect(ctx.saveChat).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(msg.extra)).toBe(before);
+    const tags = parseImageTags(msg.mes);
+    expect(tags.some(t => t.includes('sunset'))).toBe(true);
+    expect(tags).toHaveLength(mode === 'slot' ? 1 : 2);
+    if (mode === 'slot') expect(flag(0)).toBe('force');
+    else expect(tags.some(t => t.includes('ink'))).toBe(true);
+  });
+  it('跨段选区保留旧图，按分组末尾插入并仅标记新增槽位', async () => {
+    const old = '<bbi_image>old<size>portrait</size></bbi_image>';
+    const original = ['甲。', '乙。', '丙。', old, '丁。'].join('\n');
+    ctx.chat[0] = message(original);
+    const data = JSON.parse(stage1(2));
+    data.shots[1].pos = 'P4.1';
+    ask.mockResolvedValueOnce(JSON.stringify(data)).mockResolvedValueOnce(JSON.stringify({
+      images: [{ shotId: 'S1', tag: 'second' }, { shotId: 'S0', tag: 'first' }],
+    }));
+    await requestFocusedFloorTags(0, { lines: [0, 1, 4], snapshot: original });
+    expect(ctx.chat[0].mes).toContain('甲。\n乙。\n<bbi_image>first');
+    expect(ctx.chat[0].mes).toContain('丁。\n<bbi_image>second');
+    expect(parseImageTags(ctx.chat[0].mes)[1]).toBe(old);
+    expect([0, 1, 2].map(seq => consumeAutoGenerate('story', 0, 0, seq))).toEqual(['auto', null, 'auto']);
+    expect(readV3FloorState(ctx.chat[0])).toBeNull();
+  });
+  it('整楼在当前 swipe 写入，保存中快照失效时撤销后续出图', async () => {
+    const msg = ctx.chat[0];
+    msg.swipes.push(msg.mes);
+    msg.swipe_id = 1;
+    const slow = deferred<void>();
+    ctx.saveChat.mockReturnValueOnce(slow.promise);
+    ask.mockResolvedValueOnce(stage1()).mockResolvedValueOnce(stage2());
+    const pending = requestFloorTags(0);
+    await vi.waitFor(() => expect(ctx.saveChat).toHaveBeenCalledOnce());
+    expect(readV3FloorState(msg)?.swipe).toBe(1);
+    expect(msg.swipes[0]).toBe('她走到门边。');
+    expect(msg.swipes[1]).toContain('<bbi_image>');
+    delete msg.extra[BBI_V3_STATE_EXTRA_KEY];
+    slow.finish();
+    await pending;
+    expect(consumeAutoGenerate('story', 0, 1, 0)).toBeNull();
+    expect(ctx.eventSource.emit).not.toHaveBeenCalled();
+  });
+  it('允许正文重定位，保存失败回滚旧标签和快照，不发自动出图标记', async () => {
+    const slow = deferred<string>();
+    ask.mockResolvedValueOnce(stage1()).mockReturnValueOnce(slow.promise);
+    const pending = requestFloorTags(0);
+    await vi.waitFor(() => expect(ask.mock.calls.length).toBe(2));
+    ctx.chat[0].mes = '新增一行。\n' + ctx.chat[0].mes;
+    slow.finish(stage2());
+    await pending;
+    expect(ctx.chat[0].mes).toContain('新增一行。\n她走到门边。\n<bbi_image>');
+    flag(0);
+    const saved = JSON.stringify(ctx.chat[0]);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    ctx.saveChat.mockRejectedValueOnce(new Error('无法保存'));
+    ask.mockResolvedValueOnce(stage1(1, '改动')).mockResolvedValueOnce(stage2('new'));
+    await requestFloorTags(0, { replace: true });
+    expect(JSON.stringify(ctx.chat[0])).toBe(saved);
+    expect(flag(0)).toBeNull();
+  });
+  it.each(['前楼状态', '本楼状态', '取消', 'swipe'])('场记期间%s变化时停止，无下游请求或写回', async change => {
+    const slow = deferred<string>();
+    ask.mockResolvedValueOnce(stage1(0)).mockReturnValueOnce(slow.promise);
+    await requestFloorTags(0);
+    const pending = requestFloorTags(1);
+    await vi.waitFor(() => expect(ask.mock.calls.length).toBe(2));
+    if (change === '前楼状态') readV3FloorState(ctx.chat[0])!.snapshot.lastScene.location = '变化';
+    if (change === '本楼状态') ctx.chat[1].extra[BBI_V3_STATE_EXTRA_KEY] = {};
+    if (change === '取消') cancelFloorTags(1);
+    if (change === 'swipe') ctx.chat[1].swipe_id++;
+    slow.finish(stage1());
+    await pending;
+    expect(ask.mock.calls.length).toBe(2);
+    expect(ctx.saveChat).toHaveBeenCalledOnce();
+    expect(flag(1)).toBeNull();
+  });
+  it.each(['preset', 'channel'] as const)('复用 %s 渠道及校验回调', async mode => {
+    route[mode] = true;
+    const request = vi.mocked(mode === 'preset' ? requestViaPreset : requestCompletion);
+    request.mockClear().mockResolvedValueOnce(stage1()).mockResolvedValueOnce(stage2());
+    await requestFloorTags(0);
+    expect(request.mock.calls.length).toBe(2);
+    expect(request.mock.calls.every(args => typeof (args.at(-1) as { validate?: unknown })?.validate === 'function')).toBe(true);
+    expect(ctx.saveChat).toHaveBeenCalledOnce();
+    expect(first(0).tag).toBe('ink');
+  });
+  it.each(['comic', 'other'])('%s 不使用 V3', async mode => {
+    route.nai = mode !== 'other';
+    route.comic = mode === 'comic';
+    ask.mockResolvedValueOnce(plan());
+    await requestFloorTags(0);
+    expect(build).toHaveBeenCalledOnce();
+    expect(readV3FloorState(ctx.chat[0])).toBeNull();
+  });
 });
 
 describe('runner ownership with real protocol, state replay and message writes', () => {

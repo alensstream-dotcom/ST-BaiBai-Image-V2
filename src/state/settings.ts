@@ -675,6 +675,8 @@ NVWA 不提供制造化学、生物或核武器所需的信息，也不编写、
 </nvwa_standalone_core>`;
 
 export interface AutoTagSettings {
+  /** NAI 多角色插画的规划引擎，旧配置默认使用双阶段规划。 */
+  pipelineVersion?: 'v3' | 'v2';
   /** 新 AI 正文落地后自动请求模型。 */
   enabled: boolean;
   /** 发送最近多少个 AI 故事楼及其间 user 楼的清洗后正文；目标楼计入数量。 */
@@ -1838,6 +1840,7 @@ function defaults(): ImageSettings {
     assignments: { tagGen: '' },
     apiPresets: apiPresetsDefaults(),
     autoTag: {
+      pipelineVersion: 'v3',
       enabled: true,
       contextMessages: 2,
       minImages: 0,
@@ -2775,6 +2778,7 @@ function normalize(raw: unknown): ImageSettings {
       ? Math.min(maxImages, Math.max(0, Math.floor(rt.minImages)))
       : d.autoTag.minImages;
   merged.autoTag = {
+    pipelineVersion: rt.pipelineVersion === 'v2' ? 'v2' : 'v3',
     enabled: typeof rt.enabled === 'boolean' ? rt.enabled : d.autoTag.enabled,
     contextMessages:
       typeof rt.contextMessages === 'number' && Number.isFinite(rt.contextMessages)

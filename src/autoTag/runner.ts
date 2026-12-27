@@ -31,6 +31,9 @@ import {
   previewFloor,
 } from './frameDecision';
 import { requestCompletion, requestViaMainApi, requestViaPreset } from '@/api/client';
+import { MAX_MISSING_REQUESTS, runV3FloorPipeline, type V3FloorPipelineParams } from '@/v3/pipeline';
+import { BBI_V3_STATE_EXTRA_KEY, makeV3FloorStateExtra, readV3StoreBeforeFloor } from '@/v3/storyStore';
+import type { V3FloorStateExtra } from '@/v3/types';
 import { readBookMemoryBeforeFloor } from '@/autoTag/bookMemory';
 import { relocateProof, captureRunVersion, RunGuard } from '@/autoTag/runGuard';
 import {
@@ -69,6 +72,7 @@ import {
   buildWholeTaskNote,
   focusStripTags,
   groupFocusSegments,
+  groupRangeLabel,
   injectFocusedTags,
   type FocusInjection,
   type FocusSelection,
@@ -90,6 +94,7 @@ import { rebaseImagePositions, type RebaseReport } from '@/autoTag/rebase';
 import { buildSlotTaskNote } from '@/autoTag/slotPlan';
 import {
   BBI_WARDROBE_EXTRA_KEY,
+  type WardrobeFloorDelta,
   formatWardrobeBlock,
   coldReference,
   storyKey,
@@ -284,6 +289,21 @@ function planChangeOps(plan: ImagePlan): PositionedCharOp[] {
     if (op) ops.push({ op, sourceLine: change.sourceLine });
   }
   return ops.sort((left, right) => left.sourceLine - right.sourceLine);
+}
+
+/** V3 的固定外貌仅供旧角色库展示。保留已建首档，允许只有发色等部分字段。 */
+function v3ProfileOps(
+  plan: ImagePlan, before: CharTagEntry[], saved: CharTagAutoOp[], locked: ReadonlySet<string>,
+): CharTagAutoOp[] {
+  const names = new CharIdentityIndex(before);
+  const ops: CharTagAutoOp[] = [];
+  for (const op of [...saved, ...planChangeOps(plan).map(item => item.op)]) {
+    if (op.kind !== 'new' || /[<>\r\n]/.test(op.name) || locked.has(op.name)) continue;
+    if (names.resolve(op.name).kind !== 'unknown') continue;
+    ops.push(op);
+    names.add(op.name);
+  }
+  return ops;
 }
 
 /**
@@ -485,7 +505,9 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         continuityPolicy,
         shotPolicy.mode,
       ]);
-    const versionMatches = captureRunVersion(live, floor, readSeed);
+    const profile = autoTagProfile();
+    const useV3 = !profile.comic && profile.naiCharPrompts && settings.autoTag.pipelineVersion !== 'v2';
+    const versionMatches = captureRunVersion(live, floor, readSeed, useV3);
     const current = (expectedDelta?: string) => {
       if (run.owns() && versionMatches(getContext(), expectedDelta)) return true;
       forget();
@@ -499,23 +521,6 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     const savedOps = saved?.swipe === (swipeId ?? 0) ? saved.ops : [];
     const before = charTagsBeforeFloor(floor);
     const lockedNames = lockedCharTagNames();
-    const profile = autoTagProfile();
-    const firstProfiles = savedOps.filter(op => op.kind === 'new');
-    // 同一 swipe 的整楼重生成只能复用干净的首档。楼末 set 仍须由本轮重新定位。
-    const retained = opts.replace && profile.naiCharPrompts
-      ? guardProfileOps(firstProfiles.map(op => ({ op, sourceLine: 0 })), before, lockedNames)
-      : [];
-    const initial = applyCharTagOps(before, local ? firstProfiles : retained.map(item => item.op), floor, lockedNames, chatAliasBindings());
-    // 局部任务可用本楼首次建档，但不能把不带时点的楼末 set 直接当成早帧外貌。
-    const entriesBefore = local ? omitUntimedChanges(initial, savedOps, lockedNames) : initial;
-    // 纯本地渲染:建档由主请求在同一次输出里完成(changes 的 field="new")
-    const anchors = resolveCharAnchors(entriesBefore, lockedNames);
-    const history = profile.naiCharPrompts && !profile.comic
-      ? wardrobeHistory(live.chat, floor, live.chatMetadata, entriesBefore) : undefined;
-    const qualify = shotsEnabled() && !profile.comic && !opts.legacyRequest;
-    const storyAt = new Map(preparedTarget.segments.map((s) => [s.id, s.text]));
-    const enhanced=continuityPolicy.mode==='enforced'&&!!history;
-    const wardrobeBlock = history ? formatWardrobeBlock(history, preparedTarget.segments,enhanced) : '';
     // 单槽重写:协议强制「恰好 1 张」,并把该槽位当前提示词与其余槽位摘要带给模型
     // (锚住同一个画面、别抢别人的画面)。min/max 要同时覆盖 build 的规则文案与下面的
     // parse 校验,只改一处会自相矛盾。选段同理:恰好每组一张。
@@ -532,6 +537,79 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     const tagGenMode = selection.mode;
     const usePreset = tagGenMode !== 'independent';
     const presetName = selection.presetName;
+    const wiScanPrompts = usePreset
+      ? buildPresetWorldInfoScanPrompts(live, floor, promptOptions.contextMessages)
+      : undefined;
+    const channel = getTagGenChannel();
+    const callLlm: V3FloorPipelineParams['callLlm'] = async (input, source, validate) => {
+      budget.planning++;
+      const options = { signal: controller.signal, source, onHistoryId, validate };
+      if (usePreset) {
+        return requestViaPreset(input, {
+          ...options, presetName, channel: channel ?? undefined, worldInfoScanPrompts: wiScanPrompts,
+        });
+      }
+      return channel ? requestCompletion(channel, input, options) : requestViaMainApi(input, options);
+    };
+    const qualify = !useV3 && shotsEnabled() && !profile.comic && !opts.legacyRequest;
+    const checkCommittedTag = qualify || useV3;
+    const currentBranch = () => checkCommittedTag ? branchKeys(live.chat, floor)[floor] : '';
+    const previousWardrobeDelta = readWardrobeFloorDelta(message);
+    const markSwipeId = swipeId ?? 0;
+    if (useV3) {
+      budget.limit = 2 * (retries + 1) + MAX_MISSING_REQUESTS;
+      const taskHint = slot
+        ? buildSlotTaskNote(rawSource, slot.seq).replace('images 数组', 'shots 数组')
+        : focusGroups?.map((group, i) =>
+            `第 ${i + 1} 组 ${groupRangeLabel(group)}，只选一个镜头，pos 取组内句级锚点。${group.note}`,
+          ).join('\n');
+      const result = await runV3FloorPipeline({
+        floor, swipe: markSwipeId, segments: preparedTarget.segments,
+        storeBefore: readV3StoreBeforeFloor(live.chat, floor),
+        minShots: promptOptions.minImages, maxShots: promptOptions.maxImages,
+        usePreset, jailbreakPrompt: channel || !usePreset
+          ? (promptOptions.prompts?.jailbreak ?? '').trim() || DEFAULT_JAILBREAK_PROMPT : '',
+        bookMemoryText: memory?.text, userNote: local ? undefined : opts.note?.trim(),
+        taskMode: slot ? 'slot' : focusGroups ? 'focus' : 'whole', taskHint,
+        nlOn: profile.nl, lockedSize: profile.lockedSize, protagonistName: live.name1,
+        retries, signal: controller.signal,
+        callLlm: async (...args) => {
+          // 已过期的请求不能再发下一棒或重试，即便渠道忽略了 abort。
+          if (!current()) controller.abort();
+          controller.signal.throwIfAborted();
+          return callLlm(...args);
+        },
+      });
+      if (!current()) return;
+      const { plan, stats, nextStore, worldId } = result;
+      diagnostic('runForFloor:v3', { floor, ...stats });
+      if (stats.missingShotIds.length) {
+        toastr.warning(`补翻后仍缺 ${stats.missingShotIds.length} 帧，已保留成功翻译的画面`, '柏宝绘');
+      }
+      if (focusGroups) plan.images = assignFocusImages(plan.images, focusGroups, false);
+      if (local && !previousWardrobeDelta?.states) {
+        for (const image of plan.images) for (const c of image.characters) c.localOnly = true;
+      }
+      const floorOps = local ? [] : v3ProfileOps(plan, before, savedOps, lockedNames);
+      const state = local ? undefined : makeV3FloorStateExtra(floor, markSwipeId, worldId, nextStore);
+      return await commitPlan(plan, floorOps, { state });
+    }
+
+    const firstProfiles = savedOps.filter(op => op.kind === 'new');
+    // 同一 swipe 的整楼重生成只能复用干净的首档。楼末 set 仍须由本轮重新定位。
+    const retained = opts.replace && profile.naiCharPrompts
+      ? guardProfileOps(firstProfiles.map(op => ({ op, sourceLine: 0 })), before, lockedNames)
+      : [];
+    const initial = applyCharTagOps(before, local ? firstProfiles : retained.map(item => item.op), floor, lockedNames, chatAliasBindings());
+    // 局部任务可用本楼首次建档，但不能把不带时点的楼末 set 直接当成早帧外貌。
+    const entriesBefore = local ? omitUntimedChanges(initial, savedOps, lockedNames) : initial;
+    // 纯本地渲染:建档由主请求在同一次输出里完成(changes 的 field="new")
+    const anchors = resolveCharAnchors(entriesBefore, lockedNames);
+    const history = profile.naiCharPrompts && !profile.comic
+      ? wardrobeHistory(live.chat, floor, live.chatMetadata, entriesBefore) : undefined;
+    const storyAt = new Map(preparedTarget.segments.map((s) => [s.id, s.text]));
+    const enhanced=continuityPolicy.mode==='enforced'&&!!history;
+    const wardrobeBlock = history ? formatWardrobeBlock(history, preparedTarget.segments,enhanced) : '';
     const messages = await buildAutoTagMessages(
       live,
       floor,
@@ -556,10 +634,6 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         last.content +=
           '\n只选现场女性为主体的镜头。无合格画面允许少画或零张。男性可作画外观察者。勿以电话、照片、背景路人充数。';
     }
-    const wiScanPrompts = usePreset
-      ? buildPresetWorldInfoScanPrompts(live, floor, promptOptions.contextMessages)
-      : undefined;
-    const channel = getTagGenChannel();
     // 失败重试:请求异常与「返回无法解析/校验不通过」都视为可重试的异常(后者常见于模型没遵守协议);
     // 中止信号立即收手,不消耗重试。parseImagePlan 对坏输出抛错,「无画面」则是正常返回空数组。
     // 解析/校验放进 validate 回调:不过则请求历史如实记为失败(而非「HTTP 拿到文本」的绿色成功),
@@ -616,32 +690,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           : retries > 0
             ? `自动 tag(第 ${floor} 楼 · 第 ${attempt + 1} 次)`
             : `自动 tag(第 ${floor} 楼)`;
-        budget.planning++;
-        if (usePreset) {
-          await requestViaPreset(messages, {
-            signal: controller.signal,
-            source,
-            onHistoryId,
-            validate,
-            presetName,
-            channel: channel ?? undefined,
-            worldInfoScanPrompts: wiScanPrompts,
-          });
-        } else if (channel) {
-          await requestCompletion(channel, messages, {
-            signal: controller.signal,
-            source,
-            onHistoryId,
-            validate,
-          });
-        } else {
-          await requestViaMainApi(messages, {
-            signal: controller.signal,
-            source,
-            onHistoryId,
-            validate,
-          });
-        }
+        await callLlm(messages, source, validate);
         if (!current()) return;
         plan = parsed.plan;
       } catch (error) {
@@ -1323,8 +1372,6 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       recordAppearance(summary,fix.name,source);
       traceDecision(summary,'profile','projected',plan.images[fix.index].position,fix.index,{actorIndex:fix.actorIndex});
     }
-    const previousDelta = saved;
-    const previousWardrobeDelta = readWardrobeFloorDelta(message);
     if (local && !previousWardrobeDelta?.states) {
       // 旧档/无账本楼的局部图不能反过来成为下一楼的历史穿搭依据。
       for (const image of plan.images) for (const c of image.characters) c.localOnly = true;
@@ -1449,25 +1496,6 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       toastr.warning(`角色「${names}」没有建档，本次画面中缺少其外貌`, '柏宝绘');
     }
 
-    // 单槽重写没给出新提示词:保留原提示词与原图,不替换(空 images 不是错误)。
-    if (slot && !plan.images.length) {
-      toastr.info('模型没有给出新的提示词，本张保持原样', '柏宝绘');
-      return;
-    }
-    // 没有图片、没有角色变化、没有楼末衣着快照、也没有旧楼层增量要清理时,保持原来的无写入早退。
-    if (
-      !plan.images.length &&
-      !floorOps.length &&
-      !previousDelta &&
-      !nextWardrobeDelta &&
-      !previousWardrobeDelta
-    ) {
-      if (opts.manual) toastr.info('模型认为本楼没有值得插图的画面', '柏宝绘');
-      else console.debug(`[柏宝绘] 第 ${floor} 楼无需插图`);
-      return;
-    }
-
-    const markSwipeId = swipeId ?? 0;
     const unsafeToGenerate = (frame: ImagePlan['images'][number]) => {
       if (tape && candidateAt(tape, frame).blocked) return true;
       if (!qualify) return false;
@@ -1486,239 +1514,281 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       traceDecision(summary, 'verify', 'discarded', plan.images[0].position, 0);
       return;
     }
-    let rebaseNote = '';
-    const charDelta: MessageExtraUpdate = {
-      key: BBI_CHAR_EXTRA_KEY,
-      value: makeCharTagFloorDelta(floorOps, swipeId ?? 0),
-    };
-    const wardrobeDelta: MessageExtraUpdate | null =
-      nextWardrobeDelta || previousWardrobeDelta
-        ? { key: BBI_WARDROBE_EXTRA_KEY, value: nextWardrobeDelta ?? undefined }
-        : null;
-    const baseExtraUpdates: MessageExtraUpdate[] = wardrobeDelta
-      ? [charDelta, wardrobeDelta]
-      : [charDelta];
-    // 只容许本次计划产生的账本差异；保存等待期间的人工作废或回退也会阻止自动出图。
-    const expectedDelta = () => local ? undefined : JSON.stringify([
-      charDelta.value, wardrobeDelta ? wardrobeDelta.value : message.extra?.[BBI_WARDROBE_EXTRA_KEY],
-    ]);
-    if (!current()) return;
-    run.saving();
-    let committedDelta: string | undefined;
-    let notified = false;
-    const result = await applyMessageText(
-      floor,
-      currentText => {
-        if (!run.owns()) return null;
-        if (tape && currentText !== rawSource) {
-          const currentSource = opts.replace || slot ? stripImageTags(currentText) : currentText;
-          const remap = relocateProof(
-            preparedTarget.segments,
-            prepareTargetText(currentSource, targetStripTags).segments,
-          );
-          if (!remap) return null;
-          if (nextWardrobeDelta?.continuity) {
-            nextWardrobeDelta.continuity.sourceKey = storyKey(currentSource);
-            for (const obj of nextWardrobeDelta.continuity.objects) obj.p = remap.get(obj.p) ?? obj.p;
-          }
-          if (nextWardrobeDelta?.evidence) {
-            const saved = nextWardrobeDelta.evidence;
-            saved.sourceKey = storyKey(currentSource);
-            for (const row of [...saved.facts, ...saved.props]) row.p = remap.get(row.p) ?? row.p;
-          }
-          for (const row of summary.trace ?? []) {
-            if (row.p) row.p = remap.get(row.p) ?? row.p;
-            if (row.proof) row.proof = row.proof.map((p) => remap.get(p) ?? p);
-          }
-          for (const row of [...summary.lintHints, ...(summary.risks ?? []), ...summary.reasons]) {
-            row.position = remap.get(row.position) ?? row.position;
-            if ('proof' in row) row.proof = remap.get(row.proof) ?? row.proof;
-          }
-          if (summary.cutoff) summary.cutoff = remap.get(summary.cutoff) ?? summary.cutoff;
-        }
-        // 允许第三方改写正文并沿用 rebase，但不覆盖用户另行编辑的旧 tag。
-        if (opts.replace && currentText !== rawSource &&
-          JSON.stringify(parseImageTags(currentText)) !== JSON.stringify(parseImageTags(rawSource))) return null;
-        // 单槽重写:只替换第 seq 条 tag,正文与其它 tag 一字不动,也不需要位置重定位。
-        // 模型返回的 position 在这里刻意不参与——画面钉死在原位,它只负责重写内容。
-        // 开跑时快照的原文对不上 = 期间被用户/别的流程改过,放弃覆盖(同提示词编辑弹窗)。
-        if (slot) {
-          if (parseImageTags(currentText)[slot.seq] !== slotRawTag) return null;
-          return replaceImageTagAt(currentText, slot.seq, serializeImageTag(plan.images[0]));
-        }
-        // 选段:保留旧 tag,在当前正文上增量插入。分析期间正文被改过照样按叙事行重定位
-        // (旧 tag 同样遮掉,口径与开跑时一致)。
-        if (focusGroups) {
-          const rebased = rebaseImagePositions(
-            currentText,
-            preparedTarget.segments,
-            plan.images,
-            targetStripTags,
-          );
-          if (!rebased) return null;
-          const injected = injectFocusedTags(currentText, rebased.images);
-          if (!injected) return null;
-          // 要平移旧槽位时,在途出图认的还是旧 seq,出完会记到别的 tag 头上:让它们先跑完
-          const shifted = injected.seqMap.some((next, seq) => next !== seq);
-          if (shifted && hasActiveGenInSwipe(chatId, floor, markSwipeId)) {
-            focusState.failure =
-              '本楼有图片正在生成，插入新 tag 会打乱它们的序号；等这些图出完再选段生成';
-            return null;
-          }
-          rebaseNote = describeRebase(rebased.report);
-          focusState.injection = injected;
-          return injected.text;
-        }
-        // replace 路径同样以当前正文为基底剔除旧 tag,不能用旧快照
-        const base = opts.replace ? stripImageTags(currentText) : currentText;
-        if (!plan.images.length) return base;
-        // 请求期间用户/别的插件已经贴过 tag:再注入就是重复,交回 build-failed 走放弃分支
-        if (!opts.replace && hasImageTagTrace(currentText)) return null;
-        const rebased = rebaseImagePositions(
-          base,
-          preparedTarget.segments,
-          plan.images,
-          settings.excludes.customStripTags,
-        );
-        if (!rebased) return null;
-        rebaseNote = describeRebase(rebased.report);
-        return injectImageTags(base, rebased.images);
+    await commitPlan(plan, floorOps, {
+      nextWardrobeDelta, requireProof: !!tape, unsafeToGenerate,
+      onSaved: () => {
+        stage('saved', sourceIndices);
+        if (nextWardrobeDelta) safeHistory(() => {
+          summary.wardrobe = wardrobeChanges(history?.entries ?? [], nextWardrobeDelta, source);
+        });
       },
-      chatId,
-      swipeId,
-      message,
-      // 单槽无 extra 写权限，选段只能平移旧图序号。
-      slot
-        ? undefined
-        : focusGroups
-          ? currentMessage => {
-              const updates: MessageExtraUpdate[] = [];
-              const store = readStore(currentMessage);
-              const injection = focusState.injection;
-              if (store && injection) {
-                const next = remapSlotSeqs(store, markSwipeId, injection.seqMap, injection.newSeqs.length);
-                if (next !== store) updates.push({ key: BBI_IMAGE_EXTRA_KEY, value: next });
-              }
-              return updates;
-            }
-          : () => {
-              // Capture values after rebase, before the host gets mutable references.
-              committedDelta = expectedDelta();
-              return baseExtraUpdates;
-            },
-      () => {
-        if (!current(committedDelta)) return false;
-        const committed = parseImageTags(message.mes);
-        const prefixKey = qualify ? branchKeys(live.chat, floor)[floor] : '';
-        const permit = (image: ImagePlan['images'][number], seq: number, mode: 'auto' | 'force') => {
-          const tag = serializeImageTag(image);
-          if (qualify && tag !== committed[seq]) {
-            traceDecision(summary, 'commit', 'stale', image.position, seq);
-            if (summary.projection) summary.projection.blocked++;
-            return;
-          }
-          recordFactDecision(summary, seq, 'permitted');
-          markForAutoGenerate(
-            chatId,
-            floor,
-            markSwipeId,
-            seq,
-            mode,
-            qualify
-              ? activePrompt(
-                  chatId,
-                  floor,
-                  markSwipeId,
-                  seq,
-                  promptHash(tag),
-                  storyKey(message.mes),
-                  prefixKey,
-                )
-              : undefined,
-          );
-        };
-        notified = true;
-        // 仅宿主保存返回且即将触发水合时挂标记。失败或过期任务从未持有标记。
-        if (slot) {
-          if (unsafeToGenerate(plan.images[0])) {
-            if (summary.projection) summary.projection.blocked++;
-            traceDecision(summary, 'verify', 'discarded', plan.images[0].position, 0);
-          } else permit(plan.images[0], slot.seq, 'force');
-        } else if (settings.autoTag.autoGenerate) {
-          const seqs = focusState.injection?.newSeqs ?? plan.images.map((_, seq) => seq);
-          const ordered = [...plan.images].sort((a, b) => a.sourceLine - b.sourceLine);
-          for (const [i, seq] of seqs.entries()) {
-            if (ordered[i] && unsafeToGenerate(ordered[i])) {
-                recordFactDecision(summary, seq, 'blocked');
-              if (summary.projection) summary.projection.blocked++;
-              traceDecision(
-                summary,
-                'verify',
-                'discarded',
-                ordered[i].position,
-                plan.images.indexOf(ordered[i]),
-              );
-              continue;
-            }
-            if (ordered[i]) permit(ordered[i], seq, 'auto');
-          }
-        }
-        return true;
+    });
+
+    // 两个引擎共用一次正文与 extra 提交。局部任务仅允许平移图片槽位。
+    async function commitPlan(
+      plan: ImagePlan, floorOps: CharTagAutoOp[],
+      {
+        state, nextWardrobeDelta, requireProof, unsafeToGenerate = () => false, onSaved,
+      }: {
+        state?: V3FloorStateExtra;
+        nextWardrobeDelta?: WardrobeFloorDelta | null;
+        requireProof?: boolean;
+        unsafeToGenerate?: (frame: ImagePlan['images'][number]) => boolean;
+        onSaved?: () => void;
       },
-    );
-    if (result === 'saved') {
-      if (!notified || !run.owns()) return forget();
-      summary.saved = true;
-      stage('saved', sourceIndices);
-      if (nextWardrobeDelta) safeHistory(() => {
-        summary.wardrobe = wardrobeChanges(history?.entries ?? [], nextWardrobeDelta, source);
-      });
-      if (slot) {
-        if (summary.projection?.blocked) {
-          toastr.warning('已保存提示词。检测到后续动作提前入画，本次暂停出图。', '柏宝绘');
-          return;
-        }
-        toastr.success(`已重写第 ${slot.seq + 1} 张的提示词，正在按新提示词出图`, '柏宝绘');
+    ): Promise<void> {
+      // 单槽重写没给出新提示词:保留原提示词与原图,不替换(空 images 不是错误)。
+      if (slot && !plan.images.length) {
+        toastr.info('模型没有给出新的提示词，本张保持原样', '柏宝绘');
         return;
       }
-      const injection = focusState.injection;
-      if (injection) {
-        // key 口径同 floor/registry.ts(chatId|messageId|swipeId|seq)
-        remapCollapsedSeqs(`${chatId}|${floor}|${markSwipeId}|`, injection.seqMap, injection.newSeqs.length);
+      // 没有图片、没有角色变化、没有楼末衣着快照、也没有旧楼层增量要清理时,保持原来的无写入早退。
+      if (
+        !plan.images.length &&
+        !floorOps.length &&
+        !state &&
+        !saved &&
+        !nextWardrobeDelta &&
+        !previousWardrobeDelta
+      ) {
+        if (opts.manual) toastr.info('模型认为本楼没有值得插图的画面', '柏宝绘');
+        else console.debug(`[柏宝绘] 第 ${floor} 楼无需插图`);
+        return;
       }
-      recomputeCharTags();
-      if (rebaseNote) console.info(`[柏宝绘] 第 ${floor} 楼 tag 位置重定位:${rebaseNote}`);
-      if (focusGroups) {
-        toastr.success(
-          `已为第 ${floor} 楼选中的 ${focusGroups.length} 组段落插入 ${plan.images.length} ${profile.comic ? '页漫画分镜' : '个生图 tag'}`,
-          '柏宝绘',
-        );
-      } else if (plan.images.length) {
-        toastr.success(
-          profile.comic
-            ? `已在第 ${floor} 楼插入 ${plan.images.length} 页漫画分镜`
-            : `已在第 ${floor} 楼插入 ${plan.images.length} 个生图 tag`,
-          '柏宝绘',
-        );
-      } else if (opts.manual) {
-        toastr.info('模型认为本楼没有值得插图的画面', '柏宝绘');
-      } else {
-        console.debug(`[柏宝绘] 第 ${floor} 楼无需插图`);
-      }
-      return;
-    }
-    forget();
-    console.info(`[柏宝绘] 第 ${floor} 楼放弃写入生图 tag：${result}`);
-    // 单槽重写的放弃原因与全量不同:正文其它部分改没改不重要,关键是这一条 tag 被改过
-    if (slot && result === 'build-failed') {
-      toastr.warning('这张图的提示词在生成期间已被改动，本次没有覆盖它', '柏宝绘');
-    } else if (focusGroups && result === 'build-failed') {
-      toastr.warning(
-        focusState.failure || '本楼正文在生成期间被大幅改写，选中的段落已对不上，本次没有写入',
-        '柏宝绘',
+
+      let rebaseNote = '';
+      const charDelta: MessageExtraUpdate = {
+        key: BBI_CHAR_EXTRA_KEY,
+        value: makeCharTagFloorDelta(floorOps, swipeId ?? 0),
+      };
+      const wardrobeDelta: MessageExtraUpdate | null =
+        !useV3 && (nextWardrobeDelta || previousWardrobeDelta)
+          ? { key: BBI_WARDROBE_EXTRA_KEY, value: nextWardrobeDelta ?? undefined }
+          : null;
+      const baseExtraUpdates: MessageExtraUpdate[] = wardrobeDelta
+        ? [charDelta, wardrobeDelta]
+        : [charDelta];
+      if (state) baseExtraUpdates.push({ key: BBI_V3_STATE_EXTRA_KEY, value: state });
+      // 只容许本次计划产生的账本差异；保存等待期间的人工作废或回退也会阻止自动出图。
+      const expectedDelta = () => local ? undefined : JSON.stringify([
+        charDelta.value, wardrobeDelta ? wardrobeDelta.value : message.extra?.[BBI_WARDROBE_EXTRA_KEY],
+        ...(state ? [state] : []),
+      ]);
+      if (!current()) return;
+      run.saving();
+      let committedDelta: string | undefined;
+      let notified = false;
+      const result = await applyMessageText(
+        floor,
+        currentText => {
+          if (!run.owns()) return null;
+          if (requireProof && currentText !== rawSource) {
+            const currentSource = opts.replace || slot ? stripImageTags(currentText) : currentText;
+            const remap = relocateProof(
+              preparedTarget.segments,
+              prepareTargetText(currentSource, targetStripTags).segments,
+            );
+            if (!remap) return null;
+            if (nextWardrobeDelta?.continuity) {
+              nextWardrobeDelta.continuity.sourceKey = storyKey(currentSource);
+              for (const obj of nextWardrobeDelta.continuity.objects) obj.p = remap.get(obj.p) ?? obj.p;
+            }
+            if (nextWardrobeDelta?.evidence) {
+              const saved = nextWardrobeDelta.evidence;
+              saved.sourceKey = storyKey(currentSource);
+              for (const row of [...saved.facts, ...saved.props]) row.p = remap.get(row.p) ?? row.p;
+            }
+            for (const row of summary.trace ?? []) {
+              if (row.p) row.p = remap.get(row.p) ?? row.p;
+              if (row.proof) row.proof = row.proof.map((p) => remap.get(p) ?? p);
+            }
+            for (const row of [...summary.lintHints, ...(summary.risks ?? []), ...summary.reasons]) {
+              row.position = remap.get(row.position) ?? row.position;
+              if ('proof' in row) row.proof = remap.get(row.proof) ?? row.proof;
+            }
+            if (summary.cutoff) summary.cutoff = remap.get(summary.cutoff) ?? summary.cutoff;
+          }
+          // 允许第三方改写正文并沿用 rebase，但不覆盖用户另行编辑的旧 tag。
+          if (opts.replace && currentText !== rawSource &&
+            JSON.stringify(parseImageTags(currentText)) !== JSON.stringify(parseImageTags(rawSource))) return null;
+          // 单槽重写:只替换第 seq 条 tag,正文与其它 tag 一字不动,也不需要位置重定位。
+          // 模型返回的 position 在这里刻意不参与——画面钉死在原位,它只负责重写内容。
+          // 开跑时快照的原文对不上 = 期间被用户/别的流程改过,放弃覆盖(同提示词编辑弹窗)。
+          if (slot) {
+            if (parseImageTags(currentText)[slot.seq] !== slotRawTag) return null;
+            return replaceImageTagAt(currentText, slot.seq, serializeImageTag(plan.images[0]));
+          }
+          // 选段:保留旧 tag,在当前正文上增量插入。分析期间正文被改过照样按叙事行重定位
+          // (旧 tag 同样遮掉,口径与开跑时一致)。
+          if (focusGroups) {
+            const rebased = rebaseImagePositions(
+              currentText,
+              preparedTarget.segments,
+              plan.images,
+              targetStripTags,
+            );
+            if (!rebased) return null;
+            const injected = injectFocusedTags(currentText, rebased.images);
+            if (!injected) return null;
+            // 要平移旧槽位时,在途出图认的还是旧 seq,出完会记到别的 tag 头上:让它们先跑完
+            const shifted = injected.seqMap.some((next, seq) => next !== seq);
+            if (shifted && hasActiveGenInSwipe(chatId, floor, markSwipeId)) {
+              focusState.failure =
+                '本楼有图片正在生成，插入新 tag 会打乱它们的序号；等这些图出完再选段生成';
+              return null;
+            }
+            rebaseNote = describeRebase(rebased.report);
+            focusState.injection = injected;
+            return injected.text;
+          }
+          // replace 路径同样以当前正文为基底剔除旧 tag,不能用旧快照
+          const base = opts.replace ? stripImageTags(currentText) : currentText;
+          if (!plan.images.length) return base;
+          // 请求期间用户/别的插件已经贴过 tag:再注入就是重复,交回 build-failed 走放弃分支
+          if (!opts.replace && hasImageTagTrace(currentText)) return null;
+          const rebased = rebaseImagePositions(
+            base,
+            preparedTarget.segments,
+            plan.images,
+            settings.excludes.customStripTags,
+          );
+          if (!rebased) return null;
+          rebaseNote = describeRebase(rebased.report);
+          return injectImageTags(base, rebased.images);
+        },
+        chatId,
+        swipeId,
+        message,
+        // 单槽无 extra 写权限，选段只能平移旧图序号。
+        slot
+          ? undefined
+          : focusGroups
+            ? currentMessage => {
+                const updates: MessageExtraUpdate[] = [];
+                const store = readStore(currentMessage);
+                const injection = focusState.injection;
+                if (store && injection) {
+                  const next = remapSlotSeqs(store, markSwipeId, injection.seqMap, injection.newSeqs.length);
+                  if (next !== store) updates.push({ key: BBI_IMAGE_EXTRA_KEY, value: next });
+                }
+                return updates;
+              }
+            : () => {
+                // Capture values after rebase, before the host gets mutable references.
+                committedDelta = expectedDelta();
+                return baseExtraUpdates;
+              },
+        () => {
+          if (!current(committedDelta)) return false;
+          const committed = parseImageTags(message.mes);
+          const prefixKey = currentBranch();
+          const permit = (image: ImagePlan['images'][number], seq: number, mode: 'auto' | 'force') => {
+            const tag = serializeImageTag(image);
+            if (checkCommittedTag && tag !== committed[seq]) {
+              traceDecision(summary, 'commit', 'stale', image.position, seq);
+              if (summary.projection) summary.projection.blocked++;
+              return;
+            }
+            recordFactDecision(summary, seq, 'permitted');
+            markForAutoGenerate(
+              chatId,
+              floor,
+              markSwipeId,
+              seq,
+              mode,
+              checkCommittedTag
+                ? activePrompt(
+                    chatId,
+                    floor,
+                    markSwipeId,
+                    seq,
+                    promptHash(tag),
+                    storyKey(message.mes),
+                    prefixKey,
+                  )
+                : undefined,
+            );
+          };
+          notified = true;
+          // 仅宿主保存返回且即将触发水合时挂标记。失败或过期任务从未持有标记。
+          if (slot) {
+            if (unsafeToGenerate(plan.images[0])) {
+              if (summary.projection) summary.projection.blocked++;
+              traceDecision(summary, 'verify', 'discarded', plan.images[0].position, 0);
+            } else permit(plan.images[0], slot.seq, 'force');
+          } else if (settings.autoTag.autoGenerate) {
+            const seqs = focusState.injection?.newSeqs ?? plan.images.map((_, seq) => seq);
+            const ordered = [...plan.images].sort((a, b) => a.sourceLine - b.sourceLine);
+            for (const [i, seq] of seqs.entries()) {
+              if (ordered[i] && unsafeToGenerate(ordered[i])) {
+                  recordFactDecision(summary, seq, 'blocked');
+                if (summary.projection) summary.projection.blocked++;
+                traceDecision(
+                  summary,
+                  'verify',
+                  'discarded',
+                  ordered[i].position,
+                  plan.images.indexOf(ordered[i]),
+                );
+                continue;
+              }
+              if (ordered[i]) permit(ordered[i], seq, 'auto');
+            }
+          }
+          return true;
+        },
       );
-    } else {
-      toastr.warning(ABANDON_REASON[result] ?? '本次没有写入生图 tag', '柏宝绘');
+      if (result === 'saved') {
+        if (!notified || !run.owns()) return forget();
+        summary.saved = true;
+        onSaved?.();
+        if (slot) {
+          if (summary.projection?.blocked) {
+            toastr.warning('已保存提示词。检测到后续动作提前入画，本次暂停出图。', '柏宝绘');
+            return;
+          }
+          toastr.success(`已重写第 ${slot.seq + 1} 张的提示词，正在按新提示词出图`, '柏宝绘');
+          return;
+        }
+        const injection = focusState.injection;
+        if (injection) {
+          // key 口径同 floor/registry.ts(chatId|messageId|swipeId|seq)
+          remapCollapsedSeqs(`${chatId}|${floor}|${markSwipeId}|`, injection.seqMap, injection.newSeqs.length);
+        }
+        recomputeCharTags();
+        if (rebaseNote) console.info(`[柏宝绘] 第 ${floor} 楼 tag 位置重定位:${rebaseNote}`);
+        if (focusGroups) {
+          toastr.success(
+            `已为第 ${floor} 楼选中的 ${focusGroups.length} 组段落插入 ${plan.images.length} ${profile.comic ? '页漫画分镜' : '个生图 tag'}`,
+            '柏宝绘',
+          );
+        } else if (plan.images.length) {
+          toastr.success(
+            profile.comic
+              ? `已在第 ${floor} 楼插入 ${plan.images.length} 页漫画分镜`
+              : `已在第 ${floor} 楼插入 ${plan.images.length} 个生图 tag`,
+            '柏宝绘',
+          );
+        } else if (opts.manual) {
+          toastr.info('模型认为本楼没有值得插图的画面', '柏宝绘');
+        } else {
+          console.debug(`[柏宝绘] 第 ${floor} 楼无需插图`);
+        }
+        return;
+      }
+      forget();
+      console.info(`[柏宝绘] 第 ${floor} 楼放弃写入生图 tag：${result}`);
+      // 单槽重写的放弃原因与全量不同:正文其它部分改没改不重要,关键是这一条 tag 被改过
+      if (slot && result === 'build-failed') {
+        toastr.warning('这张图的提示词在生成期间已被改动，本次没有覆盖它', '柏宝绘');
+      } else if (focusGroups && result === 'build-failed') {
+        toastr.warning(
+          focusState.failure || '本楼正文在生成期间被大幅改写，选中的段落已对不上，本次没有写入',
+          '柏宝绘',
+        );
+      } else {
+        toastr.warning(ABANDON_REASON[result] ?? '本次没有写入生图 tag', '柏宝绘');
+      }
     }
   } catch (error) {
     // 请求失败或被切换聊天取消时允许同一正文在后续重新渲染后重试。

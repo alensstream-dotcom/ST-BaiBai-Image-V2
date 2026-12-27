@@ -84,6 +84,14 @@ const imageDisplaySel = computed<string>({
   set: v => (settings.ui.imageDisplaySize = v as ImageDisplaySize),
 });
 const IMAGE_DISPLAY_OPTIONS = IMAGE_DISPLAY_SIZES.map(o => ({ value: o.value, label: o.label }));
+const PIPELINE_OPTIONS = [
+  { value: 'v3', label: 'v3 解耦双棒（推荐：先场记分镜再译提示词，跨楼更稳）' },
+  { value: 'v2', label: 'v2 经典单棒（旧版兼容）' },
+];
+const pipelineSel = computed<string>({
+  get: () => settings.autoTag.pipelineVersion ?? 'v3',
+  set: v => (settings.autoTag.pipelineVersion = v === 'v2' ? 'v2' : 'v3'),
+});
 
 // 副 API「生成 tag 使用」:空串 = 跟随主 API,其余为渠道 id。
 // 渠道增删改名要实时反映到选项里,故用 computed 而非静态常量。
@@ -761,6 +769,12 @@ async function confirmUpdate() {
       </Collapsible>
 
       <Collapsible title="自动生成 tag" :open="false">
+        <div class="bbi-pipeline-field">
+          <span class="bbi-field-label">规划引擎版本</span>
+          <BbiSelect v-model="pipelineSel" :options="PIPELINE_OPTIONS" aria-label="规划引擎版本" />
+        </div>
+        <p class="bbi-field-hint">仅适用于 NAI 4.5 / V5 多角色插画。漫画与其他后端沿用原有流程。</p>
+
         <label class="bbi-switch-row">
           <span class="bbi-field-label">自动生成 tag</span>
           <input v-model="settings.autoTag.enabled" type="checkbox" class="bbi-checkbox" />
@@ -780,7 +794,7 @@ async function confirmUpdate() {
         <p class="bbi-field-hint">由插件内置自动扫描当前目标楼纯剧情并注入穿搭池与实景光影词条（不扫前楼历史防串场），无需在酒馆导入或挂载世界书，也不污染主对话上下文；更新插件自动同步新版。</p>
 
         <label class="bbi-switch-row">
-          <span class="bbi-field-label">二阶段剧情一致性核验（NAI 4.5）</span>
+          <span class="bbi-field-label">二阶段剧情一致性核验（仅 v2 经典单棒）</span>
           <input v-model="settings.autoTag.groundingVerify" type="checkbox" class="bbi-checkbox" />
         </label>
         <p class="bbi-field-hint">先在本地检查人物、视点、时间、场景和穿搭。低风险画面跳过复核，其余每楼最多追加一次请求，只发送风险最高的同段候选和截至该段的剧情。核验失败时保留原规划。</p>
@@ -1393,6 +1407,19 @@ async function confirmUpdate() {
 }
 .bbi-tag-gen-mode .bbi-field-hint {
   margin: 0;
+}
+
+.bbi-pipeline-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.bbi-pipeline-field :deep(.bbi-select-box) {
+  width: 100%;
+}
+.bbi-pipeline-field :deep(.bbi-select-label) {
+  white-space: normal;
+  text-align: left;
 }
 
 /* 任务指派 */

@@ -3,10 +3,13 @@ import type { TargetSegment } from './clean';
 import type { STContext, STMessage } from '@/st/context';
 import { BBI_CHAR_EXTRA_KEY } from '@/state/charTags';
 import { BBI_WARDROBE_EXTRA_KEY } from '@/autoTag/wardrobe';
+import { BBI_V3_STATE_EXTRA_KEY, findV3StateBeforeFloor } from '@/v3/storyStore';
 
 /** 只比较写词实际读取的键。图片生成进度、第三方 extra 等不应使规划失效。 */
-function deltaVersion(message: STMessage): string {
-  return JSON.stringify([message.extra?.[BBI_CHAR_EXTRA_KEY], message.extra?.[BBI_WARDROBE_EXTRA_KEY]]);
+function deltaVersion(message: STMessage, watchV3 = false): string {
+  const values = [message.extra?.[BBI_CHAR_EXTRA_KEY], message.extra?.[BBI_WARDROBE_EXTRA_KEY]];
+  if (watchV3) values.push(message.extra?.[BBI_V3_STATE_EXTRA_KEY]);
+  return JSON.stringify(values);
 }
 
 function swipe(message: STMessage): number | null {
@@ -14,7 +17,7 @@ function swipe(message: STMessage): number | null {
 }
 
 /** 存字符串引用逐项精确比较，不拼接整本聊天，也不用短哈希裁决写权限。 */
-export function captureRunVersion(context: STContext, floor: number, readSeed: () => string) {
+export function captureRunVersion(context: STContext, floor: number, readSeed: () => string, watchV3 = false) {
   const chatId = context.getCurrentChatId?.();
   const seed = readSeed();
   const prefix = context.chat.slice(0, floor).map(m => ({
@@ -23,7 +26,9 @@ export function captureRunVersion(context: STContext, floor: number, readSeed: (
   }));
   const target = context.chat[floor];
   const targetSwipe = swipe(target);
-  const delta = deltaVersion(target);
+  const delta = deltaVersion(target, watchV3);
+  // V3 是全量快照，只需比较本次读取的最近有效前楼，避免序列化全部历史快照。
+  const previousState = watchV3 && JSON.stringify(findV3StateBeforeFloor(context.chat, floor));
   const identity = { date: target.send_date, name: target.name, user: target.is_user, system: target.is_system, type: target.extra?.type };
   return (live: STContext | null, expectedDelta = delta): boolean => {
     if (!live || live.getCurrentChatId?.() !== chatId) return false;
@@ -32,7 +37,8 @@ export function captureRunVersion(context: STContext, floor: number, readSeed: (
     if (!now || (now !== target && !identity.date) || now.send_date !== identity.date ||
       now.name !== identity.name || now.is_user !== identity.user || now.is_system !== identity.system ||
       now.extra?.type !== identity.type || swipe(now) !== targetSwipe || readSeed() !== seed) return false;
-    if (deltaVersion(now) !== expectedDelta) return false;
+    if (deltaVersion(now, watchV3) !== expectedDelta) return false;
+    if (watchV3 && JSON.stringify(findV3StateBeforeFloor(live.chat, floor)) !== previousState) return false;
     return prefix.every((item, i) => {
       const m = live.chat[i];
       return m === item.message && m.mes === item.text && m.name === item.name &&
