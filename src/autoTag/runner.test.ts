@@ -16,7 +16,7 @@ const { ask, build, config, route } = vi.hoisted(() => ({
   route: { preset: false, channel: false, nai: true, comic: false },
   ask: vi.fn<(input: Array<{ role: string; content: string }>) => Promise<string>>(),
   build: vi.fn(async (..._args: unknown[]) => []),
-  config: { pipelineVersion: 'v2', enabled: true, retryCount: 0, minImages: 0, maxImages: 6, groundingVerify: false,
+  config: { pipelineVersion: 'v2', v3CallMode: 'single', enabled: true, retryCount: 0, minImages: 0, maxImages: 6, groundingVerify: false,
     autoGenerate: true, builtinVisualLibrary: false, prompts: {} },
 }));
 vi.mock('@/api/client', () => ({
@@ -72,6 +72,8 @@ const plan = (color = 'black', shot = 'medium shot', person = 'girl, red hair, b
 const first = (floor: number) => parseImageTagContent(parseImageTags(ctx.chat[floor].mes)[0]);
 const flag = (floor: number) => consumeAutoGenerate('story', floor, 0, 0);
 const reports = () => records.map(r => (r as LlmRecord).diagnostic!);
+const budgets = () => vi.mocked(console.info).mock.calls.map(([s]) => String(s))
+  .filter(line => line.includes('runForFloor:budget ')).map(line => JSON.parse(line.slice(line.indexOf('{'))));
 
 beforeEach(() => {
   resetHistory();
@@ -82,6 +84,7 @@ beforeEach(() => {
   vi.spyOn(console, 'info').mockImplementation(() => {});
   config.groundingVerify = false;
   config.pipelineVersion = 'v2';
+  config.v3CallMode = 'single';
   config.retryCount = 0;
   ask.mockReset();
   build.mockClear();
@@ -97,6 +100,7 @@ afterEach(() => {
 describe('V3 runner 集成', () => {
   beforeEach(() => {
     config.pipelineVersion = 'v3';
+    config.v3CallMode = 'deep';
     config.groundingVerify = true;
   });
   afterEach(() => {
@@ -118,15 +122,17 @@ describe('V3 runner 集成', () => {
   const stage2 = (tag = 'ink', shotId = 'S0') => JSON.stringify({ images: [{
     shotId, tag, characters: [{ name: '林雪', tag: 'girl, black hair' }],
   }] });
-  it('双棒及补翻均记录历史，按句锚点注入并同次保存状态、首档和出图标记', async () => {
+  it('双棒均记录历史，按句锚点注入并同次保存状态、首档和出图标记', async () => {
     ctx.chat[0] = message('林雪拎起书包。她转身。\n\n她推开门。');
-    ask.mockResolvedValueOnce(stage1(2)).mockResolvedValueOnce(stage2('night', 'S1'))
-      .mockResolvedValueOnce(stage2('dawn'));
+    ask.mockResolvedValueOnce(stage1(2)).mockResolvedValueOnce(JSON.stringify({
+      images: [{ shotId: 'S1', tag: 'night' }, { shotId: 'S0', tag: 'dawn' }],
+    }));
     await requestFloorTags(0, { note: '从侧面看' });
     expect(build).not.toHaveBeenCalled();
     expect(records.map(r => (r as LlmRecord).source).reverse()).toEqual([
-      '自动 tag · 场记分镜(第 0 楼)', '自动 tag · 视觉翻译(第 0 楼)', '自动 tag · 缺帧补翻(第 0 楼)',
+      '自动 tag · 场记分镜(第 0 楼)', '自动 tag · 视觉翻译(第 0 楼)',
     ]);
+    expect(budgets()).toMatchObject([{ limit: 2, total: 2 }]);
     expect(ctx.saveChat).toHaveBeenCalledOnce();
     expect(ctx.chat[0].mes).toMatch(/她转身。\n<bbi_image>dawn[\s\S]*她推开门。\n<bbi_image>night/);
     expect(readV3FloorState(ctx.chat[0])).toMatchObject({ version: 3, floor: 0, swipe: 0, worldId: 'W3' });
@@ -134,6 +140,143 @@ describe('V3 runner 集成', () => {
     expect(flag(0)).toBe('auto');
     expect(consumeAutoGenerate('story', 0, 0, 1)).toBe('auto');
   });
+  it('双棒缺帧只保留匹配帧，不触发补翻和核验', async () => {
+    config.retryCount = 5;
+    ctx.chat[0] = message('第一段。\n第二段。');
+    ask.mockResolvedValueOnce(stage1(2)).mockResolvedValueOnce(stage2('night', 'S1'));
+    await requestFloorTags(0);
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(budgets()).toMatchObject([{ limit: 2, total: 2, verification: 0 }]);
+    expect(ctx.chat[0].mes).toContain('第一段。\n第二段。\n<bbi_image>night');
+    expect(toastr.warning).toHaveBeenCalledWith(expect.stringContaining('缺少 1 帧'), '柏宝绘');
+  });
+  it.each(['single', 'deep'])('%s 不沿用旧重试次数，末棒失败不写回', async mode => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    config.v3CallMode = mode;
+    config.retryCount = 5;
+    if (mode === 'deep') ask.mockResolvedValueOnce(stage1());
+    ask.mockResolvedValueOnce('invalid');
+    await requestFloorTags(0);
+    const limit = mode === 'single' ? 1 : 2;
+    expect(ask).toHaveBeenCalledTimes(limit);
+    expect(budgets()).toMatchObject([{ limit, total: limit }]);
+    expect(ctx.saveChat).not.toHaveBeenCalled();
+    expect(readV3FloorState(ctx.chat[0])).toBeNull();
+  });
+  describe('V3 单次分工', () => {
+    beforeEach(() => {
+      config.v3CallMode = 'single';
+      config.retryCount = 5;
+    });
+
+    const frame = (shotId = 'S0', ref = 'C08', scene = 'sunset') => ({
+      shotId, scene: [scene], nl: 'At the gate.', negative: ['blur'],
+      actors: [{ ref, motion: ['waving', 'blonde hair'], nl: 'She waves.' }],
+    });
+    const single = (scene = 'sunset') => JSON.stringify({ ...JSON.parse(stage1()), visual: [frame('S0', 'C08', scene)] });
+
+    it.each(['preset', 'channel'] as const)('%s 渠道只执行单次分工，无其他请求', async mode => {
+      route[mode] = true;
+      const request = vi.mocked(mode === 'preset' ? requestViaPreset : requestCompletion);
+      request.mockClear().mockResolvedValueOnce(single());
+      await requestFloorTags(0);
+      expect(request).toHaveBeenCalledOnce();
+      expect(ask).not.toHaveBeenCalled();
+      expect(request.mock.calls[0].at(-1)).toMatchObject({ validate: expect.any(Function) });
+      expect(budgets()).toMatchObject([{ total: 1, limit: 1 }]);
+      expect(first(0).characters[0].tag).toContain('white shirt');
+    });
+
+    it.each([undefined, 'single', 'unknown'])('策略 %s 发一次请求并写入本楼快照、角色档案与图片', async mode => {
+      if (mode === undefined) {
+        Reflect.deleteProperty(config, 'pipelineVersion');
+        Reflect.deleteProperty(config, 'v3CallMode');
+      } else config.v3CallMode = mode;
+      ask.mockResolvedValueOnce(single());
+      await requestFloorTags(0);
+      expect(build).not.toHaveBeenCalled();
+      expect(ask).toHaveBeenCalledOnce();
+      expect(records).toMatchObject([{ source: '自动 tag · V3单次分工(第 0 楼)' }]);
+      expect(budgets()).toMatchObject([{ planning: 1, verification: 0, total: 1, limit: 1 }]);
+      expect(ctx.saveChat).toHaveBeenCalledOnce();
+      expect(readV3FloorState(ctx.chat[0])).toMatchObject({ floor: 0, worldId: 'W3', swipe: 0 });
+      expect(charTagsBeforeFloor(1)).toMatchObject([{ name: '林雪', fields: { hair: 'black hair' } }]);
+      expect(first(0)).toMatchObject({
+        tag: '1girl, solo, sunset', nl: 'At the gate.', negative: 'blur',
+        characters: [{ name: '林雪', tag: 'girl, black hair, white shirt, waving', nl: 'She waves.' }],
+      });
+      expect(flag(0)).toBe('auto');
+    });
+
+    it('跨楼重映射同一身份，往返两界时分别注入本界发色和具体衣物，不覆盖首档', async () => {
+      ctx.chat.push(message('林雪回到校园。'), message('林雪又站在银松城的城门前。'));
+      ctx.chat[1] = message('林雪在银松城换上斗篷。');
+      const otherWorld = { id: 'W8', name: '银松城', era: 'medieval_fantasy' };
+      const school = { id: 'W3', name: '校园', era: 'modern' };
+      const visit = (world: typeof school, firstVisit = false) => JSON.stringify({
+        world,
+        identityUpdates: [{ id: 'C99', canonical: '林雪',
+          ...(firstVisit && { body: { hair: 'sky blue hair', source: 'explicit' } }) }],
+        events: [{ id: 'e', actors: ['C99'],
+          ...(firstVisit && { wardrobePatch: { C99: { outer: 'green cloak', dress: 'white silk dress' } } }) }],
+        shots: [{ id: 'S0', eventId: 'e', pos: 'P1.1', visible: ['C99'], shotSize: 'upper body' }],
+        visual: [frame('S0', 'C99')],
+      });
+      ask.mockResolvedValueOnce(single()).mockResolvedValueOnce(visit(otherWorld, true))
+        .mockResolvedValueOnce(visit(school)).mockResolvedValueOnce(visit(otherWorld));
+      for (let floor = 0; floor < 4; floor++) await requestFloorTags(floor);
+      expect(ask).toHaveBeenCalledTimes(4);
+      expect(ctx.saveChat).toHaveBeenCalledTimes(4);
+      expect(budgets().every(b => b.total === 1 && b.limit === 1)).toBe(true);
+      expect(ctx.chat.map(m => readV3FloorState(m)?.worldId)).toEqual(['W3', 'W8', 'W3', 'W8']);
+      const blue = 'girl, sky blue hair, green cloak, white silk dress, waving';
+      const black = 'girl, black hair, white shirt, waving';
+      expect(ctx.chat.map((_, floor) => first(floor).characters[0].tag)).toEqual([black, blue, black, blue]);
+      const snapshot = readV3FloorState(ctx.chat[3])!.snapshot;
+      expect(snapshot.identities).toHaveLength(1);
+      expect(snapshot.bodies.map(([id, b]) => [id, b.hair])).toEqual([['C08@W3', 'black hair'], ['C08@W8', 'sky blue hair']]);
+      expect(charTagsBeforeFloor(4)).toMatchObject([{ name: '林雪', fields: { hair: 'black hair' } }]);
+    });
+
+    it.each(['slot', 'focus'])('%s 只写局部图片，局部世界、角色和衣橱不污染主库', async mode => {
+      ask.mockResolvedValueOnce(single('morning'));
+      await requestFloorTags(0);
+      const msg = ctx.chat[0];
+      const before = JSON.stringify(msg.extra);
+      flag(0);
+      const local = JSON.parse(single('night'));
+      local.world = { id: 'W8', name: '港口' };
+      local.identityUpdates[0].canonical = '旅客';
+      local.events[0].wardrobePatch.C08.top = 'navy sweater';
+      ask.mockResolvedValueOnce(JSON.stringify(local));
+      if (mode === 'slot') await requestSlotTag(0, 0);
+      else await requestFocusedFloorTags(0, { lines: [0], notes: { 0: '夜景' }, snapshot: msg.mes });
+      expect(ask).toHaveBeenCalledTimes(2);
+      expect(ctx.saveChat).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify(msg.extra)).toBe(before);
+      expect(charTagsBeforeFloor(1).map(entry => entry.name)).toEqual(['林雪']);
+      const tags = parseImageTags(msg.mes);
+      expect(tags).toHaveLength(mode === 'slot' ? 1 : 2);
+      expect(tags.find(tag => tag.includes('night'))).toContain('navy sweater');
+      expect(tags.find(tag => tag.includes('night'))).toContain('"localOnly":true');
+      expect(tags.some(tag => tag.includes('morning'))).toBe(mode === 'focus');
+    });
+
+    it('末镜截断保留已闭合镜头的实际位置与完整楼末状态，不补发', async () => {
+      ctx.chat[0] = message('林雪回头。\n\n她推开门。');
+      const raw = JSON.stringify({ ...JSON.parse(stage1(2)), sceneEnd: { location: '门外' },
+        visual: [frame('S1'), frame('S0', 'C08', 'missing')] });
+      ask.mockResolvedValueOnce(raw.slice(0, -5));
+      await requestFloorTags(0);
+      expect(ask).toHaveBeenCalledOnce();
+      expect(parseImageTags(ctx.chat[0].mes)).toHaveLength(1);
+      expect(ctx.chat[0].mes).toContain('林雪回头。\n\n她推开门。\n<bbi_image>1girl, solo, sunset');
+      expect(readV3FloorState(ctx.chat[0])?.snapshot.lastScene.location).toBe('门外');
+      expect(toastr.warning).toHaveBeenCalledWith(expect.stringContaining('缺少 1 帧'), '柏宝绘');
+      expect(flag(0)).toBe('auto');
+    });
+  });
+
   it('0 图无角色变化也提交，后楼从刚提交的前楼继承，未配置版本同样走 V3', async () => {
     Reflect.deleteProperty(config, 'pipelineVersion');
     const firstFloor = JSON.stringify({
@@ -238,7 +381,7 @@ describe('V3 runner 集成', () => {
     expect(ctx.saveChat).toHaveBeenCalledOnce();
     expect(flag(1)).toBeNull();
   });
-  it.each(['preset', 'channel'] as const)('复用 %s 渠道及校验回调', async mode => {
+  it.each(['preset', 'channel'] as const)('双棒复用 %s 渠道及校验回调', async mode => {
     route[mode] = true;
     const request = vi.mocked(mode === 'preset' ? requestViaPreset : requestCompletion);
     request.mockClear().mockResolvedValueOnce(stage1()).mockResolvedValueOnce(stage2());
@@ -649,8 +792,6 @@ describe('grounding cutoff, fast path and budget', () => {
     images: [{ position: 'P1', tag, nl, characters: [{ name: '林雪', tag: 'girl, standing' }] }],
     changes: [],
   });
-  const budgets = () => vi.mocked(console.info).mock.calls.map(([s]) => String(s))
-    .filter(line => line.includes('runForFloor:budget ')).map(line => JSON.parse(line.slice(line.indexOf('{'))));
   it('skips an uneventful floor with the feature on, and never calls the verifier when switched off', async () => {
     config.groundingVerify = true;
     ask.mockResolvedValueOnce(ordinary()).mockResolvedValueOnce(ordinary('2boys'));

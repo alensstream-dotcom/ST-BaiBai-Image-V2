@@ -1,5 +1,5 @@
 import type { ChatMsg } from '@/api/client';
-import type { Stage1PromptOptions, Stage2PromptOptions } from './types';
+import type { SingleCallPromptOptions, Stage1PromptOptions, Stage2PromptOptions } from './types';
 
 /**
  * V3 第一棒：纯中文「场记 + 分镜导演」（硬字数红线 <= 3500 字）
@@ -166,5 +166,91 @@ export function buildStage2Messages(options: Stage2PromptOptions): ChatMsg[] {
   }
 
   msgs.push({ role: 'user', content: parts.join('\n\n') });
+  return msgs;
+}
+
+/**
+ * V3 单次分工模式（硬字数红线 <= 3200 字）：
+ * 一次请求内通过严格字段顺序实现两段分工：
+ * 上半场（world -> identityUpdates -> events -> shots）纯中文场记与分镜；
+ * 下半场（visual）只输出每镜英文场景构图与角色动态动作，固定外貌与具体衣橱由本地程序按逐镜快照精准拼入！
+ */
+export const V3_SINGLE_SYSTEM = `你是「长篇小说场记 + NAI 4.5 视觉导演」。
+本次在**单次回复**中按严格顺序完成两段分工，只输出一个纯 JSON 对象（无思考过程与多余解释）：
+- **上半场（world→sceneEnd→identityUpdates→events→shots）**：追踪世界、人物、具体衣着事件与 0.1 秒中文分镜；
+- **下半场（visual）**：与 shots 同序，**只翻英文场景构图 + 角色动态姿势/表情/交互**；角色固定外貌与常驻衣橱由程序按逐镜快照自动拼入，**visual 严禁重复默写发色/瞳色/常驻衣服！**
+
+### 上半场：场记与分镜铁律
+1. **现实与世界隔离**：事件标 timeline："present" 或 "memory"/"dream"/"video"/"hypothetical"；仅 present 更新现实状态与入选分镜。先看记忆首行 \`Worlds:\`，回旧世界**必复用原 world.id**，仅全新背景才新建。
+2. **身份统一 + 防同书撞脸**：全名/简称/错别字必绑同一 charId 并补 aliases。新建或外貌变化才写 identityUpdates：body 一律用**英文简短可见标签**，原文明示标 explicit、未写标 inferred；同世界新建女角色须对照记忆拉开发型轮廓/发色深浅/配饰差异，不建一排雷同深棕长发。
+3. **衣橱具体英文锁定 + 同楼前瞻（0 图楼也推进）**：换装/脱衣/全裸/淋湿/染血必记 event 与 wardrobePatch（patch/replace_all/undress_all；patch 只写变化槽）。**衣橱一律写英文具体颜色+款式**（如 \`light blue fitted mini dress\`、\`cream knit sweater\`），**禁空泛占位词**（禁 casual top/便服）！同楼后文才点明本场穿搭的前镜统一沿用；瞬态动作（掀裙/拉裤）只写进单镜不入衣橱。
+4. **选镜宁缺毋滥 + 机位硬边界**：优先在场女性亲密/NSFW 高光 > 强情绪冲突 > 重要登场，无好画面可少画或空数组 []；避开 NAI 必崩题材（具体汉字锦旗/纸条/手机屏照片/四人抢小物）。**凡观察者用嘴接触对方身体（深吻/舔脚/吸脚趾/吮乳/咬颈）、手部碰脸（摸额头/捏脸）、背后抱、背人/扛肩、正立私处特写、3人及以上群像、纯旁观，必用 third_person**；面对面交互/俯视口交/骑乘/传教士优先 pov（俯视床戏用 cowboy shot/upper body，禁 full body）。每镜绑 1 个 eventId + 句号 pos + 1 句原文 evidence。
+
+### 下半场（visual）：NAI 4.5 动态视觉铁律
+5. **与 shots 100% 一一对应**：每个 shotId 必有且只有一条 visual，按 S1, S2... 原序排列，绝不跳过；actors[].ref 填该镜 visible 中的 charId。
+6. **只写动态，不抄静态**：
+   - \`scene\`（英文短标签数组）：构图视角、时代环境、光影、共享道具（古风/西幻禁现代词；固定人数加 \`-1::extra people, crowd::\`；禁 \`chinese text\`、\`foreground blurred\`；非战斗轻微落红禁 \`bloodstain on bedsheets\`）。
+   - \`actors[].motion\`（英文短标签数组）：仅写本镜姿势、双手落点、朝向、视线、表情、局部衣物动态（如 \`slipped shoulder straps\`）与 \`source#\`/\`target#\`/\`mutual#\`；**勿重复发色/瞳色/常驻衣橱**。
+   - pov 观察者男块极简 \`["head out of frame","pov hands",...]\`；third_person 吻/舔脚/吮乳/摸脸用 \`from side / three-quarter view\` 配男方 \`profile\`；closed eyes 禁视线；非 full body/foot focus 禁鞋袜；\`leg lock\` 不与 \`spread legs\` 同写；按需范例只借机位与动作配方不抄人物衣物。
+   - \`nl\`：1～2 句简洁英文写机位、光影与动作（禁整句套双引号，勿改人物外貌衣色）。
+
+### 输出 JSON 结构（顶层字段须保持此顺序）
+{
+  "world": {"id":"W1","name":"世界名","era":"modern|medieval_fantasy|ancient_wuxia|scifi","dressCode":"时代服饰"},
+  "sceneEnd": {"location":"楼末地点","timeOfDay":"时段","summary":"30字现状"},
+  "identityUpdates": [{"id":"C01","canonical":"规范名","aliases":["简称"],"gender":"girl|boy","body":{"hair":"英文发型发色","eyes":"英文瞳色","body":"英文体型","extra":"饰品","source":"explicit|inferred"}}],
+  "events": [{"id":"E1","pos":"P12.2","world":"W1","timeline":"present","type":"outfit_change|interaction|scene_change|state_change","actors":["C01"],"wardrobePatch":{"C01":{"mode":"patch|replace_all|undress_all","top":"英文具体颜色款式","bottom":"英文具体颜色款式","state":[]}},"summary":"20字事件","evidence":"原文≤40字"}],
+  "shots": [{"id":"S1","eventId":"E1","pos":"P12.2","location":"地点","lighting":"光影","visible":["C01","C02"],"camera":"pov|third_person","shotSize":"close-up|upper body|cowboy shot|medium shot|full body","size":"portrait|landscape","action":"纯中文0.1秒动作与双手落点","evidence":"原文1句"}],
+  "visual": [{"shotId":"S1","scene":["three-quarter view","indoors","warm bedside lamp"],"nl":"1-2句英文画面","actors":[{"ref":"C01","motion":["sitting on left","blush","source#hug"],"nl":""}]}]
+}`;
+
+export function buildSingleCallMessages(options: SingleCallPromptOptions): ChatMsg[] {
+  const msgs: ChatMsg[] = [];
+  if (!options.usePreset && options.jailbreakPrompt?.trim()) {
+    msgs.push({ role: 'system', content: options.jailbreakPrompt.trim() });
+  }
+  msgs.push({ role: 'system', content: V3_SINGLE_SYSTEM });
+
+  const sections: string[] = [];
+  if (options.memoryBlock.trim()) {
+    sections.push(`【历史连续性状态记忆（务必复用已有 world.id 与 charId；已知人物外貌和衣橱将由程序自动拼入最终画面）】\n${options.memoryBlock.trim()}`);
+  } else {
+    sections.push('【历史连续性状态记忆】\n（本局首次分析，请建立初始世界与出场人物档案）');
+  }
+
+  if (options.bookMemoryText?.trim()) {
+    sections.push(`【角色固定外貌补充参考（仅用于锚定外貌，不替代本楼实时事件）】\n${options.bookMemoryText.trim()}`);
+  }
+
+  const shotRange =
+    options.minShots > 0 && options.minShots === options.maxShots
+      ? `请恰好精选 ${options.maxShots} 个镜头`
+      : options.minShots > 0
+        ? `请精选 ${options.minShots}～${options.maxShots} 个镜头`
+        : `最多精选 ${options.maxShots} 个镜头（宁缺毋滥，无合格现场女性画面允许少画或返回空 shots 与空 visual，仍须记录 events 与 sceneEnd）`;
+
+  const constraints = [`镜头数量要求：${shotRange}。`];
+  if (!options.nlOn) {
+    constraints.push('自然语言开关已关闭：每镜 `visual[].nl` 与 `actors[].nl` 均输出空字符串 `""`。');
+  }
+  if (options.lockedSize) {
+    constraints.push(`画幅已锁定为 \`${options.lockedSize}\`：所有镜头的 \`shots[].size\` 必须填 \`"${options.lockedSize}"\`。`);
+  }
+  if (options.taskMode === 'slot' && options.taskHint?.trim()) {
+    constraints.push(`【单槽重写任务】${options.taskHint.trim()}`);
+  } else if (options.taskMode === 'focus' && options.taskHint?.trim()) {
+    constraints.push(`【选段生成任务】${options.taskHint.trim()}`);
+  }
+  if (options.userNote?.trim()) {
+    constraints.push(`【用户本轮额外要求】${options.userNote.trim()}`);
+  }
+  sections.push(constraints.join('\n'));
+
+  if (options.directorExemplarsText?.trim()) {
+    sections.push(options.directorExemplarsText.trim());
+  }
+
+  sections.push(`【本楼待分析正文（已按 段落.句 编号）】\n${options.formattedStory}`);
+  msgs.push({ role: 'user', content: sections.join('\n\n') });
   return msgs;
 }

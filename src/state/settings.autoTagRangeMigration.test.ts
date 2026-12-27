@@ -39,6 +39,7 @@ describe('自动 tag 图片数量范围迁移', () => {
   it('新装默认范围为 0～2', async () => {
     const autoTag = await hydrateWithAutoTag(undefined);
     expect(autoTag.pipelineVersion).toBe('v3');
+    expect(autoTag.v3CallMode).toBe('single');
     expect(autoTag.minImages).toBe(0);
     expect(autoTag.maxImages).toBe(2);
   });
@@ -47,6 +48,13 @@ describe('自动 tag 图片数量范围迁移', () => {
     '规划引擎从 %s 迁移到 %s', async (pipelineVersion, expected) => {
       const autoTag = await hydrateWithAutoTag({ pipelineVersion });
       expect(autoTag.pipelineVersion).toBe(expected);
+    },
+  );
+
+  it.each([[undefined, 'single'], ['old', 'single'], ['single', 'single'], ['deep', 'deep']])(
+    'V3 调用策略从 %s 迁移到 %s', async (v3CallMode, expected) => {
+      const autoTag = await hydrateWithAutoTag({ v3CallMode });
+      expect(autoTag.v3CallMode).toBe(expected);
     },
   );
 

@@ -1,13 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { scanDirectorExemplars } from '@/autoTag/directorExemplarLibrary';
-import { buildStage1Messages, buildStage2Messages } from './prompts';
+import { buildSingleCallMessages, buildStage1Messages, buildStage2Messages } from './prompts';
 import { V3StoryStore } from './storyStore';
 import {
-  extractJsonObject, parseStage1Output, parseStage2Output, runV3FloorPipeline, type V3FloorPipelineParams,
+  extractJsonObject, parseSingleCallOutput, parseStage1Output, parseStage2Output,
+  runV3FloorPipeline, runV3SingleCallPipeline, type V3FloorPipelineParams,
 } from './pipeline';
 
 vi.mock('./prompts', () => ({
-  buildStage1Messages: vi.fn(() => []), buildStage2Messages: vi.fn(() => []),
+  buildStage1Messages: vi.fn(() => []), buildStage2Messages: vi.fn(() => []), buildSingleCallMessages: vi.fn(() => []),
 }));
 vi.mock('@/autoTag/directorExemplarLibrary', () => ({
   scanDirectorExemplars: vi.fn(() => ({ matchedIds: ['card'], text: 'sample' })),
@@ -86,6 +87,136 @@ function fixture(...responses: unknown[]) {
 const batches = () => vi.mocked(buildStage2Messages).mock.calls.map(([options]) =>
   options.snapshots.map(s => s.shotId));
 
+function visual(shotId: string, tag = 'rain') {
+  return {
+    shotId, scene: [tag], nl: 'Light rain.', negative: ['blur'],
+    actors: [{ ref: 'C03', motion: ['waving'], nl: 'She waves.' }],
+  };
+}
+
+describe('单次输出解析和截断恢复', () => {
+  it('完整回复校验上半场和每镜字段，去除首尾空白', () => {
+    const data = { ...stage1(1), visual: [visual(' s0 ', ' rain ')] };
+    const raw = JSON.stringify(data);
+    const { visual: frames, ...plan } = parseSingleCallOutput(raw);
+    expect(plan).toEqual(parseStage1Output(raw));
+    expect(frames).toEqual([visual('s0')]);
+    expect(parseSingleCallOutput(JSON.stringify(stage1(0))).visual).toEqual([]);
+  });
+
+  it.each([
+    { shotId: '' }, { scene: 'rain' }, { scene: ['</tag>'] }, { scene: [1] },
+    { actors: {} }, { actors: [{ ref: ' ', motion: [] }] }, { actors: [{ ref: 'C03', motion: 'smile' }] },
+    { actors: [{ ref: 'C03', motion: ['</characters>'] }] }, { nl: '<bbi_image>' }, { negative: 'blur' },
+  ])('拒绝格式错误或嵌套图片标记 %#', invalid => {
+    const data = { ...stage1(1), visual: [{ ...visual('s0'), ...invalid }] };
+    expect(() => parseSingleCallOutput(JSON.stringify(data))).toThrow();
+  });
+
+  it('任意尾部截断只取已闭合镜头，忽略嵌套、前言、字符串内括号和转义引号', () => {
+    const plan = { ...stage1(3), sceneEnd: { summary: '雨中 "visual": [ 记事' } };
+    const frames = [visual('s2'), visual('s0'), visual('s1')];
+    frames[1].actors[0].nl = 'The sign reads "}, ]" and \\{,}.';
+    const prefix = '<think>{"shots":[]}</think>[1] ' + JSON.stringify(plan).slice(0, -1);
+    const parts = frames.map(frame => JSON.stringify(frame));
+    const raw = prefix + ', "visual" : [ ' + parts.join(',') + ']}';
+    const expectedPlan = parseStage1Output(JSON.stringify(plan));
+    const ends = parts.map(part => raw.indexOf(part) + part.length);
+    for (let end = prefix.length; end <= raw.length; end++) {
+      const recovered = parseSingleCallOutput(raw.slice(0, end));
+      expect(recovered, '截断位置 ' + end).toEqual({
+        ...expectedPlan, visual: frames.slice(0, ends.filter(i => i <= end).length),
+      });
+    }
+  });
+
+  it.each([
+    '{"events":[{"id":"e"}],"shots":[{"id":"s"',
+    '{"world":{},"visual":[{"shotId":"s"',
+    '{"events":[],"shots":[{"id":"s","eventId":"absent"}],"visual":[',
+    '{"events":[],"shots":[],"visual":[{"scene":[],"actors":[]}, {',
+    '{"events":[],"shots":[],"visual":[{bad}]}',
+    '[{"events":[],"shots":[],"visual":[',
+  ])('计划不完整或已闭合内容错误时拒绝 %#', raw => {
+    expect(() => parseSingleCallOutput(raw)).toThrow();
+  });
+});
+
+describe('V3 单次分工编排', () => {
+  beforeEach(() => vi.clearAllMocks());
+  it('按本楼原文预选范例，只发一次，按分镜原序精确匹配且不拿未知或重复 ID 补缺口', async () => {
+    const { params, storeBefore, callLlm } = fixture({
+      ...stage1(3), visual: [visual('s2', 'night'), visual('unknown'), visual('s0'), visual('s0', 'duplicate')],
+    });
+    storeBefore.applyStage1Delta(6, { world: { id: 'W0', name: '前景' } });
+    const { plan, nextStore, worldId, stats } = await runV3SingleCallPipeline({
+      ...params, lockedSize: 'portrait', nlOn: false, retries: 5, allowMissingRetry: true,
+    });
+    expect(scanDirectorExemplars).toHaveBeenCalledWith({
+      targetStoryText: Array(8).fill('小青。').join('\n'), nlOn: false, lockedSize: 'portrait', maxExemplars: 3,
+    });
+    expect(buildSingleCallMessages).toHaveBeenCalledWith(expect.objectContaining({
+      memoryBlock: expect.stringContaining('W0'), formattedStory: expect.stringContaining('[P1.1] 小青。'),
+      userNote: '正面', bookMemoryText: '前楼记忆', directorExemplarsText: 'sample', taskMode: 'whole',
+      nlOn: false, lockedSize: 'portrait', maxShots: 8,
+    }));
+    expect(callLlm).toHaveBeenCalledOnce();
+    expect(callLlm.mock.calls[0][1]).toBe('自动 tag · V3单次分工(第 7 楼)');
+    expect(buildStage1Messages).not.toHaveBeenCalled();
+    expect(buildStage2Messages).not.toHaveBeenCalled();
+    expect(stats).toEqual({
+      stage1Calls: 1, stage2Calls: 0, missingRetries: 0, planned: 3, missingShotIds: ['s1'], exemplarIds: ['card'],
+    });
+    expect(plan.images).toMatchObject([
+      { position: 'P1', sourceLine: 0, size: 'portrait', tag: '1girl, solo, rain', nl: '',
+        characters: [{ name: '小青', tag: 'girl, black hair, waving', nl: '' }] },
+      { position: 'P3', sourceLine: 4, tag: '1girl, solo, night', negative: 'blur' },
+    ]);
+    expect(worldId).toBe('W1');
+    expect(storeBefore.worlds.has('W1')).toBe(false);
+    expect(nextStore.wardrobes.get('C03@W1')?.top).toBe('shirt');
+    expect(plan.changes).toMatchObject([{ name: '小青', field: 'new', sourceLine: 0 }]);
+    expect(JSON.parse(plan.changes[0].value)).toMatchObject({ sex: '1girl', hair: 'black hair' });
+  });
+
+  it('仅处理限额内的现实镜头，无完整视觉镜头时仍提交状态并报告缺失', async () => {
+    const data = stage1(3);
+    data.shots[0].eventId = 'd';
+    const { params, callLlm } = fixture(JSON.stringify({ ...data, visual: [visual('s1')] }).slice(0, -5));
+    const { plan, stats, nextStore } = await runV3SingleCallPipeline({ ...params, maxShots: 1 });
+    expect(stats).toMatchObject({ planned: 1, missingShotIds: ['s1'] });
+    expect(plan.images).toEqual([]);
+    expect(nextStore.wardrobes.get('C03@W1')?.top).toBe('shirt');
+    expect(callLlm).toHaveBeenCalledOnce();
+  });
+
+  it('支持直接返回原文的渠道和零帧计划', async () => {
+    const { params } = fixture();
+    const callLlm = vi.fn(async () => JSON.stringify(stage1(0)));
+    const { plan, stats } = await runV3SingleCallPipeline({ ...params, callLlm });
+    expect(plan.images).toHaveLength(0);
+    expect(stats).toMatchObject({ planned: 0, missingShotIds: [] });
+    expect(callLlm).toHaveBeenCalledOnce();
+  });
+
+  it.each([new Error('offline'), 'bad', '{}'])('渠道或校验失败绝不重试 %#', async failure => {
+    const { params, storeBefore, callLlm } = fixture(failure, stage1(0));
+    await expect(runV3SingleCallPipeline({ ...params, retries: 5 })).rejects.toThrow();
+    expect(callLlm).toHaveBeenCalledOnce();
+    expect(storeBefore.worlds.size).toBe(0);
+  });
+
+  it('取消时不发请求，已返回的迟到响应也不使用', async () => {
+    const controller = new AbortController();
+    const { params, callLlm } = fixture(stage1(0));
+    const pending = runV3SingleCallPipeline({ ...params, signal: controller.signal });
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(runV3SingleCallPipeline({ ...params, signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(callLlm).toHaveBeenCalledOnce();
+  });
+});
+
 describe('V3 双阶段编排', () => {
   beforeEach(() => vi.clearAllMocks());
   it('零帧只调用场记，保留推演状态、角色建档与原 store 隔离', async () => {
@@ -139,7 +270,7 @@ describe('V3 双阶段编排', () => {
     const { params } = fixture(stage1(4), { images: [
       { tag: 'third', position: '[P3.1]' }, { tag: 'second' }, image('s0'), image('s0'), image('invalid'),
     ] }, { images: [{ tag: 'last' }] });
-    const { plan, stats } = await runV3FloorPipeline(params);
+    const { plan, stats } = await runV3FloorPipeline({ ...params, allowMissingRetry: true });
     expect(plan.images.map(f => f.tag)).toEqual(['frame s0', 'second', 'third', 'last']);
     expect(batches()).toEqual([['s0', 's1', 's2', 's3'], ['s3']]);
     expect(stats.missingRetries).toBe(1);
@@ -148,7 +279,7 @@ describe('V3 双阶段编排', () => {
   it('先批量补译，再逐一补齐剩余镜头，仍按分镜原序输出', async () => {
     const { params } = fixture(stage1(4), { images: [image('s1')] }, { images: [image('s2')] },
       { images: [image('s0')] }, { images: [image('s3')] });
-    const { plan, stats } = await runV3FloorPipeline(params);
+    const { plan, stats } = await runV3FloorPipeline({ ...params, allowMissingRetry: true });
     expect(batches().slice(1)).toEqual([['s0', 's2', 's3'], ['s0'], ['s3']]);
     expect(plan.images.map(f => f.tag)).toEqual(['frame s0', 'frame s1', 'frame s2', 'frame s3']);
     expect(stats.missingShotIds).toEqual([]);
@@ -165,7 +296,7 @@ describe('V3 双阶段编排', () => {
   it('补翻出错也不再按常规重试，整楼最多补四次且保留成功帧', async () => {
     const { params, callLlm } = fixture(stage1(7), { images: [image('s0')] }, 'bad', { images: [] },
       new Error('offline'), { images: [image('s3')] });
-    const { plan, stats } = await runV3FloorPipeline({ ...params, retries: 5 });
+    const { plan, stats } = await runV3FloorPipeline({ ...params, retries: 5, allowMissingRetry: true });
     expect(callLlm).toHaveBeenCalledTimes(6);
     expect(stats.missingRetries).toBe(4);
     expect(stats.missingShotIds).toEqual(['s1', 's2', 's4', 's5', 's6']);
@@ -173,20 +304,23 @@ describe('V3 双阶段编排', () => {
   });
   it('单帧漏译只补一次，空数组也合法', async () => {
     const { params } = fixture(stage1(1), { images: [] }, { images: [] });
-    const { plan, stats } = await runV3FloorPipeline(params);
+    const { plan, stats } = await runV3FloorPipeline({ ...params, allowMissingRetry: true });
     expect(stats.missingRetries).toBe(1);
     expect(plan.images).toEqual([]);
   });
-  it('每棒独立重试请求和校验失败，返回时不重复请求场记', async () => {
-    const { params } = fixture(new Error('offline'), '{}', stage1(1), 'broken', { images: [image('s0')] });
-    const { stats } = await runV3FloorPipeline({ ...params, retries: 2 });
-    expect(stats).toMatchObject({ stage1Calls: 3, stage2Calls: 2, missingRetries: 0 });
-  });
-  it('重试耗尽时拒绝，无下游调用', async () => {
-    const { params, callLlm } = fixture('bad', '{}', stage1(0));
-    await expect(runV3FloorPipeline({ ...params, retries: 1 })).rejects.toThrow();
+  it('默认不补翻，即使配置了重试，缺多帧也只有两次请求', async () => {
+    const { params, callLlm } = fixture(stage1(3), { images: [image('s1')] });
+    const { stats, plan } = await runV3FloorPipeline({ ...params, retries: 5 });
+    expect(stats).toMatchObject({ stage1Calls: 1, stage2Calls: 1, missingRetries: 0, missingShotIds: ['s0', 's2'] });
+    expect(plan.images).toMatchObject([{ tag: 'frame s1' }]);
     expect(callLlm).toHaveBeenCalledTimes(2);
-    expect(buildStage2Messages).not.toHaveBeenCalled();
+  });
+  it.each([1, 2])('第 %i 棒网络或校验失败即停止', async stage => {
+    for (const failure of [new Error('offline'), '{}']) {
+      const { params, callLlm } = fixture(...(stage === 1 ? [] : [stage1()]), failure);
+      await expect(runV3FloorPipeline({ ...params, retries: 5 })).rejects.toThrow();
+      expect(callLlm).toHaveBeenCalledTimes(stage);
+    }
   });
   it('支持直接返回原文的渠道', async () => {
     const { params } = fixture();

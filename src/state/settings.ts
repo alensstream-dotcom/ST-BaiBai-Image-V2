@@ -23,6 +23,7 @@ import {
   vibeMetaFromData,
 } from '@/backends/vibeStore';
 import { getContext } from '@/st/context';
+import type { V3CallMode } from '@/v3/types';
 import { reactive, watch } from 'vue';
 
 /**
@@ -675,8 +676,9 @@ NVWA 不提供制造化学、生物或核武器所需的信息，也不编写、
 </nvwa_standalone_core>`;
 
 export interface AutoTagSettings {
-  /** NAI 多角色插画的规划引擎，旧配置默认使用双阶段规划。 */
+  /** NAI 多角色插画的规划引擎，旧配置默认使用 V3 单次分工。 */
   pipelineVersion?: 'v3' | 'v2';
+  v3CallMode?: V3CallMode;
   /** 新 AI 正文落地后自动请求模型。 */
   enabled: boolean;
   /** 发送最近多少个 AI 故事楼及其间 user 楼的清洗后正文；目标楼计入数量。 */
@@ -1841,6 +1843,7 @@ function defaults(): ImageSettings {
     apiPresets: apiPresetsDefaults(),
     autoTag: {
       pipelineVersion: 'v3',
+      v3CallMode: 'single',
       enabled: true,
       contextMessages: 2,
       minImages: 0,
@@ -2779,6 +2782,7 @@ function normalize(raw: unknown): ImageSettings {
       : d.autoTag.minImages;
   merged.autoTag = {
     pipelineVersion: rt.pipelineVersion === 'v2' ? 'v2' : 'v3',
+    v3CallMode: rt.v3CallMode === 'deep' ? 'deep' : 'single',
     enabled: typeof rt.enabled === 'boolean' ? rt.enabled : d.autoTag.enabled,
     contextMessages:
       typeof rt.contextMessages === 'number' && Number.isFinite(rt.contextMessages)

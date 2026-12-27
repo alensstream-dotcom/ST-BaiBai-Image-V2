@@ -87,9 +87,10 @@ describe('世界与人物归并', () => {
   });
   it('角色 ID 冲突时重定向，避开预留 ID，译名、简称与全名可复用', () => {
     const store = setup();
-    store.applyStage1Delta(2, { identityUpdates: [
+    const { resolveRef } = store.applyStage1Delta(2, { identityUpdates: [
       { id: 'C01', canonical: '艾米·李', aliases: ['艾美'] }, { id: 'C02', canonical: '林夕' },
     ], events: [{ id: 'e', wardrobePatch: { C01: { top: '大衣' } } }] });
+    expect(['C01', '艾米·李', '艾美', '飞雪', '未知'].map(resolveRef)).toEqual(['C03', 'C03', 'C03', 'C01', '未知']);
     expect(store.identities.get('C03')?.canonical).toBe('艾米·李');
     expect(store.wardrobes.get('C03@W4')?.top).toBe('大衣');
     expect(store.wardrobes.get('C01@W4')?.top).toBe('衬衣');

@@ -12,6 +12,8 @@ export type WardrobePatchMode = 'replace_all' | 'patch' | 'undress_all';
 
 export type CameraKind = 'pov' | 'third_person';
 
+export type V3CallMode = 'single' | 'deep';
+
 export interface WorldRecord {
   id: string;
   name: string;
@@ -252,4 +254,35 @@ export interface Stage2PromptOptions {
   nlOn: boolean;
   lockedSize: Orientation | null;
   isRetryMissing?: boolean;
+}
+
+export interface SingleVisualActor {
+  /** 角色引用 ID（如 C01）或规范名 */
+  ref: string;
+  /** 仅写本镜动态姿势、视线、表情、手部与交互（如 source#/target#/mutual#），勿重复固定发色与常驻衣橱 */
+  motion: string[];
+  /** 可选简短英文动作状态句 */
+  nl?: string;
+}
+
+export interface SingleVisualShot {
+  shotId: string;
+  /** 本镜共享构图、机位、环境、光影与道具标签 */
+  scene: string[];
+  /** 1~2 句简洁英文整体画面描述（受 nlOn 开关控制） */
+  nl?: string;
+  /** 可选局部负面词 */
+  negative?: string[];
+  /** 与该镜 visible 角色一一对应的动态表现 */
+  actors: SingleVisualActor[];
+}
+
+export interface SingleCallOutput extends Stage1Output {
+  visual?: SingleVisualShot[];
+}
+
+export interface SingleCallPromptOptions extends Stage1PromptOptions {
+  directorExemplarsText?: string;
+  nlOn: boolean;
+  lockedSize: Orientation | null;
 }

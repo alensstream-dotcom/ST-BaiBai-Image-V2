@@ -7,7 +7,7 @@ import type {
 
 export const BBI_V3_STATE_EXTRA_KEY = 'bbi_v3_state';
 
-const SLOTS = ['outer', 'dress', 'top', 'bottom', 'legwear', 'footwear', 'innerwear', 'accessory'] as const;
+export const SLOTS = ['outer', 'dress', 'top', 'bottom', 'legwear', 'footwear', 'innerwear', 'accessory'] as const;
 const LOOK = ['hair', 'eyes', 'body', 'extra'] as const;
 const SCENE = ['location', 'timeOfDay', 'summary'] as const;
 const trim = (s?: string) => s?.trim() ?? '';
@@ -483,7 +483,7 @@ export class V3StoryStore {
       for (const key of SCENE) if (trim(sceneEnd[key])) scene[key] = trim(sceneEnd[key]);
       this.lastScene = scene;
     }
-    return { worldId: this.lastScene.worldId, shotSnapshots, bodyUpdates };
+    return { worldId: this.lastScene.worldId, shotSnapshots, bodyUpdates, resolveRef: resolve };
   }
 }
 

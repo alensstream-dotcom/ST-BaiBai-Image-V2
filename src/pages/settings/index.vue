@@ -85,12 +85,20 @@ const imageDisplaySel = computed<string>({
 });
 const IMAGE_DISPLAY_OPTIONS = IMAGE_DISPLAY_SIZES.map(o => ({ value: o.value, label: o.label }));
 const PIPELINE_OPTIONS = [
-  { value: 'v3', label: 'v3 解耦双棒（推荐：先场记分镜再译提示词，跨楼更稳）' },
+  { value: 'v3', label: 'V3 分镜与角色状态管理（推荐）' },
   { value: 'v2', label: 'v2 经典单棒（旧版兼容）' },
 ];
 const pipelineSel = computed<string>({
   get: () => settings.autoTag.pipelineVersion ?? 'v3',
   set: v => (settings.autoTag.pipelineVersion = v === 'v2' ? 'v2' : 'v3'),
+});
+const V3_CALL_OPTIONS = [
+  { value: 'single', label: '单次分工（推荐 · 严格 1 次/楼，按次计费最省）' },
+  { value: 'deep', label: '双棒深度（至多 2 次/楼，超复杂剧情可选）' },
+];
+const v3CallModeSel = computed<string>({
+  get: () => settings.autoTag.v3CallMode ?? 'single',
+  set: v => (settings.autoTag.v3CallMode = v === 'deep' ? 'deep' : 'single'),
 });
 
 // 副 API「生成 tag 使用」:空串 = 跟随主 API,其余为渠道 id。
@@ -773,6 +781,10 @@ async function confirmUpdate() {
           <span class="bbi-field-label">规划引擎版本</span>
           <BbiSelect v-model="pipelineSel" :options="PIPELINE_OPTIONS" aria-label="规划引擎版本" />
         </div>
+        <div v-if="settings.autoTag.pipelineVersion !== 'v2'" class="bbi-pipeline-field">
+          <span class="bbi-field-label">V3 调用策略</span>
+          <BbiSelect v-model="v3CallModeSel" :options="V3_CALL_OPTIONS" aria-label="V3 调用策略" />
+        </div>
         <p class="bbi-field-hint">仅适用于 NAI 4.5 / V5 多角色插画。漫画与其他后端沿用原有流程。</p>
 
         <label class="bbi-switch-row">
@@ -850,7 +862,7 @@ async function confirmUpdate() {
             @change="normalizeAutoTagNumbers"
           />
         </label>
-        <p class="bbi-field-hint">副 API 请求失败或返回无法解析时自动重试；0 = 不重试，最多 5 次。</p>
+        <p class="bbi-field-hint">V2、漫画与其他后端失败时最多重试 5 次，设为 0 可关闭。V3 不自动重试或补翻。</p>
       </Collapsible>
 
       <!-- 排除角色:名单与柏宝书共享(见 state/settings.ts 的共享存储),任一端改动自动同步 -->

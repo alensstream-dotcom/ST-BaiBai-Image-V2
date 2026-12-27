@@ -31,9 +31,9 @@ import {
   previewFloor,
 } from './frameDecision';
 import { requestCompletion, requestViaMainApi, requestViaPreset } from '@/api/client';
-import { MAX_MISSING_REQUESTS, runV3FloorPipeline, type V3FloorPipelineParams } from '@/v3/pipeline';
+import { runV3FloorPipeline, runV3SingleCallPipeline, type V3FloorPipelineParams } from '@/v3/pipeline';
 import { BBI_V3_STATE_EXTRA_KEY, makeV3FloorStateExtra, readV3StoreBeforeFloor } from '@/v3/storyStore';
-import type { V3FloorStateExtra } from '@/v3/types';
+import type { V3CallMode, V3FloorStateExtra } from '@/v3/types';
 import { readBookMemoryBeforeFloor } from '@/autoTag/bookMemory';
 import { relocateProof, captureRunVersion, RunGuard } from '@/autoTag/runGuard';
 import {
@@ -474,7 +474,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
 
   const run = runs.claim(chatId, floor);
   const { controller } = run;
-  // 与设置页相同的 0–5 次重试，核验不重试，所有截止点共用一个核验名额。
+  // V2 允许 0–5 次重试，核验不重试，所有截止点共用一个核验名额。
   const retries = Math.min(5, Math.max(0, Math.floor(Number(settings.autoTag.retryCount) || 0)));
   const started=Date.now();
   const summary = createDiagnostic(floor, slot ? 'slot' : focusGroups ? 'focus'
@@ -557,13 +557,14 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     const previousWardrobeDelta = readWardrobeFloorDelta(message);
     const markSwipeId = swipeId ?? 0;
     if (useV3) {
-      budget.limit = 2 * (retries + 1) + MAX_MISSING_REQUESTS;
+      const callMode: V3CallMode = settings.autoTag.v3CallMode === 'deep' ? 'deep' : 'single';
+      budget.limit = callMode === 'single' ? 1 : 2;
       const taskHint = slot
         ? buildSlotTaskNote(rawSource, slot.seq).replace('images 数组', 'shots 数组')
         : focusGroups?.map((group, i) =>
             `第 ${i + 1} 组 ${groupRangeLabel(group)}，只选一个镜头，pos 取组内句级锚点。${group.note}`,
           ).join('\n');
-      const result = await runV3FloorPipeline({
+      const params: V3FloorPipelineParams = {
         floor, swipe: markSwipeId, segments: preparedTarget.segments,
         storeBefore: readV3StoreBeforeFloor(live.chat, floor),
         minShots: promptOptions.minImages, maxShots: promptOptions.maxImages,
@@ -572,19 +573,23 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         bookMemoryText: memory?.text, userNote: local ? undefined : opts.note?.trim(),
         taskMode: slot ? 'slot' : focusGroups ? 'focus' : 'whole', taskHint,
         nlOn: profile.nl, lockedSize: profile.lockedSize, protagonistName: live.name1,
-        retries, signal: controller.signal,
+        signal: controller.signal,
         callLlm: async (...args) => {
-          // 已过期的请求不能再发下一棒或重试，即便渠道忽略了 abort。
+          // 即便渠道忽略了 abort，也不能再发下一棒或突破本楼的请求上限。
           if (!current()) controller.abort();
           controller.signal.throwIfAborted();
+          if (budget.planning >= budget.limit) throw new Error('V3 已达到本楼请求上限');
           return callLlm(...args);
         },
-      });
+      };
+      const result = callMode === 'single'
+        ? await runV3SingleCallPipeline(params)
+        : await runV3FloorPipeline({ ...params, allowMissingRetry: false });
       if (!current()) return;
       const { plan, stats, nextStore, worldId } = result;
-      diagnostic('runForFloor:v3', { floor, ...stats });
+      diagnostic('runForFloor:v3', { floor, callMode, ...stats });
       if (stats.missingShotIds.length) {
-        toastr.warning(`补翻后仍缺 ${stats.missingShotIds.length} 帧，已保留成功翻译的画面`, '柏宝绘');
+        toastr.warning(`本楼缺少 ${stats.missingShotIds.length} 帧，已保留 ${plan.images.length} 帧，未追加请求`, '柏宝绘');
       }
       if (focusGroups) plan.images = assignFocusImages(plan.images, focusGroups, false);
       if (local && !previousWardrobeDelta?.states) {

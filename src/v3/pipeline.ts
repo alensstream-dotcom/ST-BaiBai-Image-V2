@@ -4,12 +4,14 @@ import { scanDirectorExemplars } from '@/autoTag/directorExemplarLibrary';
 import { lintAndFixFrame, type CharChange, type ImageInsertion, type ImagePlan } from '@/autoTag/protocol';
 import { normalizeOrientation, type Orientation } from '@/backends/size';
 import { FORBIDDEN_SUBTAG } from '@/st/imageTagRegex';
-import { buildStage1Messages, buildStage2Messages } from './prompts';
+import { composeFrameFromSnapshot } from './composer';
+import { buildSingleCallMessages, buildStage1Messages, buildStage2Messages } from './prompts';
 import { buildV3SegmentedStory, normalizeV3Anchor, resolveAnchor } from './segmenter';
-import { buildStage2Payload, groupShots, type V3StoryStore } from './storyStore';
+import { buildStage2Payload, groupShots, SLOTS, type V3StoryStore } from './storyStore';
 import type {
-  BodyPatchInput, IdentityUpdateInput, ShotSnapshot, Stage1EventInput, Stage1Output, Stage1PromptOptions,
-  Stage1ShotInput, Stage2ImageOutput, Stage2Output, WardrobePatchInput,
+  BodyPatchInput, IdentityUpdateInput, ShotSnapshot, SingleCallOutput, SingleVisualShot,
+  Stage1EventInput, Stage1Output, Stage1PromptOptions,
+  Stage1ShotInput, Stage2ImageOutput, Stage2Output, V3SegmentedStory, WardrobePatchInput,
 } from './types';
 
 type Row = Record<string, unknown>;
@@ -19,9 +21,12 @@ function object(value: unknown, key: string): Row {
 }
 
 // 整段字符串作为一个 token 跳过，避免误删引号内的 ",}" 或把台词里的大括号当作边界。
-export function extractJsonObject(raw: string): Row {
-  const source = raw.replace(/<think(?:ing)?\b[^>]*>[\s\S]*?<\/think(?:ing)?\s*>/gi, '')
+function jsonSource(raw: string) {
+  return raw.replace(/<think(?:ing)?\b[^>]*>[\s\S]*?<\/think(?:ing)?\s*>/gi, '')
     .replace(/"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])/g, token => token === ',' ? '' : token);
+}
+
+function* boundaries(source: string) {
   let start = -1;
   let depth = 0;
   let quoted = false;
@@ -35,13 +40,21 @@ export function extractJsonObject(raw: string): Row {
     if (ch === '"') quoted = !quoted;
     if (quoted) continue;
     if (ch === '{' || ch === '[') depth++;
-    if ((ch === '}' || ch === ']') && --depth === 0) {
-      let parsed: unknown;
-      try { parsed = JSON.parse(source.slice(start, i + 1)); }
-      catch { continue; }
-      // 前言可能带 [1] 等序号。跳过完整数组，不能将它内部的对象认作顶层结果。
-      if (!Array.isArray(parsed)) return object(parsed, 'V3 回复');
-    }
+    else if (ch === '}' || ch === ']') depth--;
+    else continue;
+    yield { start, i, depth, ch };
+  }
+}
+
+export function extractJsonObject(raw: string): Row {
+  const source = jsonSource(raw);
+  for (const { start, i, depth } of boundaries(source)) {
+    if (depth) continue;
+    let parsed: unknown;
+    try { parsed = JSON.parse(source.slice(start, i + 1)); }
+    catch { continue; }
+    // 前言可能带 [1] 等序号。跳过完整数组，不能将它内部的对象认作顶层结果。
+    if (!Array.isArray(parsed)) return object(parsed, 'V3 回复');
   }
   throw new Error('未找到有效的 V3 JSON 对象');
 }
@@ -72,7 +85,7 @@ function wardrobe(input: Row): WardrobePatchInput {
   const mode = text(input.mode) || 'patch';
   if (mode !== 'patch' && mode !== 'replace_all' && mode !== 'undress_all') throw new Error('未知衣橱模式 ' + mode);
   const patch: WardrobePatchInput = { mode };
-  for (const key of ['outer', 'dress', 'top', 'bottom', 'legwear', 'footwear', 'innerwear', 'accessory'] as const) {
+  for (const key of SLOTS) {
     if (input[key] === null || typeof input[key] === 'string') patch[key] = input[key];
   }
   if (input.state === null || Array.isArray(input.state)) patch.state = input.state === null ? null : list(input.state);
@@ -88,7 +101,10 @@ function patches<T>(value: unknown, normalize: (input: Row) => T): Record<string
 }
 
 export function parseStage1Output(raw: string): Stage1Output {
-  const data = extractJsonObject(raw);
+  return parseStage1Object(extractJsonObject(raw));
+}
+
+function parseStage1Object(data: Row): Stage1Output {
   if (!['events', 'shots', 'identityUpdates', 'world', 'sceneEnd'].some(key => data[key] != null)) {
     throw new Error('场记分镜缺失');
   }
@@ -129,6 +145,58 @@ function content(value: unknown) {
   return clean;
 }
 
+// 仅恢复最后一个未闭合的顶层对象。记录 visual 直属镜头的结束位置，
+// 不把 actors 内部的右花括号、台词或截断的最后一个镜头当成完整结果。
+function recoverSingleCall(raw: string): Row {
+  const source = jsonSource(raw);
+  let root = -1, planEnd = -1, visualEnd = -1;
+  for (const { start, i, depth, ch } of boundaries(source)) {
+    if (depth === 0) {
+      root = planEnd = visualEnd = -1;
+    } else if (source[start] === '{') {
+      root = start;
+      if (depth === 2 && ch === '[' && /"visual"\s*:\s*$/.test(source.slice(start, i))) {
+        visualEnd = i + 1;
+      } else if (visualEnd >= 0 && depth === 2 && ch === '}') {
+        visualEnd = i + 1;
+      } else if (depth === 1 && (ch === ']' || ch === '}')) {
+        planEnd = i + 1;
+      }
+    }
+  }
+  if (root < 0 || planEnd < 0) throw new Error('单次分工计划不完整');
+  // 只闭合容器，计划和每一条完整镜头仍须通过 JSON.parse 和正常协议校验。
+  const prefix = visualEnd >= 0 ? source.slice(root, visualEnd) + ']}' : source.slice(root, planEnd) + '}';
+  const data = object(JSON.parse(prefix), '单次分工');
+  if (!Array.isArray(data.events) || !Array.isArray(data.shots)) throw new Error('单次分工计划不完整');
+  return data;
+}
+
+function tagList(value: unknown, key: string): string[] {
+  if (!Array.isArray(value) || value.some(v => typeof v !== 'string')) throw new Error(key + ' 必须是字符串数组');
+  return value.map(content).filter(Boolean);
+}
+
+export function parseSingleCallOutput(raw: string): SingleCallOutput {
+  let data: Row;
+  try { data = extractJsonObject(raw); }
+  catch { data = recoverSingleCall(raw); }
+  const plan = parseStage1Object(data);
+  const visual = rows(data.visual === undefined ? [] : data.visual, 'visual').map((row): SingleVisualShot => {
+    const shotId = text(row.shotId);
+    if (!shotId) throw new Error('visual 缺少 shotId');
+    const scene = tagList(row.scene, 'visual.scene');
+    const actors = rows(row.actors, 'visual.actors').map(actor => {
+      const ref = content(actor.ref);
+      if (!ref) throw new Error('visual.actors 缺少 ref');
+      return { ref, motion: tagList(actor.motion, 'visual.actors.motion'), nl: content(actor.nl) };
+    });
+    const negative = row.negative === undefined ? [] : tagList(row.negative, 'visual.negative');
+    return { shotId, scene, actors, nl: content(row.nl), negative };
+  });
+  return { ...plan, visual };
+}
+
 export function parseStage2Output(raw: string): Stage2Output {
   const data = extractJsonObject(raw);
   const images = rows(data.images, 'images').map((row, i): Stage2ImageOutput => {
@@ -154,12 +222,15 @@ export interface V3FloorPipelineParams extends Omit<Stage1PromptOptions, 'memory
   nlOn: boolean;
   lockedSize: Orientation | null;
   protagonistName?: string;
-  retries: number;
+  /** 兼容旧调用方。V3 不使用 V2 的失败重试次数。 */
+  retries?: number;
+  /** 仅供显式测试旧补翻行为，生产路径关闭。 */
+  allowMissingRetry?: boolean;
   signal?: AbortSignal;
   callLlm: (messages: ChatMsg[], label: string, validate: (raw: string) => void) => Promise<string | void>;
 }
 
-export const MAX_MISSING_REQUESTS = 4;
+const MAX_MISSING_REQUESTS = 4;
 
 function alignImages(shots: ShotSnapshot[], images: Stage2ImageOutput[], found: Map<string, Stage2ImageOutput>) {
   const pending = new Map(shots.map(s => [s.shotId, s]));
@@ -188,51 +259,45 @@ function alignImages(shots: ShotSnapshot[], images: Stage2ImageOutput[], found: 
   }
 }
 
-export async function runV3FloorPipeline(params: V3FloorPipelineParams) {
-  const {
-    floor, segments, storeBefore, minShots, maxShots, usePreset, jailbreakPrompt,
-    bookMemoryText, userNote, taskMode = 'whole', taskHint, nlOn, lockedSize, protagonistName,
-    retries, signal, callLlm,
-  } = params;
-  const stats = {
-    stage1Calls: 0, stage2Calls: 0, missingRetries: 0, planned: 0,
-    missingShotIds: [] as string[], exemplarIds: [] as string[],
-  };
-  const request = async <T>(
-    messages: ChatMsg[], stage: '场记分镜' | '视觉翻译' | '缺帧补翻', parse: (raw: string) => T,
-  ): Promise<T> => {
-    const limit = stage === '缺帧补翻' ? 0 : Math.max(0, Math.floor(retries) || 0);
-    for (let attempt = 0; ; attempt++) {
-      signal?.throwIfAborted();
-      if (stage === '场记分镜') stats.stage1Calls++;
-      else stats.stage2Calls++;
-      if (stage === '缺帧补翻') stats.missingRetries++;
-      try {
-        let result: T | undefined;
-        const raw = await callLlm(messages, `自动 tag · ${stage}(第 ${floor} 楼)`, value => { result = parse(value); });
-        signal?.throwIfAborted();
-        if (result !== undefined) return result;
-        if (typeof raw === 'string') return parse(raw);
-        throw new Error(stage + '未返回有效内容');
-      } catch (error) {
-        signal?.throwIfAborted();
-        if (attempt >= limit || (error instanceof Error && error.name === 'AbortError')) throw error;
-      }
-    }
-  };
+async function requestOnce<T>(
+  { floor, signal, callLlm }: V3FloorPipelineParams, messages: ChatMsg[], stage: string, parse: (raw: string) => T,
+): Promise<T> {
+  signal?.throwIfAborted();
+  let result: T | undefined;
+  const raw = await callLlm(messages, `自动 tag · ${stage}(第 ${floor} 楼)`, value => { result = parse(value); });
+  signal?.throwIfAborted();
+  if (result !== undefined) return result;
+  if (typeof raw === 'string') return parse(raw);
+  throw new Error(stage + '未返回有效内容');
+}
 
+function prepareFloor(params: V3FloorPipelineParams) {
+  const {
+    segments, storeBefore, minShots, maxShots, usePreset, jailbreakPrompt,
+    bookMemoryText, userNote, taskMode = 'whole', taskHint,
+  } = params;
   const segmented = buildV3SegmentedStory(segments);
   const memoryBlock = storeBefore.buildStage1Memory(undefined, segmented.formattedText);
-  const stage1 = await request(buildStage1Messages({
+  const prompt = {
     memoryBlock, formattedStory: segmented.formattedText, minShots, maxShots, usePreset,
     jailbreakPrompt, bookMemoryText, userNote, taskMode, taskHint,
-  }), '场记分镜', parseStage1Output);
+  };
+  return { segmented, prompt };
+}
+
+function applyPlan(
+  { storeBefore, floor, protagonistName, taskMode = 'whole', maxShots }: V3FloorPipelineParams,
+  stage1: Stage1Output, segmented: V3SegmentedStory,
+) {
   const nextStore = storeBefore.clone();
   const delta = nextStore.applyStage1Delta(floor, stage1, { protagonistName });
   const { worldId } = delta;
   const shots = delta.shotSnapshots.filter(s => s.timeline === 'present' || taskMode !== 'whole')
     .slice(0, Math.max(0, maxShots));
-  stats.planned = shots.length;
+  const stats = {
+    stage1Calls: 1, stage2Calls: 0, missingRetries: 0, planned: shots.length,
+    missingShotIds: [] as string[], exemplarIds: [] as string[],
+  };
 
   // 旧角色库只接收本楼获准写入的固定外貌，不回放梦境，也不把衣橱写成永久特征。
   const changes: CharChange[] = [];
@@ -251,6 +316,36 @@ export async function runV3FloorPipeline(params: V3FloorPipelineParams) {
   }
   const plan: ImagePlan = { images: [], changes };
   const result = { plan, nextStore, worldId, stats };
+  return { result, shots, resolveRef: delta.resolveRef };
+}
+
+export async function runV3SingleCallPipeline(params: V3FloorPipelineParams) {
+  const { segments, nlOn, lockedSize } = params;
+  const { segmented, prompt } = prepareFloor(params);
+  const targetStoryText = segments.map(s => s.text).join('\n');
+  const exemplars = scanDirectorExemplars({ targetStoryText, nlOn, lockedSize, maxExemplars: 3 });
+  const messages = buildSingleCallMessages({ ...prompt, directorExemplarsText: exemplars.text, nlOn, lockedSize });
+  const output = await requestOnce(params, messages, 'V3单次分工', parseSingleCallOutput);
+  const { result, shots, resolveRef } = applyPlan(params, output, segmented);
+  result.stats.exemplarIds = exemplars.matchedIds;
+  const visualByShotId = new Map<string, SingleVisualShot>();
+  for (const visual of output.visual ?? []) {
+    if (!visualByShotId.has(visual.shotId)) visualByShotId.set(visual.shotId, visual);
+  }
+  for (const shot of shots) {
+    const visual = visualByShotId.get(shot.shotId);
+    if (!visual) result.stats.missingShotIds.push(shot.shotId);
+    else result.plan.images.push(composeFrameFromSnapshot(shot, visual, { nlOn, lockedSize, resolveRef, segmented }));
+  }
+  return result;
+}
+
+export async function runV3FloorPipeline(params: V3FloorPipelineParams) {
+  const { usePreset, jailbreakPrompt, nlOn, lockedSize, signal, allowMissingRetry = false } = params;
+  const { segmented, prompt } = prepareFloor(params);
+  const stage1 = await requestOnce(params, buildStage1Messages(prompt), '场记分镜', parseStage1Output);
+  const { result, shots } = applyPlan(params, stage1, segmented);
+  const { stats, plan } = result;
   if (!shots.length) return result;
 
   const targetStoryText = shots.map(s => [s.action, s.evidence].filter(Boolean).join('\n')).join('\n');
@@ -263,7 +358,9 @@ export async function runV3FloorPipeline(params: V3FloorPipelineParams) {
       nlOn, lockedSize, isRetryMissing,
     });
     try {
-      const { images } = await request(messages, isRetryMissing ? '缺帧补翻' : '视觉翻译', parseStage2Output);
+      stats.stage2Calls++;
+      if (isRetryMissing) stats.missingRetries++;
+      const { images } = await requestOnce(params, messages, isRetryMissing ? '缺帧补翻' : '视觉翻译', parseStage2Output);
       alignImages(batch, images, found);
     } catch (error) {
       // 补翻异常保留已译帧，取消则整体退出。每个补翻请求均计入上限。
@@ -272,7 +369,7 @@ export async function runV3FloorPipeline(params: V3FloorPipelineParams) {
   };
   await translate(shots, false);
   const missing = shots.filter(s => !found.has(s.shotId));
-  if (missing.length && !signal?.aborted) {
+  if (allowMissingRetry && missing.length && !signal?.aborted) {
     await translate(missing, true);
     if (missing.length > 1) {
       for (const shot of missing) {
