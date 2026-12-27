@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { DIRECTOR_EXEMPLARS, scanDirectorExemplars } from './directorExemplarLibrary';
 
-describe('directorExemplarLibrary (53 single-prototype cards)', () => {
-  it('ships 53 distinct single-prototype director exemplars with unique ids', () => {
-    expect(DIRECTOR_EXEMPLARS).toHaveLength(53);
+describe('directorExemplarLibrary', () => {
+  it('ships 54 distinct single-prototype director exemplars with unique ids', () => {
+    expect(DIRECTOR_EXEMPLARS).toHaveLength(54);
     const ids = new Set(DIRECTOR_EXEMPLARS.map(e => e.id));
-    expect(ids.size).toBe(53);
+    expect(ids.size).toBe(DIRECTOR_EXEMPLARS.length);
   });
 
   it('matches compound actions (single-hand pin + grope, face-to-face hug + grope + kiss, behind hug + grope + neck)', () => {

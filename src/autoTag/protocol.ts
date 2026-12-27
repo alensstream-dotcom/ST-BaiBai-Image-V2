@@ -324,13 +324,52 @@ export function observerView(nl:string) {
   return /\b(?:first[ -]person(?: (?:eye[ -]level|close[ -]up|low angle|high angle|wide|camera)){0,2} (?:view|perspective|pov)|viewer['’]s)\b/i.test(nl);
 }
 
+// 只移除明确要求渲染的题字，保留旗帜等载体、人物姓名和正常的中文叙述。
+const hanLiteral = String.raw`["'“‘「『（(]?\p{Script=Han}+(?: +\p{Script=Han}+)*["'”’」』）)]?`;
+const chineseLabel = String.raw`(?:(?:bold|gold(?:en)?|large|red|black|white)[ _]+){0,4}chinese[ _]+(?:text|characters)(?![a-z])`;
+const inscription = String.raw`(?:\s+(?:reading|saying|that reads?|that says?))?(?:\s*[:：])?[ _]*${hanLiteral}`;
+const chineseLettering = new RegExp(
+  String.raw`(?:\b(?:with|bearing|featuring|displaying|showing)\s+)?`
+  + String.raw`(?:${hanLiteral}\s+in\s+${chineseLabel}|\b${chineseLabel}(?:${inscription})?)`,
+  'giu',
+);
+
+const combatContext = /\b(?:(?:long|broad|great|short)?swords?|daggers?|knife|knives|katana|weapons?|combat|battle(?:fields?|s)?|wound(?:ed|s|ing)?|injur(?:ed|y|ies)|stab(?:s|bed|bing)?|slash(?:es|ed|ing)?|(?:sword)?fight(?:s|ing)?|corpses?|dead|bandag(?:es?|ed|ing))\b|战斗|打斗|厮杀|刀伤|受伤|伤口|刀剑|持刀|持剑|匕首|尸体|绷带/i;
+const bloodOnBed = /\bblood(?:[ _-]?stains?)?[ _]+on[ _]+(?:(?:the|a|his|her|their)[ _]+)?(?:white[ _]+)?(?:bed[ _]?sheets?|sheets?|bed)\b/gi;
+
+function isGroupShot(baseTags: string[]) {
+  let girls = 0, boys = 0;
+  for (const tag of baseTags) {
+    const key = tokenKey(tag);
+    if (/^multiple (?:girls|boys|people)$/.test(key)) return true;
+    const count = key.match(/^(\d+)\s*(girls?|boys?|people)$/);
+    if (!count) continue;
+    const n = Number(count[1]);
+    if (n >= 3) return true;
+    if (count[2].startsWith('girl')) girls = Math.max(girls, n);
+    if (count[2].startsWith('boy')) boys = Math.max(boys, n);
+  }
+  return girls + boys >= 3;
+}
+
 export function lintAndFixFrame(
   rawBaseTag: string,
   rawBaseNl: string,
   rawCharacters: ImageCharacterPrompt[],
   rawSize: Orientation,
 ): { tag: string; nl: string; characters: ImageCharacterPrompt[]; size: Orientation } {
-  const splitTags = (s: string) => s.split(',').map(t => t.trim()).filter(Boolean);
+  // 先检查整帧，角色块里的武器或伤势也能保护 Base 的战损细节，反之亦然。
+  const inCombat = [rawBaseTag, rawBaseNl, ...rawCharacters.flatMap(ch => [ch.tag, ch.nl])]
+    .some(s => s && combatContext.test(s.replace(/_/g, ' ')));
+  const cleanVisualText = (value: string) => {
+    if (!value) return value;
+    if (/chinese[ _]+(?:text|characters)/i.test(value)) {
+      value = value.replace(chineseLettering, '').replace(/\s+([.,!?])/g, '$1').replace(/\s{2,}/g, ' ').trim();
+      if (/^(?:[+-]?[\d.]+::::|[.,!?])$/.test(value)) return '';
+    }
+    return inCombat ? value : value.replace(bloodOnBed, 'tiny faint red spot');
+  };
+  const splitTags = (s: string) => s.split(',').map(t => cleanVisualText(t.trim())).filter(Boolean);
   const dedup = (arr: string[]) => {
     const seen = new Set<string>();
     const out: string[] = [];
@@ -350,7 +389,7 @@ export function lintAndFixFrame(
     if (/^soft ambient indoor lighting$/i.test(t)) return ['warm indoor lighting', 'soft shadows', 'detailed background'];
     return [t];
   });
-  let baseNl = rawBaseNl
+  let baseNl = cleanVisualText(rawBaseNl)
     // NAI 4.5/V5 中整句包裹双引号会被解析为「画面内要画出来的文字」，普通叙事句严禁整句套引号！
     .replace(/^["“]([^"”]+)["”]$/g, '$1')
     .trim();
@@ -358,12 +397,19 @@ export function lintAndFixFrame(
 
   const chars = rawCharacters.map(ch => ({
     ...ch,
+    nl: cleanVisualText(ch.nl),
     tags: splitTags(ch.tag).map(t => {
       if (/^1girl$/i.test(t)) return 'girl';
       if (/^1boy$/i.test(t)) return 'boy';
       return t;
     }),
   }));
+
+  if (chars.length >= 3 || isGroupShot(baseTags)) {
+    const keep = (t: string) => !/^(?:foreground (?:blur|blurred|blurry|out of focus)|(?:blurred|blurry|out of focus) foreground)$/.test(tokenKey(t));
+    baseTags = baseTags.filter(keep);
+    for (const ch of chars) ch.tags = ch.tags.filter(keep);
+  }
 
   const isPartialObserverBlock = (tags: string[]) =>
     tags.some(t =>
@@ -461,6 +507,9 @@ export function lintAndFixFrame(
   if (stillPov) {
     const conflictExtRe = /^(three-quarter(?: side| front)? view|from side|over-the-shoulder)$/i;
     baseTags = baseTags.filter(t => !conflictExtRe.test(t));
+    const footFocus = baseTags.some(t => tokenKey(t) === 'foot focus') && !baseTags.some(t => tokenKey(t) === 'pov crotch');
+    const shot = footFocus ? 'medium shot' : 'cowboy shot';
+    baseTags = baseTags.map(t => tokenKey(t) === 'full body' ? shot : t);
   }
 
   // 4. 单女/无男主块时严禁出现 pov crotch / pov penis

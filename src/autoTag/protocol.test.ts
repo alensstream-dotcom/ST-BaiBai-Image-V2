@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   injectImageTags,
+  lintAndFixFrame,
   parseComicPlan,
   parseImagePlan as parseImagePlanWithRange,
 } from '@/autoTag/protocol';
@@ -476,6 +477,97 @@ describe('comic plan parsing', () => {
 });
 
 describe('lintAndFixFrame deterministic post-processing', () => {
+  it('removes Chinese lettering from Base and characters but preserves props, names and unrelated Chinese', () => {
+    const frame = lintAndFixFrame(
+      '1girl, golden pennant banner, bold gold Chinese text 见义勇为, chinese text, Chinese dress, 校园',
+      '小青 holds a golden pennant banner with Chinese characters “见义勇为”.',
+      [{
+        name: '小青', tag: 'girl, holding banner with Chinese characters, chinese text 见义勇为, smile',
+        nl: 'She holds a red banner with bold gold Chinese text: "见义勇为" in both hands.',
+      }], 'portrait',
+    );
+    expect(frame.tag).toBe('1girl, golden pennant banner, Chinese dress, 校园');
+    expect(frame.nl).toBe('小青 holds a golden pennant banner.');
+    expect(frame.characters).toEqual([{
+      name: '小青', tag: 'girl, holding banner, smile', nl: 'She holds a red banner in both hands.',
+    }]);
+  });
+
+  it('handles quoted, reversed, weighted and standalone lettering without stripping Chinese scenery', () => {
+    const frame = lintAndFixFrame(
+      'banner, 1.3::chinese text 见义勇为::, Chinese architecture, 湖水',
+      'A plaque bearing 「见义勇为」 in gold Chinese characters hangs on the wall.',
+      [{ name: '甲', tag: 'girl, Chinese_text_见义勇为', nl: 'With Chinese characters reading “见义勇为”.' }],
+      'portrait',
+    );
+    expect(frame.tag).toBe('banner, Chinese architecture, 湖水');
+    expect(frame.nl).toBe('A plaque hangs on the wall.');
+    expect(frame.characters[0]).toEqual({ name: '甲', tag: 'girl', nl: '' });
+  });
+
+  it('softens only blood on bedding in a quiet frame and deduplicates the replacement', () => {
+    const frame = lintAndFixFrame(
+      'bedroom, bloodstain on bedsheets, blood on bedsheets, blood on white sheet, blood on face',
+      'She notices a blood stain on the white bed sheets.',
+      [{ name: '甲', tag: 'girl, blood on sheet, blood on bed, blood on clothes, bleeding scratch',
+        nl: 'There is a bloodstain on her sheet.' }], 'portrait',
+    );
+    expect(frame.tag).toBe('bedroom, tiny faint red spot, blood on face');
+    expect(frame.nl).toBe('She notices a tiny faint red spot.');
+    expect(frame.characters[0].tag).toBe('girl, tiny faint red spot, blood on clothes, bleeding scratch');
+    expect(frame.characters[0].nl).toBe('There is a tiny faint red spot.');
+    expect(lintAndFixFrame(frame.tag, frame.nl, frame.characters, frame.size)).toEqual(frame);
+  });
+
+  it('checks all four text fields for combat cues before softening any bedding', () => {
+    for (const context of ['sword', 'dagger', 'knife', 'battle', 'wound', 'injured', 'stab', 'slash', 'fight',
+      'corpse', 'dead', 'bandage', 'holding_sword', 'swordfight', 'wounded', 'fighting', 'bandaged', '刀伤']) {
+      const frame = lintAndFixFrame('blood on sheet', '', [{ name: '甲', tag: 'girl', nl: context }], 'portrait');
+      expect(frame.tag, context).toBe('blood on sheet');
+    }
+    for (const [tag, nl, charTag] of [
+      ['dagger', '', 'girl'], ['indoors', 'He was stabbed.', 'girl'], ['indoors', '', 'girl, holding knife'],
+    ]) {
+      const frame = lintAndFixFrame(tag, nl, [{ name: '甲', tag: charTag, nl: 'Blood on bed.' }], 'portrait');
+      expect(frame.characters[0].nl).toBe('Blood on bed.');
+    }
+    expect(lintAndFixFrame('deadline, blood on bedpost, blood on bed', '', [], 'portrait').tag)
+      .toBe('deadline, blood on bedpost, tiny faint red spot');
+  });
+
+  it('reframes retained POV before cropping, leaving negative weights and third-person shots alone', () => {
+    const chars = [{ name: '甲', tag: 'girl, white sneakers', nl: '' }];
+    const pov = lintAndFixFrame('1girl, POV, full body, cowboy shot, -1::full body::', '', chars, 'portrait');
+    expect(pov.tag).toBe('1girl, POV, cowboy shot, -1::full body::');
+    expect(pov.characters[0].tag).toBe('girl');
+    const feet = lintAndFixFrame('pov, foot focus, full_body', '', chars, 'portrait');
+    expect(feet.tag).toBe('pov, foot focus, medium shot');
+    expect(feet.characters).toEqual(chars);
+    expect(lintAndFixFrame('pov, foot focus, pov crotch, full body', '', [], 'portrait').tag).toContain('cowboy shot');
+    expect(lintAndFixFrame('full body', '', chars, 'portrait').tag).toBe('full body');
+    expect(lintAndFixFrame('pov, full body', 'Third-person view.', chars, 'portrait').tag).toBe('full body');
+  });
+
+  it('recognizes group counts, mixed groups and multiple tags, preserving background blur', () => {
+    for (const count of ['3girls', '3boys', '4people', 'multiple girls', 'multiple boys', '12girls', '2girls, 1boy']) {
+      const frame = lintAndFixFrame(
+        count + ', foreground blurred, blurred foreground, foreground blur, 1.2::blurry_foreground::, blurred background',
+        '', [], 'landscape',
+      );
+      expect(frame.tag).toBe(count + ', blurred background');
+    }
+  });
+
+  it('uses actual character count too, preserving foreground blur for pairs', () => {
+    const chars = ['甲', '乙', '丙'].map(name => ({ name, tag: 'girl, blurred foreground', nl: '' }));
+    const group = lintAndFixFrame('outdoors, foreground blurred', '', chars, 'landscape');
+    expect(group.tag).toBe('outdoors');
+    expect(group.characters.map(ch => ch.tag)).toEqual(['girl', 'girl', 'girl']);
+    const pair = lintAndFixFrame('2girls, 2girls, foreground blurred', '', chars.slice(0, 2), 'landscape');
+    expect(pair.tag).toBe('2girls, foreground blurred');
+    expect(pair.characters).toEqual(chars.slice(0, 2));
+  });
+
   it('strips bystander pov when 2+ full characters interact with each other', () => {
     const raw = JSON.stringify({
       images: [{

@@ -80,6 +80,17 @@ function stableTags(value: string) {
   return value.split(/[,，;；\n]+/).map(trim).filter(tag => tag && !MOTION.test(tag.replace(/[_-]/g, ' ')));
 }
 
+// 只认整段都由泛称组成的描述。颜色、面料和未知修饰都视为有效信息；确定的短裙与未定的二选一分开处理。
+const GENERIC_ZH = /^(?:现代|日常|校园|普通|一般|常规|休闲|便服|便装|常服|基础款|的)*(?:上衣|上装|下装|长裤|裤子|裤装|短裙或裤装|短裙或长裤|衬衫|衣服|衣物|服装|穿搭|装束|便服|便装|常服|休闲服|休闲装|日常装|鞋子|鞋|配饰)$/;
+const GENERIC_EN = /^(?:(?:modern|casual|everyday|daily|campus|ordinary|regular|basic|plain|simple)\s+)*(?:top|shirt|bottoms?|pants|trousers|clothes|clothing|outfit|wear|shoes|accessories)$/i;
+
+export function isGenericGarment(value: string): boolean {
+  const parts = value.normalize('NFKC').replace(/[_-]/g, ' ').split(/[,;、\n]+/).map(trim).filter(Boolean);
+  return parts.length > 0 && parts.every(part => GENERIC_ZH.test(part.replace(/\s+/g, '')) || GENERIC_EN.test(part));
+}
+
+const isSpecificGarment = (value: string) => !!trim(value) && !isGenericGarment(value);
+
 export function mergeWardrobe(old: WardrobeRecord | undefined, patch: WardrobePatchInput, floor: number) {
   const mode = patch.mode ?? 'patch';
   const base = mode === 'patch' ? old : undefined;
@@ -89,13 +100,20 @@ export function mergeWardrobe(old: WardrobeRecord | undefined, patch: WardrobePa
   };
   if (mode === 'undress_all') return next;
   if (mode !== 'patch' && mode !== 'replace_all') throw new TypeError('未知衣橱模式 ' + mode);
+  const cleared = (key: typeof SLOTS[number]) => patch[key] === null || patch.clearSlots?.includes(key);
   for (const key of SLOTS) {
     const value = patch[key];
-    if (value === null || patch.clearSlots?.includes(key)) next[key] = '';
+    if (cleared(key)) next[key] = '';
     else if (value) {
-      const tags = stableTags(value);
-      if (tags.length) next[key] = tags.join(', ');
+      const garment = stableTags(value).join(', ');
+      if (!garment || (mode === 'patch' && isSpecificGarment(next[key]) && isGenericGarment(garment))) continue;
+      next[key] = garment;
     }
+  }
+  // 整套都没有新细节时不叠加占位上衣、裤装。显式清空仍优先，state 沿用整套更新语义。
+  if (mode === 'replace_all' && old && !SLOTS.some(k => isSpecificGarment(next[k]))
+    && SLOTS.some(k => isSpecificGarment(old[k]))) {
+    for (const key of SLOTS) if (!cleared(key)) next[key] = old[key];
   }
   if (patch.clearState || patch.state === null || patch.clearSlots?.includes('state')) next.state = [];
   else if (patch.state) {
@@ -285,12 +303,20 @@ export class V3StoryStore {
     }
     const story = trim(targetText);
     const hits = [];
+    const looks: string[] = [];
     let references: ReturnType<typeof referenceBodies> | undefined;
     for (const person of this.identities.values()) {
       const names = [person.canonical, ...person.aliases].filter(name => name && story.includes(name));
-      if (!names.length) continue;
       const key = person.id + '@' + worldId;
       const local = this.bodies.get(key);
+      if (!names.length) {
+        if (worldId && person.gender === 'girl' && local?.hair.trim()) {
+          const hair = clip(local.hair.replace(/[\s|]+/g, ' ').trim(), 40);
+          const glasses = /(?:^|[,，;；])\s*(?:glasses|眼镜|戴眼镜)\s*(?:[,，;；]|$)/i.test(local.extra);
+          looks.push(person.id + ' ' + hair + (glasses && !/glasses|眼镜/i.test(hair) ? '+glasses' : ''));
+        }
+        continue;
+      }
       const body = local && LOOK.some(k => local[k]) ? local : undefined;
       if (!body) references ??= referenceBodies(this.bodies);
       const ref = !body && references?.get(person.id);
@@ -305,14 +331,23 @@ export class V3StoryStore {
     }
     hits.sort((a, b) => a.index - b.index);
     // 优先容纳所有命中实体的 ID 和名字，再分配剩余预算，按 UTF-16 长度计数。
+    const limit = 1500;
     const header = lines.filter(Boolean).join('\n');
-    let remaining = 1500 - header.length - hits.reduce((n, h) => n + h.label.length + 1, 0);
+    let remaining = limit - header.length - hits.reduce((n, h) => n + h.label.length + 1, 0);
     const rows = hits.map(({ label, detail }, i) => {
       const part = clip(' ' + detail, Math.floor(remaining / (hits.length - i)));
       remaining -= part.length;
       return label + part;
     });
-    return clip([header, ...rows].filter(Boolean).join('\n'), 1500);
+    const memory = clip([header, ...rows].filter(Boolean).join('\n'), limit);
+    // 只使用最终余量，按完整条目追加，不让摘要挤占命中人物的详情。
+    const budget = Math.min(180, limit - memory.length - 1);
+    let summary = '';
+    for (const look of looks) {
+      const entry = (summary ? ' | ' : 'ExistingLooks(' + worldId + '): ') + look;
+      if (summary.length + entry.length <= budget) summary += entry;
+    }
+    return summary ? memory + '\n' + summary : memory;
   }
 
   applyStage1Delta(floor: number, output: Stage1Output, options: { protagonistName?: string } = {}) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BBI_V3_STATE_EXTRA_KEY, buildStage2Payload, makeV3FloorStateExtra, mergeWardrobe,
+  BBI_V3_STATE_EXTRA_KEY, buildStage2Payload, isGenericGarment, makeV3FloorStateExtra, mergeWardrobe,
   readV3FloorState, readV3StoreBeforeFloor, V3StoryStore,
 } from './storyStore';
 import type { IdentityUpdateInput, Stage1EventInput, Stage1ShotInput, WorldRecord } from './types';
@@ -160,8 +160,78 @@ describe('逐事件状态与镜头', () => {
   });
 });
 
+describe('空泛服装占位词', () => {
+  it('识别中英文泛称、未定下装与多个泛称组成的槽位', () => {
+    for (const value of [
+      '现代日常便服上衣', '现代日常长裤', '现代校园便服上衣', '现代日常短裙或裤装', '现代日常休闲上衣',
+      '日常便服', '普通衣服', '便服', 'modern casual top', 'modern casual pants', 'casual shirt',
+      'casual clothes', 'everyday outfit', 'casual outfit', 'everyday clothes', 'casual everyday top',
+      'modern casual campus top', ' MODERN_casual-shirt ', '普通上衣，casual top',
+    ]) expect(isGenericGarment(value), value).toBe(true);
+  });
+
+  it('颜色、明确款式、面料及未知修饰一律保留，空串不算服装', () => {
+    for (const value of [
+      '', '  ', '浅蓝色贴身连衣裙', '深色长裤', '浅色便服', '现代日常短裙', '短裙', '高端奢侈品衬衫',
+      '睡衣', '道服', '警服', '校服', '制服', '西装', '针织衫', '毛衣', '冲锋衣', '登山服', '运动装',
+      '风衣', '牛仔长裤', '丝绸上衣', '汉服', '铠甲', '长袍', '百褶裙', '铅笔裙', '夹克', '刺绣上衣',
+      'cream knit sweater', 'olive windbreaker', 'casual dress', 'pajamas', 'dobok', 'uniform', 'suit',
+      'sweater', 'knit top', 'hoodie', 'jeans', 'hanfu', 'armor', 'robe', 'pleated skirt', 'blouse',
+      'cardigan', 'coat', 'casual shirt, linen', 'modern casual top, navy', 'modern casual striped top',
+      ...'黑 白 红 蓝 绿 黄 粉 灰 棕 米 卡其 藏青'.split(' ').map(color => color + '色休闲上衣'),
+      ...'black white blue cream olive navy grey beige pink red green brown dark light'.split(' ').map(color => color + ' pants'),
+    ]) expect(isGenericGarment(value), value).toBe(false);
+  });
+});
+
 describe('衣橱增量', () => {
   const base = mergeWardrobe(undefined, { outer: '外套', dress: '长裙', state: ['湿'] }, 1);
+  it('patch 去动作后逐槽判断，允许空槽、旧泛称和真正换装', () => {
+    const old = mergeWardrobe(undefined, { top: 'cream knit sweater', bottom: '长裤', outer: '冲锋衣' }, 1);
+    const next = mergeWardrobe(old, {
+      top: 'pulling up, casual shirt, modern casual top', bottom: '现代日常长裤',
+      outer: 'olive windbreaker', footwear: 'casual shoes', state: ['湿'],
+    }, 2);
+    expect(next).toMatchObject({
+      top: 'cream knit sweater', bottom: '现代日常长裤', outer: 'olive windbreaker',
+      footwear: 'casual shoes', state: ['湿'], updatedAt: 2,
+    });
+    expect(mergeWardrobe(next, { top: 'casual shirt, navy', outer: null, clearSlots: ['footwear'] }, 3))
+      .toMatchObject({ top: 'casual shirt, navy', outer: '', footwear: '' });
+    expect(old).toMatchObject({ outer: '冲锋衣', state: [], updatedAt: 1 });
+  });
+
+  it('全是泛称的 replace_all 保留具体整套，不给连衣裙叠加上下装，仍更新附着状态', () => {
+    const old = mergeWardrobe(undefined, { dress: '浅蓝色贴身连衣裙', outer: '风衣', state: ['湿'] }, 1);
+    const next = mergeWardrobe(old, {
+      mode: 'replace_all', top: '现代校园便服上衣', bottom: '现代日常短裙或裤装',
+      dress: '便服', outer: '拉起', state: ['沾泥', 'lifting'],
+    }, 2);
+    expect(next).toEqual({ ...old, state: ['沾泥'], updatedAt: 2 });
+    expect(mergeWardrobe(next, { mode: 'replace_all', top: ' ', bottom: 'lifting', clearState: true }, 3))
+      .toEqual({ ...old, state: [], updatedAt: 3 });
+  });
+
+  it('replace_all 降级时显式清空仍然优先，undress_all 不回填', () => {
+    const old = mergeWardrobe(base, { footwear: '白鞋' }, 2);
+    expect(mergeWardrobe(old, {
+      mode: 'replace_all', outer: null, dress: '睡衣', clearSlots: ['dress', 'state'], top: 'casual shirt',
+    }, 3)).toMatchObject({ outer: '', dress: '', top: '', footwear: '白鞋', state: [] });
+    expect(mergeWardrobe(old, { mode: 'undress_all', top: 'modern casual top' }, 3))
+      .toEqual(mergeWardrobe(undefined, {}, 3));
+  });
+
+  it('没有具体旧衣时可记泛称，只要一槽具体就正常整套替换', () => {
+    const generic = mergeWardrobe(undefined, { mode: 'replace_all', top: 'casual top' }, 1);
+    expect(generic.top).toBe('casual top');
+    expect(mergeWardrobe(generic, { mode: 'replace_all', bottom: '现代日常长裤' }, 2))
+      .toMatchObject({ top: '', bottom: '现代日常长裤' });
+    for (const top of ['睡衣', '警服', '运动装', '白色道服', 'cream knit sweater']) {
+      expect(mergeWardrobe(base, { mode: 'replace_all', top, bottom: 'casual pants' }, 2))
+        .toMatchObject({ outer: '', dress: '', top, bottom: 'casual pants', state: [] });
+    }
+  });
+
   it('空串、纯动作与空数组均保留旧状态', () => {
     expect(mergeWardrobe(base, { mode: 'patch', outer: '  ', dress: '', state: [] }, 2))
       .toEqual({ ...base, updatedAt: 2 });
@@ -187,6 +257,36 @@ describe('衣橱增量', () => {
 });
 
 describe('记忆与持久化', () => {
+  it('仅在末行列出本界未命中的女性发型，别名命中、异界、无发型和其他资料不混入', () => {
+    const store = setup();
+    store.applyStage1Delta(2, { identityUpdates: [
+      { id: 'C02', canonical: '姜雨', gender: 'girl', body: { hair: 'sleek\nblack', extra: 'glasses', eyes: 'green eyes' } },
+      { id: 'C03', canonical: '小齐', gender: 'boy', body: look('金发') },
+      { id: 'C04', canonical: '小芳', gender: 'girl', body: { eyes: '蓝眼' } },
+    ] });
+    store.applyStage1Delta(3, { world: academy, identityUpdates: [
+      { id: 'C05', canonical: '小夏', gender: 'girl', body: look('紫发') },
+    ] });
+    const memory = store.buildStage1Memory(town.name, '主角向新同学招手');
+    expect(memory).toContain('C77 小青 主角');
+    expect(memory.split('\n').at(-1)).toBe('ExistingLooks(W4): C01 红发 | C02 sleek black+glasses');
+    expect(store.buildStage1Memory(undefined, '转学生来了')).toContain('ExistingLooks(W5): C05 紫发');
+    expect(store.buildStage1Memory('W4', '小青、飞雪、姜雨')).not.toContain('ExistingLooks');
+    expect(store.buildStage1Memory('W9', '转学生来了')).not.toContain('ExistingLooks');
+  });
+
+  it('按完整条目使用余量，预算紧时命中角色内容逐字不变', () => {
+    const store = setup();
+    const before = store.buildStage1Memory(town, '小青');
+    const noSummary = before.split('\nExistingLooks')[0];
+    store.identities.get('C77')!.notes = '详'.repeat(1500 - noSummary.length - 10);
+    const tight = store.buildStage1Memory(town, '小青');
+    expect(tight.length).toBeLessThanOrEqual(1500);
+    expect(tight).not.toContain('ExistingLooks');
+    store.bodies.delete('C01@W4');
+    expect(tight).toBe(store.buildStage1Memory(town, '小青'));
+  });
+
   it('他界优先 explicit，只附带身体，本界优先自身记录', () => {
     const store = setup();
     store.applyStage1Delta(2, { world: academy, identityUpdates: [{ ...hero, body: { hair: '蓝发' } }] });

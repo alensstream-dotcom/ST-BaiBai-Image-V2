@@ -872,6 +872,23 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
       '男: boy, <简洁短发与可见衣物或裸肩>, profile, hand on another\'s cheek, mutual#kiss, leaning forward',
     ],
   },
+  {
+    id: 'D54_2p_foot_licking',
+    title: '舔脚 / 吮脚趾 / 亲吻脚背（强制第三人称侧景，严禁 POV 变女主自啃）',
+    priority: 12,
+    anyMatchers: [/(?:舔舐.{0,6}(?:脚|足|脚踝|脚底|脚弓|脚趾)|吮吸.{0,6}脚趾|含住.{0,6}脚趾|亲吻.{0,6}(?:脚背|脚踝|脚丫)|舔.{0,3}脚)/],
+    cooccurMatchers: [
+      [/(?:脚趾|脚底|脚弓|脚丫|脚背|足底)/, /(?:舔|吮吸|含入|含住|亲吻|舌尖)/],
+    ],
+    size: 'landscape',
+    directorNote: '观察者用嘴舔脚/吸脚趾严禁使用 pov / head out of frame（第一人称看不见男方的嘴，模型必翻车成女主把脚塞进自己嘴里或双手干举脚底板）！必用 landscape, from side, three-quarter view, medium shot 让男方在画面一侧低头贴唇伸舌，女主在另一侧半躺伸脚，source#foot licking / target#foot licking 精准分离主体！',
+    baseTag: '1girl, 1boy, hetero, girl focus, foot licking, foot focus, from side, three-quarter view, medium shot, indoors, dimly lit bedroom, on bed, warm bedside lamp light, night',
+    baseNl: 'Seen from a side medium shot on a dimly lit bed under warm bedside lamplight, the girl lies back on the left with flushed cheeks while the boy kneels on the right, holding her slender ankle gently in both hands as he lowers his head in profile to lick the arch and toes of her bare foot.',
+    chars: [
+      '女(左): girl, <固定外貌与可见衣着或裸身>, lying on bed on left, barefoot, leg extended toward right, curled toes, blush, shy expression, target#foot licking',
+      '男(右): boy, <简洁短发与可见上身>, kneeling on bed on right, profile, head lowered, holding another\'s ankle with both hands, tongue out, source#foot licking',
+    ],
+  },
 ];
 
 export interface DirectorExemplarScanOptions {
