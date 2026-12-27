@@ -1,4 +1,4 @@
-import { factsEnabled } from './visibilityMask';
+import { factsEnabled, witnessesEnabled } from './visibilityMask';
 import type { LintHint } from './storyConsistencyLint';
 import type { ActiveWardrobeEntry, WardrobeFloorDelta } from './wardrobe';
 import {
@@ -40,6 +40,7 @@ export function recordShots(report: ConsistencyDiagnostic, stage: ShotStage, ind
 }
 export interface ConsistencyDiagnostic {
   facts?: FactDecision[];
+  review?: ReviewDelta[];
   shots?: {
     source: 'currentRun';
     schema: 1;
@@ -191,7 +192,10 @@ export function recordFactDecision(
   if (before && after) {
     for (const k of ['tag', 'nl'] as const) {
       if (before[k] !== after[k]) changed.push(k === 'tag' ? 'baseTag' : 'baseNl');
-      if (after.characters.some((c, i) => before.characters[i]?.[k] !== c[k]))
+      if (
+        before.characters.length !== after.characters.length ||
+        after.characters.some((c, i) => before.characters[i]?.[k] !== c[k])
+      )
         changed.push(k === 'tag' ? 'actorTag' : 'actorNl');
     }
   }
@@ -202,4 +206,59 @@ export function recordFactDecision(
     cameraChanged: camera(before) !== camera(after),
     codes: codes.filter((x) => /^[A-Z_]{2,32}$/.test(x)).slice(0, 12),
   });
+}
+
+type ReviewDelta = {
+  index: number;
+  p: number;
+  originalBeat: number;
+  proposedBeat: number;
+  channelMask: number;
+  pipes: number;
+  formatting: boolean;
+  lost: number;
+  status: 'returned' | 'rejected' | 'accepted';
+};
+export const countCalls = (planning: number, verification: number) => ({
+  planning,
+  verification,
+  total: planning + verification,
+});
+
+/** Strict numeric/enum allowlist. Never include prompt text, raw reasons or actor labels. */
+export function reviewDelta(
+  index: number,
+  position: string,
+  before: ObservedFrame,
+  after: ObservedFrame,
+  reason: string,
+  originalBeat: number,
+  proposedBeat: number,
+  lost = 0,
+): ReviewDelta {
+  const parts = (v: ObservedFrame) => [
+    v.tag,
+    v.nl,
+    JSON.stringify(v.characters.map((c) => [c.name, c.tag])),
+    JSON.stringify(v.characters.map((c) => c.nl)),
+  ];
+  const a = parts(before),
+    b = parts(after);
+  return {
+    index,
+    p: /^P\d{1,8}$/.test(position) ? Number(position.slice(1)) : 0,
+    originalBeat: originalBeat + 1,
+    proposedBeat: proposedBeat + 1,
+    channelMask: a.reduce((m, x, i) => (x === b[i] ? m : m | (1 << i)), 0),
+    pipes: a.join('').split('|').length - 1,
+    formatting: formatReason(reason),
+    lost,
+    status: 'returned',
+  };
+}
+export function formatReason(reason: string) {
+  return /断字|断裂词|断续|竖线|仅.{0,4}格式|清理格式|format(?:ting)? only/i.test(reason);
+}
+export function recordReview(summary: ConsistencyDiagnostic, row: ReviewDelta) {
+  if (witnessesEnabled() && (summary.review?.length ?? 0) < 32) (summary.review ??= []).push(row);
 }

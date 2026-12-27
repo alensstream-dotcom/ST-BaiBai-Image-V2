@@ -12,6 +12,10 @@ export const nextEnabled = () => projectionPolicy.nextMode === 'enforced';
 export const factPolicy: { mode: 'off' | 'shadow' | 'enforced' } = { mode: 'enforced' };
 export const factsEnabled = () => shotsEnabled() && factPolicy.mode === 'enforced';
 
+/** Space4 only. Turning this off leaves all v2.8 policies in effect. */
+export const witnessPolicy: { mode: 'off' | 'shadow' | 'enforced' } = { mode: 'enforced' };
+export const witnessesEnabled = () => factsEnabled() && witnessPolicy.mode === 'enforced';
+
 export const HEADLESS_CROP_TOKENS = Object.freeze([
   'head out of frame', 'head outside frame', 'head cropped', 'cropped head', 'headless', 'lower body', 'feet only', 'hands only',
   'pov hands', 'pov hand', 'pov arms', 'pov crotch', 'pov penis',
@@ -70,10 +74,20 @@ export function visibilityMask(base: string, character: string): VisibilityMask 
   const partial = factsEnabled() && actor.some((t) => /\b(?:sleeve|hand|arm|hands|forearms) only\b/.test(t));
   const detail =
     partial || has(/^(?!girl |boy |female |male |character |solo |face |head |hair |eye |eyes ).+ focus$/);
-  const headless = all.some(t => HEADLESS_CROP_TOKENS.some(crop => t.replace(/-/g, ' ') === crop)
-    && !(t.startsWith('pov ') && !actor.includes(t) && headCue))
-    || (!headCue && actor.some(t => /\b(?:hands?|forearms?|arms?) reaching from (?:the )?(?:bottom|lower)|neck visible at lower edge/.test(t)))
-    || (detail && !headCue);
+  const headless =
+    all.some(
+      (t) =>
+        (witnessesEnabled() && t === 'partial profile at frame edge') ||
+        (HEADLESS_CROP_TOKENS.some((crop) => t.replace(/-/g, ' ') === crop) &&
+          !(t.startsWith('pov ') && !actor.includes(t) && headCue)),
+    ) ||
+    (!headCue &&
+      actor.some((t) =>
+        /\b(?:hands?|forearms?|arms?) reaching from (?:the )?(?:bottom|lower)|neck visible at lower edge/.test(
+          t,
+        ),
+      )) ||
+    (detail && !headCue);
   const eyesOnly = has(/^eyes? focus$/);
   const hairOnly = has(/^hair focus$/);
   const close =

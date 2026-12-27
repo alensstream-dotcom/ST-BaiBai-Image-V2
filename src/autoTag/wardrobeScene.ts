@@ -1,4 +1,4 @@
-import { factsEnabled, shotsEnabled, nextEnabled } from './visibilityMask';
+import { witnessesEnabled, factsEnabled, shotsEnabled, nextEnabled } from './visibilityMask';
 import type { TargetSegment } from './clean';
 import type { ImageInsertion, StoryEvent } from './protocol';
 import { outfitText, type WardrobeState } from './wardrobeLayers';
@@ -221,6 +221,33 @@ export function storyBeats(text: string): StoryBeat[] {
 // Resolve affirmative *local* clauses. Both the scene classifier and the layer
 // reducer consume the same transition. Mentioning a robe is not wearing it.
 export function outfitTransition(text: string) {
+  if (witnessesEnabled()) {
+    const current = factualText(text)
+      .split(/[，。；]/)
+      .filter((c) => !/打算|提到|回忆|打趣|不想|没有|不要|没换|正要|准备|不是要|仍穿|还穿|建议|剧本/.test(c))
+      .join('，');
+    if (
+      /换(?:了|上)?(?:一身|一套)装束|已(?:经)?不(?:再)?是.{0,18}?(?:装束|模样|穿着|打扮|裙子?|套装).{0,7}一身|披着睡衣/.test(
+        current,
+      )
+    )
+      return { kind: 'ensemble' } as const;
+    const garment = [
+      ...current.matchAll(/(?:披|围|裹|穿|换)(?![^，]{0,8}拿着)[^，]{0,10}?(睡袍|浴袍|睡裙|浴巾)/g),
+    ].at(-1)?.[1];
+    if (garment)
+      return {
+        kind: 'robe',
+        garment:
+          garment === '睡袍'
+            ? 'wrap robe'
+            : garment === '浴袍'
+              ? 'bathrobe'
+              : garment === '浴巾'
+                ? 'wrapped towel'
+                : 'nightgown',
+      } as const;
+  }
   if (!shotsEnabled() || !/(?:换|穿|披|裹|脱|更衣|搭在肩|敞开|解开|扣|拉上)/.test(text)) return;
   const clauses = text
     .split(/[，。；,;]/)

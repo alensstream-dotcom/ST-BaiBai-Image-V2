@@ -2,7 +2,15 @@ import type { CharTagEntry } from '@/state/charTags';
 import { CharIdentityIndex, nameKey } from '@/state/charIdentity';
 import type { TargetSegment } from './clean';
 import type { ImageInsertion, ImagePlan, StoryEvent } from './protocol';
-import { projectCrop, factsEnabled, shotsEnabled, nextEnabled, tokenKey, buildMask } from './visibilityMask';
+import {
+  witnessesEnabled,
+  projectCrop,
+  factsEnabled,
+  shotsEnabled,
+  nextEnabled,
+  tokenKey,
+  buildMask,
+} from './visibilityMask';
 import {
   cleanWardrobeNote,
   emptyWardrobe,
@@ -100,7 +108,9 @@ export function clothingSubjects(text: string, spellings: readonly string[], nam
   for (const clause of text.split(/(?<=[。；;])|[，,]/)) {
     if (!clause) continue;
     const verb = outfitTransition(clause)
-      ? clause.search(/换|穿|披|裹|解开|扣|敞开|脱|更衣/)
+      ? witnessesEnabled()
+        ? clause.search(/已(?:经)?不是|换|穿|披|裹|围|解开|扣|敞开|脱|更衣/)
+        : clause.search(/换|穿|披|裹|解开|扣|敞开|脱|更衣/)
       : clause.search(
           /换上|换好|去换装|上车换装|开始换装|完成换装|穿[了上着回好]|摘下|摘掉|脱[下掉去]|身穿|一件紧身短袖|披上|戴上/,
         );
@@ -111,7 +121,9 @@ export function clothingSubjects(text: string, spellings: readonly string[], nam
         .match(/(?:睡袍|浴袍)/g)
         ?.at(-1);
       if (item && owner.length === 1) {
-        byName.set(owner[0], '穿上' + item);
+        // An indirect "put it on" retains the legacy coarse descriptor. Only
+        // a named wear predicate is strong enough to choose the new form.
+        byName.set(owner[0], witnessesEnabled() && item === '睡袍' ? item + '，' + clause : '穿上' + item);
         continue;
       }
     }
@@ -168,6 +180,16 @@ function advance(track: Track, point: ScenePoint, targeted: boolean): void {
             : 'other';
     for (const layer of ['outer', 'dress', 'top', 'bottom'] as const) {
       if (!track.removed.has(layer)) suspend(track, layer);
+    }
+    if (witnessesEnabled()) {
+      const acc = stateOf(track).layers.accessory;
+      if (acc?.state === 'set') {
+        const tags = acc.tags.filter((x) => !/\b(?:tie|necktie|bowtie|hat|cap)\b/i.test(x));
+        if (tags.length !== acc.tags.length) {
+          track.patch.layers.accessory = { state: tags.length ? 'set' : 'stale', tags, conditions: {} };
+          track.corrected.add('accessory');
+        }
+      }
     }
     if (transfer.kind === 'robe') {
       track.explicit.set('dress', transfer.garment);
@@ -396,10 +418,23 @@ function projectVisible(
       !observed.layers.accessory?.tags.includes('face mask')
     )
       add.push('face mask');
+    if (witnessesEnabled() && track.home && layer === 'footwear' && !/鞋|靴/.test(track.context)) continue;
     if (track.bed && (layer === 'outer' || layer === 'footwear')) continue;
     const old = active.layers[layer];
     const shown = observed.layers[layer];
     const rights = mask.cells.get(layer)!;
+    if (
+      witnessesEnabled() &&
+      layer === 'innerwear' &&
+      /wrap robe|wrapped towel|bathrobe/.test(
+        track.explicit.get('dress') ?? active.layers.dress?.form ?? active.layers.dress?.tags.join(' ') ?? '',
+      ) &&
+      !/open robe|open bathrobe/.test(tag)
+    ) {
+      for (const v of shown?.tags ?? []) remove.add(tokenKey(v));
+      delete observed.layers[layer];
+      continue;
+    }
     const explicit = track.explicit.get(layer);
     if (shown?.state === 'set' && !explicit && outdated(track, layer, shown.tags)) {
       if (rights.removeConflict) for (const word of shown.tags) remove.add(tokenKey(word));
@@ -685,7 +720,34 @@ export function reconcileWardrobe({ history, profiles, segments, plan, original,
     }
   }
   let sequence = 0;
-  for (const { point, indices } of moments()) {
+  // Unowned descriptions are pending for one adjacent real paragraph only.
+  let pendingRobe = false,
+    pendingLegs = false;
+  let observer: string | undefined;
+  for (const { point: sourcePoint, indices } of moments()) {
+    const point = { ...sourcePoint };
+    if (witnessesEnabled()) {
+      if (point.away || point.day) pendingRobe = pendingLegs = false;
+      const text = point.narrative;
+      const owners = [...mentionedActors(text, spellings, names)].filter(Boolean);
+      const target = owners.length === 1 ? tracks.get(owners[0]) : undefined;
+      if (target && pendingRobe && /穿好|穿上|穿了起来/.test(text) && !/没|未|想|准备/.test(text)) {
+        point.narrative = text.replace(/穿好|穿上|穿了起来/, '穿好内层和睡袍');
+        point.change = true;
+      }
+      if (
+        target &&
+        owners[0] !== observer &&
+        pendingLegs &&
+        /停在.{0,5}面前|来人是|走到.{0,5}面前/.test(text)
+      ) {
+        target.patch.layers.legwear = { state: 'set', tags: ['black long stockings'], conditions: {} };
+        target.corrected.add('legwear');
+      }
+      pendingLegs = !point.away && /(?:看到|看见|望见).{0,12}腿.{0,6}长筒黑丝/.test(text);
+      observer = pendingLegs ? owners[0] : undefined;
+      pendingRobe = !point.away && /床上.{0,12}内层.{0,4}睡袍/.test(text);
+    }
     const real = indices.filter(
       (i) => !nonRealFrame(plan.images[i]) && !(original?.[i] && nonRealFrame(original[i])),
     );
@@ -906,8 +968,19 @@ export function reconcileWardrobe({ history, profiles, segments, plan, original,
       )
         continue;
       const record = parseOutfit(atom).layers[layer];
+      if (witnessesEnabled() && record && atom === 'wrap robe') {
+        record.form = 'wrap robe';
+        record.tags = ['nightgown']; // v1 readers use the generic sleepwear category
+      }
       const fit = track.patch.layers[layer]?.fit;
       if (shotsEnabled() && record && layer === 'outer' && fit) record.fit = fit;
+      if (witnessesEnabled() && record && layer === 'outer' && track.patch.layers.outer?.state === 'set') {
+        // A closure or fit update is not a replacement. Keep ID and orthogonal damage axes.
+        const before = track.patch.layers.outer;
+        record.itemId = before.itemId;
+        record.conditions = { ...before.conditions, ...record.conditions };
+        record.closure = before.closure ?? record.closure;
+      }
       track.patch.layers[layer] = record;
     }
     if (hasWardrobe(track.patch)) changes.set(name, track.patch);
@@ -1003,6 +1076,57 @@ function garmentFacts(
     }
     const clear = (k: GarmentLayer, itemId = old(k)?.itemId) =>
       commit(k, { state: 'cleared', tags: [absent[k]], conditions: {}, ...(itemId ? { itemId } : {}) });
+    if (witnessesEnabled()) {
+      const set = (k: GarmentLayer, tag: string) =>
+        commit(k, { state: 'set', tags: [tag], conditions: {}, itemId: id(k, old(k)?.itemId) });
+      // Adjacent nominal descriptions may complete the wear predicate. A
+      // bystander's description cannot trigger an unowned outfit change.
+      const palette: Record<string, string> = {
+        米白: 'ivory',
+        白: 'white',
+        黑: 'black',
+        蓝: 'blue',
+        红: 'red',
+        粉: 'pink',
+        灰: 'gray',
+        米: 'beige',
+      };
+      const phrase = c.match(
+        /(米白|白|黑|蓝|红|粉|灰|米)?(?:色)?的?(短袖|长袖)(?:的)?(短裤|长裤|大花裙|碎花裙|印花裙|连衣裙)/,
+      );
+      if (phrase && !/看到|见到|望着|衣架|打量|打算|喜欢/.test(c) && (t.outfit || /穿|换|一身/.test(c))) {
+        const shade = phrase[1] ? palette[phrase[1]] + ' ' : '';
+        const sleeve = phrase[2] === '长袖' ? 'long sleeve' : 'short sleeve';
+        if (phrase[3].endsWith('裙'))
+          set('dress', shade + sleeve + (phrase[3] === '连衣裙' ? ' dress' : ' floral dress'));
+        else {
+          set('top', shade + sleeve + ' shirt');
+          set('bottom', shade + (phrase[3] === '短裤' ? 'shorts' : 'pants'));
+        }
+      }
+      if (/斜戴.{0,5}圆帽/.test(c)) set('accessory', 'tilted round hat');
+      if (/披着睡衣/.test(c)) {
+        set('dress', 'draped pajamas');
+        t.home = true;
+      }
+      if (/睡衣外.{0,4}披.{0,5}牛仔(?:服|外套|夹克)/.test(c)) {
+        set('dress', 'pajamas');
+        commit('outer', {
+          state: 'set',
+          tags: ['draped denim jacket'],
+          fit: 'draped',
+          conditions: {},
+          itemId: t.before.layers.outer?.itemId ?? id('outer'),
+        });
+      }
+      if (/进(?:了)?家门|回到家/.test(c) && !/鞋|靴/.test(text)) t.home = true;
+      if (/染血|渗血|沾血|血迹/.test(c) && /衣袖|袖口/.test(c)) {
+        const layer = /外套|风衣/.test(c) ? 'outer' : 'top';
+        const row = old(layer);
+        if (row) commit(layer, { ...row, conditions: { ...row.conditions, blood: 'blood on sleeve' } });
+      }
+      if (/脱(?:下|了|掉)?外套/.test(c) && !send) clear('outer');
+    }
     if (!hasTape && /手心|掌心/.test(c) && /汗/.test(c)) t.patch.conditions.sweat = 'sweaty palms';
     if (/脱(?:下|掉|去|了)?鞋|赤脚|没穿鞋/.test(c)) clear('footwear');
     if (/裸腿|脱(?:下|掉|去|了)?.{0,5}袜|袜子都脱/.test(c)) clear('legwear');
@@ -1139,6 +1263,26 @@ function eligibleAtoms(tag: string, t: Track) {
   const held = state.layers.accessory?.tags ?? [];
   const keep = tag.split(',').filter((atom) => {
     const key = tokenKey(atom);
+    if (witnessesEnabled()) {
+      if (t.home && !/鞋|靴|赤脚/.test(t.context) && /barefoot|boots?|heels?|sneakers?/.test(key))
+        return false;
+      if (
+        t.context.includes('床边') &&
+        !/睡衣|睡裙/.test(t.context) &&
+        !state.layers.dress?.tags.some((x) => /pajamas|nightgown/.test(x)) &&
+        /pajamas|nightgown/.test(key)
+      )
+        return false;
+      if (
+        (t.bed || t.home) &&
+        !/眼镜|墨镜/.test(t.context) &&
+        /^(?:sunglasses|glasses|wearing glasses)$/.test(key) &&
+        !held.some((t) => tokenKey(t) === key)
+      )
+        return false;
+      if (t.context.includes('装束') && /\b(?:necktie|tie)\b/.test(key) && !/领带/.test(t.context))
+        return false;
+    }
     if (t.protectSocks && /no socks|socks removed/.test(key)) return false;
     if ((t.bed || /被窝|被下/.test(t.context)) && /barefoot/.test(key)) return false;
     if (
@@ -1146,6 +1290,12 @@ function eligibleAtoms(tag: string, t: Track) {
       !state.layers.legwear &&
       !/丝袜|长筒袜/.test(t.context) &&
       /pantyhose|thighhighs|stockings/.test(key)
+    )
+      return false;
+    if (
+      witnessesEnabled() &&
+      ((/摘下眼罩|解开.{0,3}绳|解除束缚|回到现实/.test(t.context) && /blindfold|rope/.test(key)) ||
+        (/建议|拒绝/.test(t.context) && /face mask/.test(key) && !/戴上口罩/.test(t.context)))
     )
       return false;
     if (held.some((x) => tokenKey(x) === key)) return true;

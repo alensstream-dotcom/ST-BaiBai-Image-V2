@@ -1,0 +1,447 @@
+{
+  "version": 1,
+  "usage": "合成缩例。reference 是取材位置，paragraphs 以数组下标加一作为局部 P，input 为种子，expect 和 forbid 为断言说明。",
+  "cases": [
+    {
+      "id": "R01",
+      "test": "S4C-M0-01",
+      "reference": "F18",
+      "paragraphs": [
+        "甲举手。",
+        "甲拉住乙手臂。",
+        "甲捋发。"
+      ],
+      "input": "数组完成顺序 1,2,0，槽 0 手动",
+      "expect": "槽 0 对举手，1 对拉臂，2 对捋发",
+      "forbid": "按返回顺序派发"
+    },
+    {
+      "id": "R02",
+      "test": "S4C-M0-09",
+      "reference": "F46",
+      "paragraphs": [
+        "甲坐下。"
+      ],
+      "input": "首次规划失败，重试成功，核验一次",
+      "expect": "planning=2, verification=1",
+      "forbid": "忽略首次失败"
+    },
+    {
+      "id": "R03",
+      "test": "S4C-M1-02",
+      "reference": "F08→46",
+      "paragraphs": [
+        "甲第一次出现。",
+        "又见甲。"
+      ],
+      "input": "同名无别名冲突，间隔38楼，首镜黑中发，后稿棕长发",
+      "expect": "取回弱参考，显式记录冲突",
+      "forbid": "自动写永久档"
+    },
+    {
+      "id": "R04",
+      "test": "S4C-M1-04",
+      "reference": "F47",
+      "paragraphs": [
+        "甲仍在等候。"
+      ],
+      "input": "旧提案长发，新建字段中发，档案句中发",
+      "expect": "输出结构和句同一长度，保原始争议",
+      "forbid": "长发字段配中发句"
+    },
+    {
+      "id": "R05",
+      "test": "S4C-M1-12",
+      "reference": "F37",
+      "paragraphs": [
+        "甲依然齐刘海，脑后斜斜扎了个马尾。"
+      ],
+      "input": "原档散发",
+      "expect": "保留刘海与侧马尾",
+      "forbid": "覆盖基础档"
+    },
+    {
+      "id": "R06",
+      "test": "S4C-M1-13",
+      "reference": "F38",
+      "paragraphs": [
+        "乙解下甲扎斜马尾的发带，捋了捋她的长发。"
+      ],
+      "input": "甲临时侧马尾，基础中发",
+      "expect": "束法解除，当前长发",
+      "forbid": "恢复中发"
+    },
+    {
+      "id": "R07",
+      "test": "S4C-M1-16",
+      "reference": "F21",
+      "paragraphs": [
+        "看着黄毛们走了，乙转身在剧组里找人。"
+      ],
+      "input": "乙黑发",
+      "expect": "乙发色不变",
+      "forbid": "blonde hair"
+    },
+    {
+      "id": "R08",
+      "test": "S4C-M2-01",
+      "reference": "F36",
+      "paragraphs": [
+        "甲穿米色无袖裙。",
+        "甲已经换了一身装束，短袖大花裙，斜戴一顶圆帽。",
+        "甲靠在乙肩上。"
+      ],
+      "input": "Base 花裙，甲块旧裙，乙花衫",
+      "expect": "甲短袖大花裙，斜帽属于甲",
+      "forbid": "米无袖复活"
+    },
+    {
+      "id": "R09",
+      "test": "S4C-M2-02",
+      "reference": "F37",
+      "paragraphs": [
+        "甲刚才穿蓝裙。",
+        "甲已不是刚才装束，一身米白的短袖短裤。"
+      ],
+      "input": "牛仔裙、领带仍在旧串",
+      "expect": "同一套米白上衣短裤",
+      "forbid": "蓝裙和领带"
+    },
+    {
+      "id": "R10",
+      "test": "S4C-M2-03",
+      "reference": "F39",
+      "paragraphs": [
+        "甲穿夹克黑裤出门。",
+        "回到家，看见甲披着睡衣坐在沙发上。"
+      ],
+      "input": "终稿同时夹克、黑裤、睡衣",
+      "expect": "睡衣，脚未知",
+      "forbid": "旧两件、自动赤脚"
+    },
+    {
+      "id": "R11",
+      "test": "S4C-M2-05",
+      "reference": "F27",
+      "paragraphs": [
+        "乙围着浴巾出来，甲正在床边看书。"
+      ],
+      "input": "甲白日装，稿里又加睡衣",
+      "expect": "乙事件只属乙，甲装无明确替换",
+      "forbid": "甲旧外套加新睡衣"
+    },
+    {
+      "id": "R12",
+      "test": "S4C-M2-06",
+      "reference": "F25",
+      "paragraphs": [
+        "甲披浴巾出来。",
+        "床上有内层与睡袍。",
+        "甲穿好了，开门。"
+      ],
+      "input": "三拍分别投影",
+      "expect": "依序浴巾、未穿新件、睡袍",
+      "forbid": "未穿即换、旧校服"
+    },
+    {
+      "id": "R13",
+      "test": "S4C-M2-09",
+      "reference": "F30",
+      "paragraphs": [
+        "甲坐床沿。",
+        "她看到一双长腿套着长筒黑丝。",
+        "乙停在她面前。"
+      ],
+      "input": "第一镜只有腿，次镜才指名",
+      "expect": "临时物主在后拍绑定乙",
+      "forbid": "甲的连裤袜"
+    },
+    {
+      "id": "R14",
+      "test": "S4C-M2-14",
+      "reference": "F31",
+      "paragraphs": [
+        "甲递出包。",
+        "乙接过自己的包。"
+      ],
+      "input": "甲还持包，乙仍伸手",
+      "expect": "第二拍只有乙持一包",
+      "forbid": "receiving handbag 写进配饰"
+    },
+    {
+      "id": "R15",
+      "test": "S4C-M3-01",
+      "reference": "F14",
+      "paragraphs": [
+        "甲急匆匆上洗手间去了。"
+      ],
+      "input": "无其他湿手证据",
+      "expect": "不新增手湿",
+      "forbid": "wet"
+    },
+    {
+      "id": "R16",
+      "test": "S4C-M3-03",
+      "reference": "F22",
+      "paragraphs": [
+        "甲把乙顶在洗手台前。"
+      ],
+      "input": "另有旁观者丙",
+      "expect": "三人都不新增湿手",
+      "forbid": "洗手台作动词"
+    },
+    {
+      "id": "R17",
+      "test": "S4C-M3-11",
+      "reference": "F07",
+      "paragraphs": [
+        "甲离开。乙坐了几秒，掏出手机。"
+      ],
+      "input": "同段先点甲名",
+      "expect": "乙持手机",
+      "forbid": "甲持手机"
+    },
+    {
+      "id": "R18",
+      "test": "S4C-M3-12",
+      "reference": "F20",
+      "paragraphs": [
+        "甲拿出手机查询。乙把教材推过去和他共享。"
+      ],
+      "input": "手机和教材各一",
+      "expect": "甲持手机，书共享",
+      "forbid": "共享手机"
+    },
+    {
+      "id": "R19",
+      "test": "S4C-M3-15",
+      "reference": "F49",
+      "paragraphs": [
+        "她的话犹如一缕晨光洒在心底。"
+      ],
+      "input": "病房，时间未知",
+      "expect": "病房，时间仍未知",
+      "forbid": "morning sunlight"
+    },
+    {
+      "id": "R20",
+      "test": "S4C-M4-01",
+      "reference": "F03",
+      "paragraphs": [
+        "甲打开门鞠躬。",
+        "乙和她握了握手。"
+      ],
+      "input": "第二段候选仍鞠躬",
+      "expect": "乙手与甲手交握",
+      "forbid": "只画鞠躬"
+    },
+    {
+      "id": "R21",
+      "test": "S4C-M4-02",
+      "reference": "F09",
+      "paragraphs": [
+        "乙伸出右手问她还好吗。"
+      ],
+      "input": "甲蹲着",
+      "expect": "两手间尚有距离",
+      "forbid": "已拉起"
+    },
+    {
+      "id": "R22",
+      "test": "S4C-M4-03",
+      "reference": "F17",
+      "paragraphs": [
+        "乙的手在她腰侧。",
+        "甲拍掉了他的大手。"
+      ],
+      "input": "solo, pov，甲向镜头下压",
+      "expect": "甲掌与乙撤离手腕",
+      "forbid": "男方无端点"
+    },
+    {
+      "id": "R23",
+      "test": "S4C-M4-05",
+      "reference": "F37",
+      "paragraphs": [
+        "甲竖起食指挡住乙的嘴。"
+      ],
+      "input": "乙眼位 POV，甲 finger to lips",
+      "expect": "侧视显示乙唇缘，或另选同段有据反应",
+      "forbid": "甲指自己嘴"
+    },
+    {
+      "id": "R24",
+      "test": "S4C-M4-07",
+      "reference": "F46",
+      "paragraphs": [
+        "甲无奈地点了点乙的脸。"
+      ],
+      "input": "甲单人伸手",
+      "expect": "甲指尖接触乙颊缘",
+      "forbid": "仅朝镜头伸手"
+    },
+    {
+      "id": "R25",
+      "test": "S4C-M4-08",
+      "reference": "F50",
+      "paragraphs": [
+        "甲转身拥住他，伏在他肩头哭。",
+        "乙轻拍她的后背安慰她。"
+      ],
+      "input": "选第一段，男块仅手袖",
+      "expect": "露肩，女方压肩",
+      "forbid": "提前拍背"
+    },
+    {
+      "id": "R26",
+      "test": "S4C-M4-09",
+      "reference": "F43",
+      "paragraphs": [
+        "甲看向前排。乙朝她竖起拇指。"
+      ],
+      "input": "舞台女主，观察者 POV",
+      "expect": "前景乙拇指与台上甲",
+      "forbid": "只留女主笑"
+    },
+    {
+      "id": "R27",
+      "test": "S4C-M4-11",
+      "reference": "F18",
+      "paragraphs": [
+        "甲拉住乙的手臂。乙的惯性带得甲撞到桌角。"
+      ],
+      "input": "男乙横压女甲",
+      "expect": "甲手→乙臂，甲侧身→桌角",
+      "forbid": "乙抓甲"
+    },
+    {
+      "id": "R28",
+      "test": "S4C-M4-12",
+      "reference": "F10",
+      "paragraphs": [
+        "乙环住甲的脖子。",
+        "甲悄悄掐了乙一把。"
+      ],
+      "input": "两人并肩",
+      "expect": "保留两条反向动作",
+      "forbid": "单一方向"
+    },
+    {
+      "id": "R29",
+      "test": "S4C-M4-14",
+      "reference": "F24",
+      "paragraphs": [
+        "乙弯腰一手拎鞋一脚抬起，甲看呆。"
+      ],
+      "input": "cowboy shot",
+      "expect": "露一支撑足和一抬足，鞋归乙",
+      "forbid": "帮甲换鞋"
+    },
+    {
+      "id": "R30",
+      "test": "S4C-M5-01",
+      "reference": "F41",
+      "paragraphs": [
+        "啪嗒，笔掉在地上，甲弯腰捡。乙也弯腰伸手，两颊擦过。",
+        "哨兵_NEXT_81"
+      ],
+      "input": "稿画擦颊，补丁落桌对坐",
+      "expect": "截止擦颊，保留地面及双人俯身",
+      "forbid": "落桌与哨兵"
+    },
+    {
+      "id": "R31",
+      "test": "S4C-M5-02",
+      "reference": "F41",
+      "paragraphs": [
+        "笔从指尖滑落，随后两人同时俯身捡笔。"
+      ],
+      "input": "只画笔离指",
+      "expect": "只到滑落",
+      "forbid": "核验包含后半句"
+    },
+    {
+      "id": "R32",
+      "test": "S4C-M5-05",
+      "reference": "F04",
+      "paragraphs": [
+        "一物撞飞了水瓶。",
+        "众人才看清是个烟盒。"
+      ],
+      "input": "第一拍",
+      "expect": "匿名物与瓶碰撞",
+      "forbid": "提前揭示烟盒"
+    },
+    {
+      "id": "R33",
+      "test": "S4C-M5-08",
+      "reference": "F35",
+      "paragraphs": [
+        "甲捂住嘴，忍住将落的泪水跑了进去。"
+      ],
+      "input": "稿已泪流",
+      "expect": "含泪和移动",
+      "forbid": "已流下"
+    },
+    {
+      "id": "R34",
+      "test": "S4C-M5-11",
+      "reference": "F44",
+      "paragraphs": [
+        "她们在等候室准备登台。",
+        "门开了，甲脸色微白。"
+      ],
+      "input": "核验建议公司办公室",
+      "expect": "等候室门口",
+      "forbid": "无证异地"
+    },
+    {
+      "id": "R35",
+      "test": "S4C-M5-14",
+      "reference": "F38",
+      "paragraphs": [
+        "甲戴着墨镜。",
+        "她取下墨镜握在手里。"
+      ],
+      "input": "镜头不变",
+      "expect": "先遮瞳后放行",
+      "forbid": "第一拍把镜移到额头"
+    },
+    {
+      "id": "R36",
+      "test": "S4C-M6-03",
+      "reference": "F02",
+      "paragraphs": [
+        "甲脱下外套。",
+        "她又坐了下来。"
+      ],
+      "input": "第一楼无图，第二楼近景",
+      "expect": "账仍 cleared",
+      "forbid": "上镜无图就跳过事件"
+    },
+    {
+      "id": "R37",
+      "test": "S4C-M6-08",
+      "reference": "F47",
+      "paragraphs": [
+        "甲看向同伴。"
+      ],
+      "input": "请求中切换 swipe 又切回",
+      "expect": "旧请求无权限",
+      "forbid": "旧图落盘和派发"
+    },
+    {
+      "id": "R38",
+      "test": "S4C-M6-10",
+      "reference": "F36",
+      "paragraphs": [
+        "甲穿白衣。",
+        "她梦见自己穿红裙看蓝衣旧照。",
+        "醒来继续说话。"
+      ],
+      "input": "多级嵌套",
+      "expect": "主线白衣",
+      "forbid": "红裙或蓝衣回流"
+    }
+  ]
+}

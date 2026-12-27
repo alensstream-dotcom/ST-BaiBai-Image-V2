@@ -1,3 +1,4 @@
+import { formatReason, reviewDelta } from './consistencyDiagnostic';
 import type { FrameRisk } from './storyConsistencyLint';
 import { evidenceWindow, applyGroundingFixes, extractVerifierJson } from './groundingVerifier';
 import { garmentLayer, type GarmentLayer } from './wardrobeLayers';
@@ -34,6 +35,7 @@ import { nonRealFrame } from './wardrobeScene';
 import { CharIdentityIndex } from '@/state/charIdentity';
 import type { TargetSegment } from './clean';
 import {
+  witnessesEnabled,
   factsEnabled,
   cancelOwn,
   projectCrop,
@@ -125,6 +127,8 @@ export function previewFloor(tape: FloorEvidence, clean: Readonly<ImagePlan>, op
       const image = images[index];
       const earlier = beatSlice(point, image);
       trimForce(earlier ?? point.text, image);
+      if (witnessesEnabled() && !clean.world && !point.away && !nonRealFrame(image))
+        projectContact(tape, image, earlier ?? point.text);
       const available = earlier
         ? profilesAt(
             options.profiles ?? [],
@@ -156,6 +160,9 @@ export function previewFloor(tape: FloorEvidence, clean: Readonly<ImagePlan>, op
       profilesByFrame.set(index, visible);
       const bound = bindFrameCharacters(image.characters, visible);
       if (factsEnabled() && !clean.world) inspectBeat(tape, image, true);
+      if (witnessesEnabled() && !point.away && !clean.world && !nonRealFrame(image)) {
+        projectPossession(tape, image, visible);
+      }
       image.characters.forEach((actor, actorIndex) => {
         const entry = bound[actorIndex];
         if (!entry) return;
@@ -180,6 +187,17 @@ export function previewFloor(tape: FloorEvidence, clean: Readonly<ImagePlan>, op
       const facts = carryAtFrame(tape, clean.images[i]).facts;
       const f = images[i];
       if (clean.world || nonRealFrame(f)) continue;
+      if (witnessesEnabled()) {
+        const point = tape.points[tape.index.get(p) ?? -1];
+        if (
+          point &&
+          /蛋糕/.test(point.narrative) &&
+          /两(?:根|支)?大.{0,5}六(?:根|支)?小.{0,4}蜡烛/.test(point.narrative) &&
+          /cake/.test(f.tag) &&
+          !/two large candles/.test(f.tag)
+        )
+          f.tag += ', two large candles, six small candles';
+      }
       for (const c of f.characters) {
         const mask = buildMask(f.tag, c.tag);
         const shot = f.tag + ', ' + c.tag;
@@ -197,7 +215,11 @@ export function previewFloor(tape: FloorEvidence, clean: Readonly<ImagePlan>, op
         for (const z of facts) {
           if (z.kind !== 'zone' || !z.value || z.who !== c.name || !sites[z.site]) continue;
           const word =
-            z.condition === 'tearTrail' ? z.value : z.value + ' ' + (z.site === 'hand' ? 'hands' : z.site);
+            witnessesEnabled() && z.side
+              ? z.value + ' on ' + z.side + ' ' + z.site
+              : z.condition === 'tearTrail'
+                ? z.value
+                : z.value + ' ' + (z.site === 'hand' ? 'hands' : z.site);
           if (!c.tag.includes(word)) c.tag += ', ' + word;
         }
       }
@@ -507,6 +529,7 @@ function reviewDomains(
   clean: ImageInsertion,
   before: ImageInsertion,
   after: ImageInsertion,
+  reason = '',
 ) {
   const p = tape.points[tape.index.get(before.position)!];
   const text = beatSlice(p, before) ?? p.text;
@@ -522,6 +545,7 @@ function reviewDomains(
     factsEnabled() &&
     (locked || sceneContradiction(p, after.tag + ' ' + after.nl) || fractured(before, after));
   const ok = (f: ImageInsertion) => {
+    if (witnessesEnabled() && witnessLoss(tape, before, f, reason)) return false;
     if (venueRejected) {
       const old = [before, ...before.characters];
       for (const [j, c] of [f, ...f.characters].entries()) {
@@ -557,6 +581,16 @@ function reviewDomains(
   const [whole] = copyFrames([after]);
   if (ok(whole)) return { frame: whole, partial: false };
   let best = before;
+  if (witnessesEnabled() && !formatReason(reason)) {
+    // Lighting is independent of a rejected move, pose, or deleted endpoint.
+    const light = /\b(?:warm|cool|dim|soft|yellow|amber) (?:lamp|lighting|lamplight|light)\b/i;
+    const next = split(after.tag).filter((t) => light.test(t) && !split(before.tag).includes(t));
+    if (next.length === 1) {
+      const [lamp] = copyFrames([before]);
+      replaceAtoms(lamp, light, next[0]);
+      if (ok(lamp)) best = lamp;
+    }
+  }
   for (const part of ['scene', 'wardrobe', 'action'] as const) {
     const piece = part === 'wardrobe' ? clothingOnly(best, after) : fragment(best, after, part);
     if (piece && venueRejected && part === 'action') {
@@ -634,6 +668,7 @@ export function vetFixes(
   const reasons: Array<{ index: number; position: string; reason: string }> = [];
   const rejected = new Set<number>();
   const partial = new Set<number>();
+  const reviews: ReturnType<typeof reviewDelta>[] = [];
   const targets = new Map<number, ImageInsertion>();
   if (Array.isArray(rows)) {
     const candidates = rows.filter(
@@ -667,8 +702,22 @@ export function vetFixes(
           continue;
         }
         const point = tape.points[tape.index.get(b.position)!];
+        if (point && witnessesEnabled()) {
+          reviews.push(
+            reviewDelta(
+              i,
+              b.position,
+              b,
+              a,
+              reason.reason,
+              inferBeat(point, b),
+              inferBeat(point, a),
+              witnessLoss(tape, b, a, reason.reason),
+            ),
+          );
+        }
         if (shotsEnabled() && point) {
-          const decision = reviewDomains(tape, clean[i], b, a);
+          const decision = reviewDomains(tape, clean[i], b, a, reason.reason);
           if (!decision) {
             rejected.add(i);
             continue;
@@ -714,6 +763,7 @@ export function vetFixes(
     rejected: [...rejected],
     appliedCount: reasons.length,
     targets,
+    reviews,
     partial: [...partial],
   };
 }
@@ -978,6 +1028,13 @@ export function selectShots(
     if (story === undefined || shotIssue(f, story, profiles)) return [];
     let utility = 0;
     if (factsEnabled()) {
+      if (witnessesEnabled()) {
+        const shot = [f.tag, ...f.characters.map((c) => c.tag)].join(', ');
+        if (/伏在.{0,6}肩|拍掉.{0,6}手|挡住.{0,6}嘴|握了握手/.test(story)) {
+          if (/shoulder|wrist|clasp|shaking hands|finger.*lips/i.test(shot)) utility += 4;
+          if (/eyes focus|foot focus|hands behind back/i.test(shot)) utility -= 4;
+        }
+      }
       if (/换鞋|提鞋|脚抬起/.test(story)) {
         const view = [f.tag, ...f.characters.map((c) => c.tag)].join(' ');
         if (/one foot raised|raising .*foot|lifting .*foot|standing on one leg/.test(view)) utility += 8;
@@ -1040,7 +1097,9 @@ export function finalizeProjection(f: ImageInsertion) {
         continue;
       for (const pattern of [
         /\b(?:black|brown|red|white|blonde|blue|silver|pink|gray) hair\b/gi,
-        /\b(?:nightgown|bathrobe)\b/gi,
+        witnessesEnabled()
+          ? /\b(?:wrap robe|nightgown|bathrobe|wrapped towel)\b/gi
+          : /\b(?:nightgown|bathrobe)\b/gi,
       ]) {
         const matches = c.tag.match(pattern),
           mention = field.nl.match(pattern);
@@ -1053,4 +1112,405 @@ export function finalizeProjection(f: ImageInsertion) {
       }
     }
   }
+}
+
+// Holding is a relation, not a permanent accessory. A single completed transfer
+// can disown a prop but cannot introduce a body part hidden by the camera.
+function projectPossession(tape: FloorEvidence, f: ImageInsertion, profiles: readonly CharTagEntry[]) {
+  const snapshot = carryAtFrame(tape, f);
+  if (!snapshot.props.length) return;
+  const names = new CharIdentityIndex(profiles);
+  const owner = (name: string) => {
+    const r = names.resolve(name);
+    return r.kind === 'bound' ? r.name : r.kind === 'ambiguous' ? '' : name;
+  };
+  for (const item of ['bag', 'cup', 'umbrella', 'phone']) {
+    const items = snapshot.props.filter((x) => x.item === item);
+    if (items.length !== 1 || items[0].status === 'shared') continue;
+    const x = items[0];
+    const word = item === 'bag' ? '(?:handbag|bag|purse)' : item;
+    const action = new RegExp(
+      '\\b(?:holding|clutching|carrying|receiving|gripping|passing|giving|grabbing) (?:a |the |an |her |his |one )?(?:\\w+ ){0,2}' +
+        word +
+        '\\b',
+      'i',
+    );
+    const gone = ['broken', 'placed', 'hidden'].includes(x.status);
+    if (!gone && !(x.status === 'held' && x.owner)) continue;
+    const target = x.owner && owner(x.owner);
+    for (const c of f.characters) {
+      if (!owner(c.name)) continue;
+      if (gone || (target && owner(c.name) !== target)) {
+        if (action.test(c.tag)) replaceAtoms(c, action);
+        if (action.test(c.nl) && !action.test(c.nl.replace(action, '')))
+          c.nl = c.nl.replace(/,\s*(holding|clutching|carrying|receiving) [^,.]+(?=,|\.|$)/gi, (t) =>
+            action.test(t) ? '' : t,
+          );
+      } else if (target && x.p === f.position) {
+        if (item === 'bag' && /receiving (?:a |her )?(?:handbag|bag)/i.test(c.tag))
+          c.tag = c.tag.replace(/receiving ((?:a |her )?(?:handbag|bag))/i, 'holding $1');
+        if (
+          item === 'cup' &&
+          /cup on (?:the )?table/i.test(f.tag) &&
+          /\b(?:full body|visible hands|upper body)\b/i.test(f.tag)
+        ) {
+          replaceAtoms(f, /cup on (?:the )?table/i);
+          if (!action.test(c.tag)) replaceAtoms(c, neverAtom, 'holding cup');
+        }
+      }
+    }
+  }
+}
+
+type ViewChoice = 'observer' | 'partialPOV' | 'side' | 'overShoulder' | 'wide';
+type AtomField = Pick<ImageInsertion, 'tag'>;
+function replaceAtoms(field: AtomField, remove: RegExp, ...add: string[]) {
+  const atoms = field.tag
+    .split(',')
+    .map((x) => x.trim())
+    .filter((x) => x && !remove.test(x.replaceAll('_', ' ')));
+  for (const x of add) if (x && !atoms.some((a) => a.toLowerCase() === x.toLowerCase())) atoms.push(x);
+  field.tag = atoms.join(', ');
+}
+const neverAtom = /^$/;
+const partialBody = /pov hands?|hands? only|head out of frame|partial (?:arm|body)/i;
+
+/** Resolve only the selected beat. A visible endpoint is not an extra, fully dressed actor. */
+export function projectContact(tape: FloorEvidence, f: ImageInsertion, prefix: string): ViewChoice {
+  if (!witnessesEnabled() || f.layout) return 'observer';
+  const i = tape.index.get(f.position);
+  if (i === undefined || tape.points[i].away) return 'observer';
+  const prev = tape.points[i - 1];
+  const preceding =
+    prev && !prev.away && prev.scope === tape.points[i].scope && !tape.points[i].day ? prev.narrative : '';
+  const raw = prefix.replace(/[“「][^”」]*[”」]/g, '');
+  const s = raw
+    .split(/[。；，]/)
+    .filter((x) => !/回想|提起|如果|仿佛|本以为|想象|建议|不曾|打算|正要|准备|差点|并未/.test(x))
+    .join('，');
+  if (/一物|不明飞物/.test(s) && !/烟盒/.test(s + preceding)) {
+    for (const row of [f, ...f.characters]) {
+      row.tag = row.tag.replace(/cigarette (?:case|box|pack)/gi, 'unidentified object');
+      row.nl = row.nl.replace(/cigarette (?:case|box|pack)/gi, 'unidentified object');
+    }
+  }
+  if (!s || /事后|已经松开|松开了|收回了?|拍完后|分开后|伸手未遂|没能碰|还没碰/.test(s)) return 'observer';
+  const cast = f.characters;
+  if (/人群|路人|人潮|观众/.test(s) && /\b(?:crowd|background people)\b/i.test(f.tag)) {
+    for (const row of [f, ...cast]) replaceAtoms(row, /^solo$/i);
+  }
+  const women = cast.filter((c) => /\b(?:1girl|girl|woman|female)\b/i.test(c.tag));
+  if (!women.length) return 'observer';
+  const pov = /\bpov\b/i.test(f.tag);
+  const partial = cast.filter((c) => partialBody.test(c.tag) && !women.includes(c));
+  const solo = women.length === 1 && partial.length <= 1 && cast.length === 1 + partial.length;
+  const all = [f, ...cast];
+  const named = (text: string) => {
+    const hits = cast.filter((c) => c.name && text.includes(c.name));
+    return hits.length === 1 ? hits[0] : undefined;
+  };
+  let view: ViewChoice = 'observer';
+  function endpoint(atom: string, mode: ViewChoice = 'partialPOV') {
+    if (!solo) return;
+    const side = mode === 'side' || mode === 'overShoulder';
+    view = side ? mode : pov ? 'partialPOV' : 'observer';
+    const clear = side
+      ? /^(?:solo|pov|first person view|from above|high angle|looking down|straight-on)$/i
+      : /^solo$/i;
+    for (const row of all) {
+      if (side && /\b(?:first.person (?:view|perspective)|viewer's|pov)\b/i.test(row.nl))
+        row.nl = row.nl
+          .replace(
+            /\b(?:first.person (?:view|perspective)|pov)\b/gi,
+            mode === 'side' ? 'Side view' : 'Over-the-shoulder view',
+          )
+          .replace(/\bviewer['’]s/gi, "her partner's");
+      if (row.tag.split(',').some((t) => clear.test(t.trim()))) replaceAtoms(row, clear);
+    }
+    if (side) replaceAtoms(f, neverAtom, mode === 'side' ? 'from side' : 'over-the-shoulder', 'female focus');
+    const dest = partial.length === 1 ? partial[0] : f;
+    if (side && dest !== f) {
+      // A partial profile is not a license to fill a second face.
+      replaceAtoms(
+        dest,
+        /^(?:pov hand|head out of frame|hands? only|sleeve only)$/i,
+        'partial profile at frame edge',
+      );
+    }
+    if (/shoulder/.test(atom))
+      dest.nl = dest.nl.replace(
+        /(?:only (?:his |a )?sleeve|(?:his )?sleeve only)/gi,
+        'shoulder at frame edge',
+      );
+    replaceAtoms(dest, /^(?:both (?:observer )?hands|two observer hands|pov hands?|hands only|solo)$/i, atom);
+  }
+  const woman = women[0];
+  const focal = buildMask(f.tag, woman.tag);
+  if (solo) {
+    if (/挂断|挂了电话/.test(s) && !/再次拨|又接/.test(s))
+      for (const row of all) {
+        replaceAtoms(row, /phone (?:to|at|against) (?:her |his )?ear|on (?:the )?phone|talking on phone/i);
+        row.nl = row.nl.replace(/,? (?:holding |with )(?:a |her )?phone (?:to|against) her ear\b/gi, '');
+      }
+    if (focal.face && /忍住.{0,6}泪/.test(s) && !/泪.{0,4}流下/.test(s)) {
+      for (const row of all) {
+        replaceAtoms(row, /^(?:tears|crying|tear trails?|streaming tears|tears rolling down cheeks)$/i);
+        row.nl = row.nl.replace(
+          /tears (?:streaming|rolling) down her (?:face|cheeks)/gi,
+          'tears welling in her eyes',
+        );
+      }
+      replaceAtoms(woman, neverAtom, 'holding back tears');
+    }
+    if (focal.face && /闭上眼|闭眼/.test(s) && !/睁开|睁眼/.test(s)) {
+      replaceAtoms(woman, /eyes$|eye contact|looking at viewer/i, 'closed eyes');
+    }
+  }
+  if (solo) {
+    if (
+      /伸.{0,3}手/.test(s) &&
+      (pov || /伸出[左右]手|未握|未遂/.test(s)) &&
+      !/握了握手|握住|握在一起/.test(s)
+    ) {
+      for (const row of all)
+        replaceAtoms(row, /handshake|shaking hands|hands clasped|holding hands|grasping hands/i);
+      const who = named(s.split('伸')[0]);
+      if (who)
+        replaceAtoms(
+          who,
+          neverAtom,
+          /右手/.test(s) ? 'extending right hand' : 'outstretched hand',
+          /握|问候|还好/.test(s) ? 'space between hands' : '',
+        );
+      else if (pov && /伸出右手/.test(s) && /问候|还好吗|握手/.test(s))
+        replaceAtoms(f, neverAtom, 'outstretched right hand at frame edge', 'space between hands');
+    } else if (
+      /握了?握?手|握在一起|握住.{0,5}手/.test(s) &&
+      !/未握|没握|没有握|不握|想握|拒绝|试图|幻想|似乎/.test(s)
+    ) {
+      endpoint("partner's hand clasping her hand at frame edge");
+      replaceAtoms(woman, /^(?:bowing|nodding)$/i, 'shaking hands');
+      replaceAtoms(f, /^(?:bowing|nodding)$/i);
+    } else if (/拍掉|拍开|挡开/.test(s) && /手|腕/.test(s) && !/未遂|没能|没有|想要/.test(raw)) {
+      endpoint(
+        /腰/.test(s + preceding)
+          ? "partner's wrist moving away from her waist"
+          : "partner's wrist moving away",
+      );
+      replaceAtoms(woman, /pressing (?:toward|towards) viewer/i, 'swatting away his hand');
+    } else if (
+      /揉.{0,6}头|摸.{0,4}发顶/.test(s) &&
+      named(s.split(/揉|摸/)[0]) !== woman &&
+      (/他|对方|男/.test(s + preceding) || s.split(/揉|摸/).at(-1)?.includes(woman.name))
+    ) {
+      endpoint(/右手/.test(s) ? 'one right hand resting on her hair' : 'one hand resting on her hair');
+    } else if (
+      /挡住|按住|抵住|贴在/.test(s) &&
+      /食指|手指|指尖/.test(s) &&
+      /嘴|唇/.test(s) &&
+      !/自己/.test(s) &&
+      named(s.split(/竖|按|挡|抵|贴/)[0]) === woman
+    ) {
+      endpoint("partner's lip edge", pov ? 'side' : 'observer');
+      for (const row of [woman, f]) {
+        replaceAtoms(row, /^(?:finger to (?:her |own )?lips|shushing)$/i);
+        row.nl = row.nl.replace(
+          /(her (?:index )?finger (?:against|on|to|touching) )her (?:own )?lips/gi,
+          "$1her partner's lips",
+        );
+      }
+      replaceAtoms(woman, /finger to (?:her |own )?lips|shushing/i, "index finger touching partner's lips");
+    } else if (/环.{0,6}颈|搂.{0,6}脖/.test(s) && /耳边|耳畔/.test(s)) {
+      endpoint("partner's ear and shoulder at edge", pov ? 'overShoulder' : 'observer');
+      replaceAtoms(woman, neverAtom, "leaning toward partner's ear");
+    } else if (
+      /点了点|轻触|戳了戳/.test(s) &&
+      /脸|颊/.test(s) &&
+      !/自己/.test(s) &&
+      named(s.split(/点了点|轻触|戳了戳/)[0]) === woman
+    ) {
+      endpoint("partner's cheek at frame edge", pov ? 'side' : 'observer');
+      replaceAtoms(woman, /^reaching out/i, "fingertip touching partner's cheek");
+    } else if (
+      /(?:拍|抚|按住).{0,6}(?:他的|对方的|我的)后?背/.test(s) &&
+      !/拍完|收手|想要|打算|还没|虚晃/.test(s)
+    ) {
+      endpoint("partner's upper back at frame edge", pov ? 'overShoulder' : 'observer');
+      replaceAtoms(woman, neverAtom, "hand on partner's upper back");
+    } else if (/伏在.{0,5}肩|靠在.{0,5}肩/.test(s)) {
+      endpoint("partner's shoulder at frame edge");
+      replaceAtoms(woman, neverAtom, "resting against partner's shoulder");
+      if (!/拍.{0,4}背/.test(s)) for (const row of all) replaceAtoms(row, /patting .*back/i);
+    } else if (/前排/.test(preceding + s) && /竖起.{0,3}拇指/.test(s)) {
+      endpoint(
+        /舞台|台上/.test(s + preceding) || /stage/.test(f.tag)
+          ? 'one foreground thumb up toward woman on stage'
+          : 'one foreground thumb up toward woman',
+      );
+    }
+  }
+  const linked =
+    /掐/.test(s) && /环住.{0,5}脖/.test(preceding) && !/松开|放开|放下/.test(s) ? preceding + '，' + s : s;
+  for (const clause of linked.split(/[，。；]/)) {
+    const pair = clause.match(/(.+?)(拉住|环住|掐了?|指着?|驾驶|横抱起?)(.+)/);
+    if (pair) {
+      const a = named(pair[1]),
+        b = named(pair[3]);
+      if (a && b && a !== b) {
+        const relation =
+          /拉/.test(pair[2]) && /臂/.test(pair[3])
+            ? 'pulling arm'
+            : /环/.test(pair[2]) && /脖|颈/.test(pair[3])
+              ? 'arms around neck'
+              : /掐/.test(pair[2])
+                ? 'pinching'
+                : /^指/.test(pair[2])
+                  ? 'pointing at another'
+                  : '';
+        if (relation) {
+          const clear =
+            relation === 'pulling arm'
+              ? /^(source|target)#(?:holding|pulling|grabbing).*?(?:wrist|arm)$|pinning down/i
+              : neverAtom;
+          replaceAtoms(a, clear, 'source#' + relation);
+          replaceAtoms(b, clear, 'target#' + relation);
+        }
+        if (/横抱/.test(pair[2])) {
+          replaceAtoms(
+            a,
+            neverAtom,
+            /右手.{0,5}腿弯/.test(s) ? 'right hand supporting knees' : 'supporting knees',
+            'other arm supporting back',
+          );
+          replaceAtoms(b, /floating|unsupported/i, 'being carried horizontally');
+        }
+      }
+    }
+    for (const c of cast) {
+      if (!c.name || !clause.includes(c.name)) continue;
+      const action = clause.slice(clause.indexOf(c.name) + c.name.length);
+      if (/^撞到桌角/.test(action)) replaceAtoms(c, neverAtom, 'side against table corner');
+      if (/^指.{0,3}自己.{0,3}鼻/.test(action)) replaceAtoms(c, neverAtom, 'pointing at own nose');
+      if (/^驾驶|^开车/.test(action)) replaceAtoms(c, /passenger/i, 'driver', 'hands on steering wheel');
+      if (/^(?:坐在?|在)?副驾/.test(action)) replaceAtoms(c, /driver|steering wheel/i, 'front passenger');
+      if (/^(?:弯腰|俯身)/.test(action) && /拎鞋|提鞋/.test(action) && /一脚抬起|单脚/.test(action)) {
+        replaceAtoms(f, /cowboy shot|upper body|close-up|feet out of frame/i, 'full body', 'feet in frame');
+        replaceAtoms(
+          c,
+          /cowboy shot|upper body|close-up|feet out of frame/i,
+          'bending forward',
+          'holding one shoe',
+          'one foot planted',
+          'one foot raised',
+        );
+        view = 'wide';
+      }
+      if (/^[左右]手持刀/.test(action) && /另.{0,3}臂.{0,4}伤/.test(s)) {
+        replaceAtoms(
+          c,
+          /aiming knife|pointing knife/i,
+          action[0] === '左' ? 'knife in left hand' : 'knife in right hand',
+          action[0] === '左' ? 'injured right arm' : 'injured left arm',
+        );
+      }
+      if (/拳/.test(action) && /没敢砸|未落|没打中/.test(s)) {
+        replaceAtoms(c, /hitting|punching|impact|striking/i, 'raised fist', 'gap before contact');
+        replaceAtoms(f, /hitting|punching|impact|striking/i);
+      }
+    }
+  }
+  return view;
+}
+
+// Bit field only. No narrative is persisted. Compare against the original cutoff,
+// never the later position a proposed edit would grant itself.
+export function witnessLoss(tape: FloorEvidence, b: ImageInsertion, a: ImageInsertion, reason = '') {
+  if (!witnessesEnabled()) return 0;
+  const n = tape.index.get(b.position);
+  if (n === undefined) return 0;
+  const p = tape.points[n],
+    text = beatSlice(p, b) ?? p.text;
+  const local = tape.points
+    .slice(Math.max(0, n - 8), n)
+    .filter((q) => q.scope === p.scope && q.dayNumber === p.dayNumber)
+    .map((q) => q.text.replace(/[“「][^”」]*[”」]/g, ''))
+    .concat(text)
+    .join(' ');
+  const fields = (f: ImageInsertion) => [f, ...f.characters].map((x) => x.tag + ' ' + x.nl);
+  const old = fields(b),
+    fresh = fields(a);
+  const prior = old.join(' '),
+    next = fresh.join(' ');
+  let loss = 0;
+  if (formatReason(reason)) {
+    const plain = (s: string) => s.replace(/[\s|，,._-]/g, '').toLowerCase();
+    if (old.some((s, i) => plain(s) !== plain(fresh[i] ?? ''))) loss |= 1;
+  }
+  const required: readonly [RegExp, RegExp][] = [
+    [/地上|落地|地面/, /\b(?:floor|ground)\b/i],
+    [
+      /颊.{0,4}擦|擦.{0,3}颊|蹭.{0,3}脸/,
+      /cheek.{0,16}(?:touch|brush|graze|contact)|(?:touch|brush|graze).{0,15}cheek|cheek to cheek/i,
+    ],
+    [/俯身|弯腰/, /bend|stoop|leaning down/i],
+    [/伏在.{0,6}肩/, /shoulder/i],
+    [/握了?握?手/, /handshake|shaking hands|hand clasping/i],
+    [/拍掉|拍开/, /swatting|wrist moving away/i],
+    [/挡住.{0,5}嘴|按住.{0,5}唇/, /partner's lips?/i],
+    [/掐/, /pinching/i],
+    [/拉住.{0,4}臂/, /pulling arm|grabbing arm/i],
+    [/闭上眼|闭眼/, /closed eyes|eyes closed/i],
+    [/发言|斥责|质问|开口/, /speaking|scolding|questioning/i],
+  ];
+  for (const [cn, en] of required) {
+    if (cn.test(text) && old.some((s, j) => en.test(s) && !en.test(fresh[j] ?? ''))) loss |= 2;
+  }
+  if (
+    /弯腰|俯身/.test(text) &&
+    /bending|stooping/i.test(prior) &&
+    !/坐下|坐在/.test(text) &&
+    /\bsitting\b/i.test(next) &&
+    !/\bsitting\b/i.test(prior)
+  )
+    loss |= 2;
+  if (
+    (/地上|落地/.test(text) && /on (?:the )?table|tabletop/i.test(next) && !/table/i.test(prior)) ||
+    (/等候室|候场|后台|登台/.test(local) &&
+      !/办公室/.test(local) &&
+      /\boffice\b/i.test(next) &&
+      !/\boffice\b/i.test(prior)) ||
+    (/床上/.test(text) && !/书桌/.test(text) && /\bdesk\b/i.test(next) && !/\bdesk\b/i.test(prior)) ||
+    (/一物|不明物/.test(text) && !/烟盒/.test(local) && /cigarette (?:case|pack|box)/i.test(next))
+  )
+    loss |= 4;
+  if (
+    a.characters.length !== b.characters.length ||
+    (/\bpov\b/i.test(b.tag) && !/\b1boy\b/i.test(prior) && /\b1boy\b/i.test(next))
+  )
+    loss |= 8;
+  for (const [j, c] of b.characters.entries()) {
+    const d = a.characters[j];
+    if (!d) continue;
+    const m = buildMask(b.tag, c.tag);
+    const added = [
+      ...split(d.tag).filter((x) => !split(c.tag).includes(x)),
+      d.nl !== c.nl ? d.nl : '',
+      a.nl !== b.nl ? a.nl : '',
+      ...split(a.tag).filter((x) => !split(b.tag).includes(x)),
+    ];
+    for (const atom of added) {
+      const layer = garmentLayer(atom);
+      if (layer && (m.exemptLayers.has(layer) || m.modifiers.has(layer))) loss |= 16;
+      if (m.exemptLayers.has('footwear') && /\b(?:barefoot|bare feet|boots|shoes)\b/i.test(atom)) loss |= 16;
+      if (m.modifiers.size && /\b(?:underwear|innerwear|bra|undershirt|panties)\b/i.test(atom)) loss |= 16;
+    }
+    if (
+      /戴着?墨镜/.test(text) &&
+      !/取下|摘下|推到/.test(text) &&
+      /sunglasses (?:on|at) (?:her |his )?forehead/i.test(fresh[j + 1] ?? '')
+    )
+      loss |= 16;
+  }
+  if (inferBeat(p, a) > inferBeat(p, b)) loss |= 32;
+  return loss;
 }

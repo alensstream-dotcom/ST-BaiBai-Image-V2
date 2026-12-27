@@ -18,6 +18,7 @@ import { entriesAtPosition, type PositionedCharOp } from './charAnchors';
 import type { TargetSegment } from './clean';
 import type { ImageInsertion, ImagePlan } from './protocol';
 import {
+  witnessesEnabled,
   shotsEnabled,
   nextEnabled,
   HEADLESS_CROP_TOKENS,
@@ -88,6 +89,7 @@ function checkCast(base: string[], actors: string[][]): LintCode | undefined {
 const propPattern = /\b(?:umbrella|parasol|camera|phone|smartphone|suitcase|backpack|key|book|guitar|violin|briefcase)\b/;
 function propOf(text: string) {
   const key = tokenKey(text);
+  if (witnessesEnabled() && /\b(?:handbag|purse|bag)\b/.test(key)) return 'bag';
   if (shotsEnabled() && /\bcup\b/.test(key)) return 'cup';
   return key.match(propPattern)?.[0] ?? key.match(/\b(?:black|white|red|blue|green|brown|grey|gray|yellow|pink|purple|beige|navy|tan)\s+(?:coat|jacket|overcoat|blazer)\b/)?.[0];
 }
@@ -492,6 +494,23 @@ function frameRisks(tape: FloorEvidence, plan: ImagePlan, hints: LintHint[]) {
         }
         if (/冷战/.test(p.text) && /happy|cheerful/.test(visual)) issue('EMOTION_CONFLICT');
         const cutoff = inferBeat(p, f);
+        if (witnessesEnabled()) {
+          const scope = beatSlice(p, f) ?? p.text;
+          const shown = tokenKey([visual, ...f.characters.map((c) => c.nl)].join(' '));
+          if (!/想象|未遂|正要|事后|松开|收回|未握|回想|说[：:]/.test(scope)) {
+            const gaps: readonly [RegExp, RegExp, string][] = [
+              [/握了握手|握在一起/, /clasp|shaking hands|handshake/, 'hands'],
+              [/拍掉.{0,6}手|拍开.{0,6}手/, /wrist|swatting.*hand/, 'wrist'],
+              [/伏在.{0,6}肩/, /shoulder/, 'shoulder'],
+              [/挡住.{0,7}嘴/, /finger.*(?:lips|mouth)|lips.*finger/, 'lips'],
+              [/拎鞋.{0,6}一脚抬起/, /one foot planted|standing on one (?:leg|foot)/, 'support'],
+            ];
+            for (const [event, endpoint, site] of gaps) {
+              // Missing evidence asks for review. It never revokes eligibility by itself.
+              if (event.test(scope) && !endpoint.test(shown)) issue('TARGET_UNCLEAR', undefined, site);
+            }
+          }
+        }
         const hands = new Map<string, string>();
         for (const e of p.edges ?? []) {
           if (e.beat > cutoff) continue;
@@ -511,7 +530,11 @@ function frameRisks(tape: FloorEvidence, plan: ImagePlan, hints: LintHint[]) {
                     : /揽/.test(e.verb)
                       ? /arm around|embracing/
                       : null;
-            if (reversed?.test(active) && !/being|by another/.test(active))
+            if (
+              reversed?.test(active) &&
+              !/being|by another/.test(active) &&
+              !(witnessesEnabled() && !reversed.test(active.replace(/target#[^,]*/g, '')))
+            )
               issue('ACTION_REVERSED', e.who, key);
           }
           if (e.hand) {
@@ -529,7 +552,9 @@ function frameRisks(tape: FloorEvidence, plan: ImagePlan, hints: LintHint[]) {
               : /背/.test(e.verb)
                 ? /piggyback|on (?:his |her |the )?back|carrying .*back/
                 : /横抱/.test(e.verb)
-                  ? /bridal carry|princess carry|in (?:his |her |the )?arms|cradl/
+                  ? witnessesEnabled()
+                    ? /bridal carry|princess carry|in (?:his |her |the )?arms|cradl|supporting knees.*supporting back/
+                    : /bridal carry|princess carry|in (?:his |her |the )?arms|cradl/
                   : /supporting|helping|arm around|holding (?:his |her |the )?arm/;
             const observable = /full body|visible (?:back|arms|torso)|both arms/.test(pair);
             if (

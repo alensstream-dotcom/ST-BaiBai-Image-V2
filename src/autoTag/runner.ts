@@ -1,4 +1,11 @@
-import { factPolicy, factsEnabled } from './visibilityMask';
+import {
+  witnessPolicy,
+  witnessesEnabled,
+  factPolicy,
+  factsEnabled,
+  shotPolicy,
+  shotsEnabled,
+} from './visibilityMask';
 import {
   inferBeat,
   beatSlice,
@@ -40,6 +47,8 @@ import { attachConsistencyDiagnostic, safeHistory } from '@/state/history';
 import {
   recordShots,
   recordFactDecision,
+  countCalls,
+  recordReview,
   appliedReasons,
   traceDecision,
   createDiagnostic,
@@ -81,7 +90,9 @@ import { rebaseImagePositions, type RebaseReport } from '@/autoTag/rebase';
 import { buildSlotTaskNote } from '@/autoTag/slotPlan';
 import {
   BBI_WARDROBE_EXTRA_KEY,
-  formatWardrobeBlock, storyKey,
+  formatWardrobeBlock,
+  coldReference,
+  storyKey,
   wardrobeHistory,
   makeWardrobeFloorDelta,
   readWardrobeFloorDelta,
@@ -108,7 +119,6 @@ import {
 } from '@/state/charTags';
 import { injectImageTags, parseComicPlan, parseImagePlan, type ImagePlan } from '@/autoTag/protocol';
 import { bakeAppearance, comicAppearance, type ComicLayout } from '@/backends/mossLayout';
-import { shotPolicy, shotsEnabled } from './visibilityMask';
 import { markForAutoGenerate } from '@/floor/autoGenerate';
 import { remapCollapsedSeqs } from '@/floor/collapseState';
 import { hasActiveGenInSwipe } from '@/floor/genState';
@@ -537,7 +547,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       profile,
       tagGenMode,
       focusGroups?.length ?? 0,
-      wardrobeBlock,
+      wardrobeBlock + (history && enhanced ? coldReference(history, preparedTarget.promptText) : ''),
     );
     if (!current()) return;
     if (qualify && !slot) {
@@ -836,11 +846,18 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     const clean = plan.images;
     let view = tape ? project(clean) : undefined;
     if (evidence && !tape) diagnostic('runForFloor:shadow', { groups: project(clean).groups.size });
-    if (tape && history && view && factPolicy.mode === 'shadow') {
+    if (
+      tape &&
+      history &&
+      view &&
+      (factPolicy.mode === 'shadow' || (factsEnabled() && witnessPolicy.mode === 'shadow'))
+    ) {
       // This scope is synchronous and never yields to the host or calls the API.
-      const saved = factPolicy.mode;
+      const baseline = view.images;
+      const policy = factPolicy.mode === 'shadow' ? factPolicy : witnessPolicy;
+      const saved = policy.mode;
       try {
-        factPolicy.mode = 'enforced';
+        policy.mode = 'enforced';
         const shadow = previewFloor(
           gather()!,
           { ...plan, images: clean },
@@ -852,9 +869,13 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           },
         );
         for (const [i, f] of shadow.images.entries())
-          recordFactDecision(summary, i, 'shadow', view.images[i], f);
+          if (policy === factPolicy) recordFactDecision(summary, i, 'shadow', view.images[i], f);
+        if (policy === witnessPolicy)
+          diagnostic('runForFloor:witness-shadow', {
+            changed: shadow.images.filter((f, i) => JSON.stringify(f) !== JSON.stringify(baseline[i])).length,
+          });
       } finally {
-        factPolicy.mode = saved;
+        policy.mode = saved;
       }
     }
     if (view) {
@@ -862,6 +883,15 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       if (factsEnabled())
         for (const [i, f] of view.images.entries()) {
           const collision = view.collisions.includes(i);
+          if (
+            witnessesEnabled() &&
+            history?.cold?.some((x) =>
+              f.characters.some(
+                (c) => c.name === x.name && x.hair.split(', ').some((atom) => !c.tag.includes(atom)),
+              ),
+            )
+          )
+            recordFactDecision(summary, i, 'local', f, f, ['COLD_REFERENCE']);
           if (collision || JSON.stringify(clean[i]) !== JSON.stringify(f))
             recordFactDecision(summary, i, 'local', clean[i], f, collision ? ['LOOK_COLLISION'] : []);
         }
@@ -1160,8 +1190,9 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
               )
             : undefined;
           if (vetted) {
-              for (const i of vetted.rejected)
-                recordFactDecision(summary, i, 'rejected', original[i], original[i], ['DOMAIN_REJECTED']);
+            for (const row of vetted.reviews) recordReview(summary, row);
+            for (const i of vetted.rejected)
+              recordFactDecision(summary, i, 'rejected', original[i], original[i], ['DOMAIN_REJECTED']);
             for (const index of vetted.partial)
               traceDecision(summary, 'verify', 'rejected', group.position, index);
             for (const index of vetted.rejected)
@@ -1703,7 +1734,10 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       summary.elapsedMs=Date.now()-started;
       traceDecision(summary,'commit',summary.saved?'saved':'stale');
       summary.path = path;
-      summary.calls = { planning, verification, total: planning + verification };
+      summary.calls = countCalls(planning, verification);
+      for (const row of summary.review ?? []) {
+        row.status = summary.reasons.some((r) => r.index === row.index) ? 'accepted' : 'rejected';
+      }
       attachConsistencyDiagnostic(requestIds, summary);
     });
     diagnostic('runForFloor:budget', { floor, ...budget, total: budget.planning + budget.verification });

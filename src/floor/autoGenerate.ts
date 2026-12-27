@@ -1,4 +1,4 @@
-import { factsEnabled } from '../autoTag/visibilityMask';
+import { witnessesEnabled, factsEnabled } from '../autoTag/visibilityMask';
 /**
  * 「写入 tag 后自动生成图片」握手(autoTag.autoGenerate,默认开)。
  *
@@ -107,12 +107,19 @@ export type ImageReceipt = {
   seq: number;
 };
 const dispatched = new Map<string, GenerationPermit>();
+// A result can outlive both dispatch and UI hydration. Keep the original
+// capability on the receipt itself, separate from the generator's live check.
+const receiptOwners = new WeakMap<ImageReceipt, () => boolean>();
 export const resultProofs = new WeakMap<object, ImageReceipt>();
 // Branch predicate is deliberately ephemeral. No chat id or message text is stored.
 export const pendingReceipts = new WeakMap<ImageReceipt, () => boolean>();
 export function assertActiveReceipt(result: object) {
   const receipt = resultProofs.get(result);
-  if (receipt && pendingReceipts.get(receipt)?.() === false)
+  if (
+    receipt &&
+    (pendingReceipts.get(receipt)?.() === false ||
+      (witnessesEnabled() && receiptOwners.get(receipt)?.() === false))
+  )
     throw new DOMException('生成所属分支或图签已变化', 'AbortError');
   return receipt;
 }
@@ -132,7 +139,9 @@ export function captureDispatch(
   const id = key(chat, messageId, swipeId, seq);
   const permit = dispatched.get(id);
   dispatched.delete(id);
-  return {
+  if (witnessesEnabled() && permit?.matches && !permit.matches())
+    throw new DOMException('图签已失效', 'AbortError');
+  const receipt: ImageReceipt = {
     origin: permit?.mode === 'auto' ? 'auto' : 'manual',
     hash,
     branch,
@@ -142,6 +151,8 @@ export function captureDispatch(
     requestId: Date.now().toString(36) + '-' + (++counter).toString(36),
     result: 'saved',
   };
+  if (witnessesEnabled() && permit?.matches) receiptOwners.set(receipt, permit.matches);
+  return receipt;
 }
 export function readReceipt(entry: { receipt?: ImageReceipt; meta?: unknown }) {
   const v = entry.receipt;

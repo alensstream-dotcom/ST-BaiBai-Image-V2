@@ -1,7 +1,14 @@
 import type { RiskCode } from './storyConsistencyLint';
 import { CharIdentityIndex, nameKey } from '@/state/charIdentity';
 import { safeProfile, withTemporaryHair } from './appearanceGuard';
-import { visibilityMask, factsEnabled, fabricConflict, shotsEnabled, nextEnabled } from './visibilityMask';
+import {
+  witnessesEnabled,
+  visibilityMask,
+  factsEnabled,
+  fabricConflict,
+  shotsEnabled,
+  nextEnabled,
+} from './visibilityMask';
 import { pending } from './wardrobeScene';
 import type { TargetSegment } from './clean';
 import type { StoryEvent } from './protocol';
@@ -114,7 +121,7 @@ export function collectEvidence(input: EvidenceInput): FloorEvidence {
       dayNumber++;
       last = {};
     }
-    const t = point.narrative;
+    const t = witnessesEnabled() ? positiveClauses(point.narrative) : point.narrative;
     const current = point.away ? {} : last;
     const place =
       factsEnabled() && /跨过门槛|走进屋|进入屋里|进入酒店|进酒店/.test(t)
@@ -222,8 +229,14 @@ export function collectEvidence(input: EvidenceInput): FloorEvidence {
             : mentions.length > 1
               ? nameKey(t).slice(mentions[j].at, mentions[j + 1]?.at)
               : t;
-        const color = part.match(/(深蓝|金黄|黑|金|黄|红|蓝|绿|粉|白)色?(?:头发|发|毛|假发)/);
-        if (color && /造型|拍摄|假发|剧组|MV|扮演|临时/i.test(point.text) && !/好像|仿佛|可能|大概/.test(part)) {
+        const color = (witnessesEnabled() ? part.replace(/[黄红金黑白]毛们/g, '') : part).match(
+          /(深蓝|金黄|黑|金|黄|红|蓝|绿|粉|白)色?(?:头发|发|毛|假发)/,
+        );
+        if (
+          color &&
+          /造型|拍摄|假发|剧组|MV|扮演|临时/i.test(point.text) &&
+          !/好像|仿佛|可能|大概/.test(part)
+        ) {
           facts.push({ kind: 'look', p: id, who, value: hairColors[color[1]] + ' hair' });
         }
         if (
@@ -240,8 +253,18 @@ export function collectEvidence(input: EvidenceInput): FloorEvidence {
         const hidden = identifyProp(point.text);
         if (hidden) props.push({ p: id, item: hidden, status: 'hidden' });
       }
-      if (nextEnabled() && subjects.length) props.push(...objectsAt(id, t, subjects, relations?.edges ?? []));
-      else if (prop && subjects.length) {
+      if (nextEnabled() && subjects.length) {
+        const source = witnessesEnabled()
+          ? positiveClauses(
+              (point.beats ?? [])
+                .filter((b) => b.phase === 'actual')
+                .map((b) => b.text)
+                .join(''),
+            )
+          : t;
+        const words = resolvedMentions.filter((m) => subjects.includes(m.name));
+        props.push(...objectsAt(id, source, subjects, relations?.edges ?? [], words));
+      } else if (prop && subjects.length) {
         const held = /拿着|举着|掏出|持有|抢回|握着|撑着|取出/.test(t);
         const handed = /交给|递给|递过/.test(t) && subjects.length === 2 && mentions[1]?.at > mentions[0]?.at;
         const status = /打碎|摔碎|破裂/.test(t)
@@ -332,6 +355,7 @@ export function collectEvidence(input: EvidenceInput): FloorEvidence {
 export type Zone = 'face' | 'hand' | 'hair' | 'arm' | 'leg' | 'foot' | 'body';
 export type Physical = import('./wardrobeLayers').Condition | 'swelling' | 'bruise' | 'disheveled';
 export interface ZoneFact {
+  side?: 'left' | 'right';
   p: string;
   who: string;
   site: Zone;
@@ -358,18 +382,54 @@ const signals: [Physical, RegExp, string][] = [
   ['bruise', /淤青|淤伤|bruise/, 'bruise'],
   ['disheveled', /凌乱|messy/, 'messy'],
 ];
+/** Negative, reported and figurative clauses cannot authorize a new fact. */
+function positiveClauses(s: string) {
+  return s
+    .replace(/[“「][^”」]*[”」]/g, '')
+    .replace(
+      /[^，,。；;]*(?:本以为|原以为|回想|回忆当时|如果|否则|不然|犹如|好似|仿佛|建议|听说过|并没有|并未)[^，,。；;]*/g,
+      '',
+    );
+}
 export function zoneFacts(who: string, p: string, text: string): ZoneFact[] {
   const out: ZoneFact[] = [];
-  for (const part of text.toLowerCase().split(/[，,。；]/)) {
-    const site =
-      factsEnabled() && /掌心/.test(part)
+  let previousSite: Zone | undefined;
+  let previousSide: ZoneFact['side'];
+  for (const raw of text.toLowerCase().split(witnessesEnabled() ? /(?<=[。；])|[，,]/ : /[，,。；]/)) {
+    const part = witnessesEnabled()
+      ? positiveClauses(raw)
+          .replace(/洗手(?:间|池|台|液|盆|房)|手机|手袋|手提包/g, '')
+          .replace(/没(?:有)?洗手|未洗手/g, '')
+      : raw;
+    const continued = witnessesEnabled() && /^(?:直到|直至|随即|终于|这才)(?:渗血|出血|流血|红肿)/.test(part);
+    const side: ZoneFact['side'] = continued
+      ? previousSide
+      : /左(?:手|掌|臂)/.test(part)
+        ? 'left'
+        : /右(?:手|掌|臂)/.test(part)
+          ? 'right'
+          : undefined;
+    const site: Zone | undefined = continued
+      ? previousSite
+      : (witnessesEnabled() && /手掌|[左右]掌/.test(part)) || (factsEnabled() && /掌心/.test(part))
         ? 'hand'
         : factsEnabled() && /(?:左|右)臂/.test(part)
           ? 'arm'
           : /手臂/.test(part)
             ? 'arm'
             : sites.find(([, re]) => re.test(part))?.[0];
+    previousSite = /[。；]$/.test(part) ? undefined : site;
+    previousSide = side;
     if (!site) continue;
+    if (witnessesEnabled() && /洗脸|洗了脸/.test(part)) {
+      for (const condition of ['blood', 'dust', 'stain', 'wet', 'sweat', 'tearTrail'] as const)
+        out.push({ who, p, site: 'face', condition, value: null });
+      continue;
+    }
+    if (witnessesEnabled() && /晒干|吹干|已干|晾干|擦干/.test(part)) {
+      out.push({ who, p, site, condition: 'wet', value: null });
+      continue;
+    }
     if (nextEnabled() && /洗手|洗完手/.test(part) && !/擦干/.test(part)) {
       out.push({ who, p, site: 'hand', condition: 'wet', value: 'wet' });
       continue;
@@ -379,7 +439,8 @@ export function zoneFacts(who: string, p: string, text: string): ZoneFact[] {
     const found = signals.filter(
       ([k, re]) =>
         (factsEnabled() &&
-          ((k === 'blood' && /渗血/.test(part)) || (k === 'sweat' && /掌心.{0,6}汗/.test(part)))) ||
+          ((k === 'blood' && (/渗血/.test(part) || (witnessesEnabled() && /出血/.test(part)))) ||
+            (k === 'sweat' && /掌心.{0,6}汗/.test(part)))) ||
         re.test(part) ||
         (nextEnabled() &&
           ((k === 'sweat' && /手汗|手心.{0,6}汗/.test(part)) || (k === 'blood' && /染血/.test(part)))),
@@ -387,9 +448,20 @@ export function zoneFacts(who: string, p: string, text: string): ZoneFact[] {
     for (const [condition, , word] of found.length
       ? found
       : clear
-        ? signals.filter((x) => ['dust', 'blood', 'stain', 'wet', 'sweat'].includes(x[0]))
+        ? signals.filter((x) =>
+            ['dust', 'blood', 'stain', 'wet', 'sweat', ...(witnessesEnabled() ? ['tearTrail'] : [])].includes(
+              x[0],
+            ),
+          )
         : []) {
-      out.push({ who, p, site, condition, value: clear ? null : word });
+      out.push({
+        who,
+        p,
+        site,
+        condition,
+        value: clear ? null : word,
+        ...(witnessesEnabled() && side ? { side } : {}),
+      });
     }
   }
   return out;
@@ -461,6 +533,7 @@ export function reducePoint(
       f.kind,
       f.kind === 'zone' ? f.site : '',
       f.kind === 'zone' ? f.condition : '',
+      witnessesEnabled() && f.kind === 'zone' ? f.side : '',
     ]);
     if (f.value === null) facts.delete(k);
     else facts.set(k, f);
@@ -469,6 +542,7 @@ export function reducePoint(
   for (const p of point.props) {
     const id = p.instance ?? p.item;
 
+    if (witnessesEnabled() && props.get(id)?.status === 'broken' && p.status === 'held') continue;
     props.set(id, p);
   }
   return { facts: [...facts.values()], props: [...props.values()] };
@@ -562,6 +636,10 @@ const shotVerbs = new RegExp(
     verbs.source,
   'g',
 );
+const interactionVerbs = new RegExp(
+  '环住|伏在|搭在|点了点|轻触|按住|撞到|指着|指向|竖起拇指|拎鞋|托起|' + shotVerbs.source,
+  'g',
+);
 function relationsFor(
   point: ScenePoint,
   subjects: string[],
@@ -575,6 +653,7 @@ function relationsFor(
   for (const [beat, b] of (point.beats ?? []).entries()) {
     if (b.phase === 'reported') continue;
     const s = nameKey(b.text);
+    if (witnessesEnabled() && /本以为|原以为|不然|回想当时|假想/.test(s)) continue;
     const local = [
       ...new Map(mentions.filter((m) => s.includes(m.word)).map((m) => [m.name, m])).values(),
     ].sort((a, b) => s.indexOf(a.word) - s.indexOf(b.word));
@@ -592,7 +671,7 @@ function relationsFor(
     if (shotsEnabled() && !cue && actor && /惊恐|压泪|压住泪/.test(s))
       emotions.push({ who: actor, cue: '恐惧', beat });
     if (cue && actor) emotions.push({ who: actor, cue, beat });
-    for (const v of s.matchAll(shotsEnabled() ? shotVerbs : verbs)) {
+    for (const v of s.matchAll(witnessesEnabled() ? interactionVerbs : shotsEnabled() ? shotVerbs : verbs)) {
       const verb = v[0],
         prefix = s.slice(0, v.index);
       const passive = /被[^，]*$/.test(prefix) || (/从/.test(prefix) && verb === '接过');
@@ -649,6 +728,26 @@ function relationsFor(
       if (kind === 'impact' && /带得她|带得他/.test(s) && to) [who, to] = [to, undefined];
       const edge: ActionEdge = { beat, who, to, kind, phase, verb, site, hand, item: identifyProp(s) };
       if (shotsEnabled()) {
+        if (witnessesEnabled() && phase !== 'failed' && phase !== 'intent') {
+          const contact = /嘴|唇/.test(s)
+            ? 'lips'
+            : /脸|颊/.test(s)
+              ? 'cheek'
+              : /耳边|耳畔/.test(s)
+                ? 'ear'
+                : /脖|颈/.test(s)
+                  ? 'neck'
+                  : /肩/.test(s)
+                    ? 'shoulder'
+                    : /下巴|下颏/.test(s)
+                      ? 'chin'
+                      : undefined;
+          if (contact && /环住|伏在|搭在|点了点|轻触|按住|挡住|托起/.test(verb)) {
+            edge.site = contact;
+            edge.phase = 'touch';
+          }
+          if (verb === '撞到' && /桌角/.test(s)) edge.site = 'desk';
+        }
         if (/袖/.test(s) && /拉|扯/.test(verb)) edge.site = 'outer.sleeve';
         else if (/掐|揽/.test(verb)) edge.site = /腰/.test(s) ? 'waist' : /脖|颈/.test(s) ? 'neck' : site;
         else if (/拍开|拍掉|伸.*手|握.*手|挡开/.test(verb)) edge.site = 'hand';
@@ -672,9 +771,16 @@ function relationsFor(
   return { edges, ambiguous, remote, emotions };
 }
 
-function objectsAt(p: string, t: string, names: string[], edges: ActionEdge[]) {
+function objectsAt(
+  p: string,
+  t: string,
+  names: string[],
+  edges: ActionEdge[],
+  words: { word: string; name: string }[] = [],
+) {
   const out: PropFact[] = [];
   const extra: Record<string, RegExp> = {
+    ...(witnessesEnabled() ? { bag: /(?:手袋|提包|挎包|手包|包(?!括|含|围|里|扎))/ } : {}),
     mask: /面具/,
     knife: /道具刀|武士刀|刀具/,
     photo: /照片|相片/,
@@ -682,11 +788,15 @@ function objectsAt(p: string, t: string, names: string[], edges: ActionEdge[]) {
   };
   for (const [item, re] of Object.entries({ ...items, ...extra })) {
     if (!re.test(t)) continue;
-    const part =
-      t
-        .split('，')
-        .filter((s) => re.test(s))
-        .at(-1) ?? t;
+    const part = witnessesEnabled()
+      ? (t
+          .split(/[，,。；;]/)
+          .filter((s) => re.test(s))
+          .at(-1) ?? t)
+      : (t
+          .split('，')
+          .filter((s) => re.test(s))
+          .at(-1) ?? t);
     const link = edges.find(
       (e) =>
         e.item === item &&
@@ -695,7 +805,42 @@ function objectsAt(p: string, t: string, names: string[], edges: ActionEdge[]) {
         e.phase !== 'intent' &&
         e.phase !== 'failed',
     );
-    const who = names.find((n) => part.includes(nameKey(n))) ?? names[0];
+    const scope = witnessesEnabled()
+      ? (t
+          .slice(0, t.lastIndexOf(part) + part.length)
+          .split(/[。；;]/)
+          .at(-1) ?? part)
+      : t;
+    const mentions = (s: string) =>
+      names.filter((n) => words.some((w) => w.name === n && nameKey(s).includes(w.word)));
+    const local = mentions(part);
+    const prior = scope
+      .slice(0, -part.length)
+      .split(/[，,]/)
+      .reverse()
+      .map(mentions)
+      .find((a) => a.length);
+    const who = witnessesEnabled()
+      ? local.length === 1
+        ? local[0]
+        : !local.length && prior?.length === 1
+          ? prior[0]
+          : undefined
+      : (names.find((n) => part.includes(nameKey(n))) ?? names[0]);
+    const context = witnessesEnabled() ? part : t;
+    if (witnessesEnabled() && item === 'cup' && who && /另拿|新杯|又拿.{0,4}一只/.test(part)) {
+      out.push({ p, item, status: 'held', owner: who, instance: 'cup@' + p });
+      continue;
+    }
+    if (
+      witnessesEnabled() &&
+      who &&
+      ((item === 'bag' && /挂臂|挂在.{0,4}臂|搂|递出|抱|接过/.test(part)) ||
+        (item === 'cup' && /持杯|捧杯/.test(part)))
+    ) {
+      out.push({ p, item, status: 'held', owner: link?.to ?? who });
+      continue;
+    }
     if (shotsEnabled() && item === 'cup' && /另.{0,3}杯/.test(t) && /手中|手里/.test(t) && /桌上/.test(t)) {
       out.push(
         { p, item, status: 'held', owner: who, instance: item + '@' + who },
@@ -703,12 +848,13 @@ function objectsAt(p: string, t: string, names: string[], edges: ActionEdge[]) {
       );
       continue;
     }
-    if (/各拿|各自|一人一|每人/.test(t) || (shotsEnabled() && /两把伞|两台相机/.test(t))) {
-      for (const owner of names) out.push({ p, item, status: 'held', owner, instance: item + '@' + owner });
+    const owners = witnessesEnabled() && local.length > 1 ? local : names;
+    if (/各拿|各自|一人一|每人/.test(context) || (shotsEnabled() && /两把伞|两台相机/.test(context))) {
+      for (const owner of owners) out.push({ p, item, status: 'held', owner, instance: item + '@' + owner });
       continue;
     }
-    if ((factsEnabled() && /同撑/.test(t)) || /合撑|共用|共撑|共享/.test(t)) {
-      out.push({ p, item, status: 'shared', holders: [...names] });
+    if ((factsEnabled() && /同撑/.test(context)) || /合撑|共用|共撑|共享/.test(context)) {
+      out.push({ p, item, status: 'shared', holders: [...owners] });
       continue;
     }
     const status =
@@ -722,9 +868,12 @@ function objectsAt(p: string, t: string, names: string[], edges: ActionEdge[]) {
               ? 'offered'
               : /藏在|藏进|装在/.test(part)
                 ? 'hidden'
-                : link || /拿着|举着|掏出|持有|抢回|握着|撑着|取出|接过|捞起|递给|交给/.test(part)
+                : link ||
+                    (witnessesEnabled() && /拿出|手持/.test(part)) ||
+                    /拿着|举着|掏出|持有|抢回|握着|撑着|取出|接过|捞起|递给|交给/.test(part)
                   ? 'held'
                   : undefined;
+    if (witnessesEnabled() && status === 'held' && !link?.to && !who) continue;
     if (status) out.push({ p, item, status, ...(status === 'held' ? { owner: link?.to ?? who } : {}) });
   }
   return out;
@@ -799,6 +948,25 @@ const shotActions: typeof actions = [
   [/收回|缩回|抽回/, /\bwithdraw(?:ing|s)?\b/i],
   [/撞上|撞在|撞门/, /\b(?:bump|crash|slam)\w* into/i],
 ];
+// Each cue is a distinct witness. Repeated mentions satisfy it only once.
+const evidenceRules: typeof actions = [
+  [
+    /笔.{0,8}(?:滑落|掉|落地)|掉在地上/,
+    /\b(?:pen|pencil)\b.{0,25}\b(?:fall\w*|drop\w*|slip\w*|floor|ground)\b|\b(?:falling|dropped) pen\b/i,
+  ],
+  [/弯腰|俯身/, /\bbend\w* (?:down|over|forward)|stoop\w*|lean\w* down/i],
+  [
+    /颊.{0,4}擦|擦.{0,4}颊|脸.{0,3}蹭/,
+    /cheeks?.{0,14}(?:brush|touch|graze|contact)|(?:brush|touch|graze)\w*.{0,15}cheek|cheek to cheek/i,
+  ],
+  [/托.{0,5}(?:下巴|颏)/, /chin (?:lift|hold)|holding .*chin/i],
+  [/闭上眼|闭眼/, /closed eyes|eyes closed/i],
+  [/睁开|睁眼/, /open eyes|opens? .*eyes/i],
+  [/撞飞.{0,4}瓶/, /bottle.{0,8}(?:hit|knocked)|collision/i],
+  [/擦过|拍掉|伏在|环住|点了点/, /swatting|resting against|arms around neck|fingertip touching/i],
+  [/挂断/, /hangs? up|ended call/i],
+  [/忍住.{0,6}泪/, /holding back tears|teary eyes/i],
+];
 const actionRules = () => (shotsEnabled() ? shotActions : actions);
 const fistAtom =
   /^(?:clenched fists?|fists? clenched|clenching (?:her |his )?fists?|raised fists?|punching)$/i;
@@ -826,6 +994,33 @@ export function trimForce(text: string, frame: Candidate) {
 type Candidate = import('./protocol').ImageInsertion;
 export function inferBeat(point: ScenePoint, frame: Candidate) {
   const text = [frame.tag, frame.nl, ...frame.characters.map((c) => c.tag + ' ' + c.nl)].join(' ');
+  if (witnessesEnabled() && point.beats?.length) {
+    const beats = point.beats;
+    const needed = [...shotActions, ...evidenceRules].flatMap(([cn, en]) => {
+      if (!en.test(text.replaceAll('_', ' '))) return [];
+      // Distinguish two speakers performing the same verb. A planner hint can
+      // select a repeated, attested action but never expand an unmatched window.
+      const owners = frame.characters.filter(
+        (c) => en.test((c.tag + ' ' + c.nl).replaceAll('_', ' ')) && !/target#/.test(c.tag),
+      );
+      const hits = beats.flatMap((b, i) => (b.phase !== 'reported' && cn.test(b.text) ? [i] : []));
+      const specific =
+        owners.length === 1 && owners[0].name
+          ? hits.filter((i) => beats[i].text.includes(owners[0].name))
+          : [];
+      const choices = specific.length ? specific : hits;
+      const hint = (frame.beat ?? 0) - 1;
+      return choices.length
+        ? [choices.includes(hint) && beats[hint]?.phase === 'actual' ? hint : choices[0]]
+        : [];
+    });
+    if (needed.length) {
+      const end = Math.max(...needed);
+      return /拉住/.test(beats[end].text) && /带得.*撞到桌角/.test(beats[end + 1]?.text ?? '')
+        ? end + 1
+        : end;
+    }
+  }
   const matches = (point.beats ?? []).flatMap((b, i) =>
     actionRules().some(([cn, en]) => cn.test(b.text) && en.test(text)) ? [i] : [],
   );
@@ -892,6 +1087,10 @@ export function candidateAt(tape: FloorEvidence, image: Candidate) {
     shotsEnabled() &&
     /(?:camera|badge|id card|arms?) (?:completely |fully )?(?:occluded|hidden)/i.test(visual) &&
     /(?:showing |displaying |grabbing |pulling ).*(?:camera|badge|id card|arm)/i.test(visual);
+  const hiddenName =
+    witnessesEnabled() && !/烟盒/.test(local) && /烟盒/.test(suffix) && /一物|东西|物体/.test(end);
+  const anonymous = (s: string) =>
+    hiddenName ? s.replace(/cigarette (?:case|pack|box)/gi, 'small object') : s;
   const unsafe = (s: string) => unsupported.some(([, en]) => en.test(s.replaceAll('_', ' ')));
   const cleanTag = (tag: string) =>
     tag
@@ -916,7 +1115,10 @@ export function candidateAt(tape: FloorEvidence, image: Candidate) {
     [image.tag, image.nl, ...image.characters.flatMap((c) => [c.tag, c.nl])].some((s) =>
       unsupported.some(([cn, en]) => cn.test(suffix) && en.test(s.replaceAll('_', ' '))),
     );
-  const scrub = (c: { tag: string; nl: string }) => ({ tag: cleanTag(c.tag), nl: unsafe(c.nl) ? '' : c.nl });
+  const scrub = (c: { tag: string; nl: string }) => ({
+    tag: anonymous(cleanTag(c.tag)),
+    nl: unsafe(c.nl) ? '' : anonymous(c.nl),
+  });
   return {
     image: { ...image, ...scrub(image), characters: image.characters.map((c) => ({ ...c, ...scrub(c) })) },
     blocked,

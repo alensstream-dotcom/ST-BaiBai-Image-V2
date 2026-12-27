@@ -1,8 +1,8 @@
 import { validateComicLayout, type ComicLayout } from '@/backends/mossLayout';
 import { normalizeOrientation, type Orientation } from '@/backends/size';
 import type { TargetSegment } from '@/autoTag/clean';
-import { nextEnabled, isColorTrait, tokenKey } from '@/autoTag/visibilityMask';
-import { isOtherWorld } from '@/autoTag/wardrobeScene';
+import { witnessesEnabled, nextEnabled, isColorTrait, tokenKey } from '@/autoTag/visibilityMask';
+import { storyBeats, isOtherWorld } from '@/autoTag/wardrobeScene';
 import { FORBIDDEN_SUBTAG, serializeImageTag } from '@/st/imageTagRegex';
 import {
   CHAR_TAG_FIELDS,
@@ -21,6 +21,8 @@ export interface ImageCharacterPrompt {
 }
 
 export interface ImageInsertion {
+  /** Optional 1-based planner hint. It cannot authorize new evidence or change the insertion point. */
+  beat?: number;
   /** 可选的模型语境提示，仅内部用于隔离衣着，不进入生图标签。 */
   world?: 'nonreal';
   /** 模型选择的目标正文位置 ID。 */
@@ -268,8 +270,25 @@ export function parseImagePlan(
     const size = normalizeOrientation(entry.size ?? entry.orientation ?? entry.aspect);
     const fixed = lintAndFixFrame(tag, nl, characters, size);
     const other = [entry.world, entry.timeline, entry.context, entry.worldline].some(isOtherWorld);
-    images.push({ position, sourceLine, tag: fixed.tag, nl: fixed.nl, negative, characters: fixed.characters,
-      size: fixed.size, ...(other ? { world: 'nonreal' as const } : {}) });
+    const beat =
+      witnessesEnabled() &&
+      typeof entry.beat === 'number' &&
+      Number.isSafeInteger(entry.beat) &&
+      entry.beat > 0 &&
+      storyBeats(segments.find((s) => s.id === position)?.text ?? '')[entry.beat - 1]?.phase === 'actual'
+        ? entry.beat
+        : undefined;
+    images.push({
+      position,
+      sourceLine,
+      ...(beat ? { beat } : {}),
+      tag: fixed.tag,
+      nl: fixed.nl,
+      negative,
+      characters: fixed.characters,
+      size: fixed.size,
+      ...(other ? { world: 'nonreal' as const } : {}),
+    });
   }
 
   const limitedImages = images.slice(0, normalizedMax);

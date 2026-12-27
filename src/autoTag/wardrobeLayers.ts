@@ -1,4 +1,5 @@
 import {
+  witnessesEnabled,
   shotsEnabled,
   factsEnabled,
   nextEnabled,
@@ -37,6 +38,8 @@ export interface HeldItem {
   conditions?: Conditions;
 }
 export interface LayerRecord {
+  /** Explicit form overrides the older v1 coarse sleepwear label. */
+  form?: 'wrap robe';
   itemId?: string;
   fit?: 'draped' | 'sleeved';
   closure?: 'open' | 'partial' | 'closed';
@@ -151,6 +154,13 @@ export function parseOutfit(raw: string, legacy = false): WardrobeState {
     if (atom.length > 128 || FORBIDDEN_SUBTAG.test(atom)) continue;
     if (factsEnabled() && contactPhrase.test(atom)) continue;
     const key = tokenKey(atom);
+    if (
+      witnessesEnabled() &&
+      !legacy &&
+      /\b(?:handbag|bag|purse)\b/.test(key) &&
+      /holding|receiving|passing|carrying|clutching|giving/.test(key)
+    )
+      continue;
     const layer = garmentLayer(atom);
     const removal = visibilityMask('', atom).modifiers;
     let removed = false;
@@ -270,7 +280,7 @@ export function mergeWardrobe(old: WardrobeState, patch: WardrobeState): Wardrob
 }
 
 export function layerTokens(item: LayerRecord): string[] {
-  const tags = [...item.tags];
+  const tags = witnessesEnabled() && item.form ? [item.form as string] : [...item.tags];
   for (const tag of Object.values(item.conditions)) {
     if (!tag || tags.includes(tag)) continue;
     // wet white shirt 已表达 white shirt，不复制一件无状态上衣。
@@ -344,6 +354,8 @@ export function readState(value: unknown): WardrobeState | undefined {
       .slice(0, 32);
     if (item.state === 'set' && !tags.length) continue;
     const next = record(item.state, tags);
+    if (witnessesEnabled() && item.form === 'wrap robe' && layer === 'dress' && item.state === 'set')
+      next.form = item.form;
     if (factsEnabled() && validId(item.itemId)) next.itemId = item.itemId;
     if (factsEnabled() && item.closure === 'closed' && layer === 'top') next.closure = 'closed';
     if (item.state === 'set') copy(item.conditions, next.conditions);

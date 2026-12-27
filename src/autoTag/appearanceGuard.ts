@@ -1,6 +1,7 @@
 import type { PositionedCharOp } from '@/autoTag/charAnchors';
 import type { ImageCharacterPrompt } from '@/autoTag/protocol';
 import {
+  witnessesEnabled,
   shotsEnabled,
   factsEnabled,
   isColorTrait,
@@ -342,6 +343,7 @@ export function readLooks(raw: unknown): SceneLook[] {
         style: split(v.style)
           .filter(
             (t) =>
+              (witnessesEnabled() && t === 'side ponytail') ||
               /^(?:one side up|blunt bangs|hair down)$/.test(t) ||
               (factsEnabled() && /^(?:black hair|straight hair|long hair|short hair)$/.test(t)),
           )
@@ -482,6 +484,18 @@ export function advanceLooks(
             ?.aliases?.some((a) => clause.includes(a) && names.resolve(a).kind === 'bound'),
       );
       if (matches.length) subject = matches.length === 1 ? matches[0] : '';
+      if (witnessesEnabled() && /解下.*(?:发带|发绳)/.test(clause)) {
+        const patient = matches.filter((n) => clause.slice(clause.indexOf('解下')).includes(n));
+        const tied = [...looks.values()].filter((v) => /ponytail|one side up/.test(v.style));
+        subject =
+          patient.length === 1
+            ? patient[0]
+            : matches.length === 1 && !/她的|他的|对方的/.test(clause)
+              ? matches[0]
+              : tied.length === 1 && /她/.test(clause)
+                ? tied[0].name
+                : '';
+      }
       if (subject && !/建议|尚未|打算|准备|没有|未卸|没卸|提到|曾经/.test(clause)) {
         const own = clauses.get(subject) ?? [];
         own.push(clause);
@@ -492,16 +506,20 @@ export function advanceLooks(
   }
   for (const name of new Set([...actors, ...entries.keys()])) {
     const old = looks.get(name);
-    const scoped=factsEnabled()&&subjects.length?(clauses.get(name)??[]).join('，'):story
+    const scoped =
+      factsEnabled() && (subjects.length || (witnessesEnabled() && clauses.has(name)))
+        ? (clauses.get(name) ?? []).join('，')
+        : story;
     const target =
-      factsEnabled() && subjects.length
+      factsEnabled() && (subjects.length || (witnessesEnabled() && clauses.has(name)))
         ? !!scoped
         : subjects.length === 1
           ? subjects[0] === name
           : !subjects.length && entries.size === 1 && entries.has(name);
     const changed = target && /染成|剪短|发色变成|原本就是|瞳色变成/.test(scoped);
+    const preserve = witnessesEnabled() && target && /仍.{0,6}(?:造型|扮相|戏服)|同一扮相/.test(scoped);
     const stylesEnd =
-      day ||
+      (day && !preserve) ||
       (target &&
         (factsEnabled()
           ? /摘下假发|(?<!开始)(?<!正在)卸妆(?!中)|结束拍摄|换回常服|解开.{0,4}(?:头发|发绳|马尾)|披散/
@@ -526,6 +544,18 @@ export function advanceLooks(
     if (target && /解开.{0,4}(?:头发|发绳|马尾)|披散/.test(scoped)) style.add('hair down');
     else if (!stylesEnd && draft?.style && !style.has('hair down'))
       for (const t of split(draft.style)) style.add(t);
+    if (witnessesEnabled() && target && !/打算|准备|尚未|没有/.test(scoped)) {
+      const untie = /解(?:开|下).{0,12}(?:发带|发绳|马尾)|披散/.test(scoped);
+      const side = /斜.{0,7}扎.{0,5}马尾|扎.{0,6}斜马尾|侧马尾/.test(scoped);
+      if (untie || side) {
+        for (const part of style) if (/hair down|ponytail|one side up/.test(part)) style.delete(part);
+        style.add(untie ? 'hair down' : 'side ponytail');
+      }
+      if (untie && /长发/.test(scoped)) {
+        style.delete('short hair');
+        style.add('long hair');
+      }
+    }
     const next = {
       name,
       ...(factsEnabled()
@@ -605,17 +635,23 @@ export function alignProposal(
     const rest = split(fields.extra).filter((t) => !faceMark.test(tokenKey(t)));
     fields.extra = [...rest, old.extra].join(', ');
   }
-  return { ...item, op: { ...item.op, fields } };
+  const changed =
+    witnessesEnabled() &&
+    (fields.hair !== item.op.fields.hair ||
+      fields.eyes !== item.op.fields.eyes ||
+      fields.body !== item.op.fields.body ||
+      fields.extra !== item.op.fields.extra);
+  return { ...item, op: { ...item.op, fields, ...(changed ? { nl: '' } : {}) } };
 }
 export function lookCollision(f: import('./protocol').ImageInsertion) {
   const views = f.characters.flatMap((c) => {
     const mask = visibilityMask(f.tag, c.tag);
-    if (!mask.face || !mask.hair || !mask.iris) return [];
+    if (!mask.face || !mask.hair || (!witnessesEnabled() && !mask.iris)) return [];
     const cells: Record<string, string> = {};
     for (const t of split(c.tag)) {
       const k = tokenKey(t);
       Object.assign(cells, hairParts(k));
-      if (isColorTrait(k, 'eyes')) cells.iris = k;
+      if (mask.iris && isColorTrait(k, 'eyes')) cells.iris = k;
       if (faceMark.test(k)) cells.mark = k;
     }
     return [{ name: c.name, cells }];

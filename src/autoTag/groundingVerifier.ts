@@ -4,7 +4,7 @@ import type { ChatMsg } from '@/api/client';
 import { prepareTargetText, type TargetSegment } from '@/autoTag/clean';
 import { isStoryMessage, type STMessage } from '@/st/context';
 import { selectGroundingGroup, type LintHint } from './storyConsistencyLint';
-import { factsEnabled, tokenKey, nextEnabled } from './visibilityMask';
+import { witnessesEnabled, factsEnabled, tokenKey, nextEnabled } from './visibilityMask';
 import { lintAndFixFrame, type ImageCharacterPrompt, type ImageInsertion } from '@/autoTag/protocol';
 import type { Orientation } from '@/backends/size';
 import { FORBIDDEN_SUBTAG, stripImageTags } from '@/st/imageTagRegex';
@@ -540,9 +540,18 @@ function cutoffFilter(tape: FloorEvidence, position: string, beat?: number) {
     .join('\n');
   const future = [at.text.slice(prefix.length), ...tape.points.slice(i + 1).map((p) => p.text)].join('\n');
   const quotes = new Set(future.match(/[\p{Script=Han}]{6,}|[A-Za-z0-9]+(?:_[a-zA-Z0-9]+)+/gu) ?? []);
+  if (witnessesEnabled()) {
+    for (const term of future.match(
+      /[\p{Script=Han}a-zA-Z0-9]+(?:_[\p{Script=Han}a-zA-Z0-9]+)+|[A-Z]{6,}/gu,
+    ) ?? [])
+      quotes.add(term);
+    if (future.includes('烟盒') && !before.includes('烟盒'))
+      for (const term of ['烟盒', 'cigarette case', 'cigarette pack']) quotes.add(term);
+  }
   return (s: string) => {
     if (!s) return s;
-    for (const term of quotes) if (!before.includes(term) && s.includes(term)) s = s.replaceAll(term, '');
+    for (const term of [...quotes].sort((a, b) => b.length - a.length))
+      if (!before.includes(term) && s.includes(term)) s = s.replaceAll(term, '');
     return s;
   };
 }
