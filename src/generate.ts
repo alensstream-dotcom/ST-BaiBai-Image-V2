@@ -31,8 +31,12 @@ import { generateNaiImage, naiRandomSeed, naiSupportsCharacterPrompts } from '@/
 import { effectiveOrientation, parseSize, pickSize, type Orientation } from '@/backends/size';
 import { acquireNaiSlot } from '@/floor/genQueue';
 import type { GenerationMeta } from '@/generationMeta';
+import { captureDispatch, resultProofs, pendingReceipts } from './floor/autoGenerate';
+import { storyStamp, branchKeys } from './state/charIdentity';
+import { promptHash } from './floor/storage';
+import { factsEnabled } from './autoTag/visibilityMask';
 import { getContext } from '@/st/context';
-import { imageTagKind, type ImageTagContent } from '@/st/imageTagRegex';
+import { parseImageTags, imageTagKind, type ImageTagContent } from '@/st/imageTagRegex';
 import { readCurrentCardInfo } from '@/state/activeCard';
 import { activeComfyPreset, activeComfyServer, activeNaiEndpoint, activeNaiPlan, activeOrientationLock, effectiveComfyConn, effectiveNai, settings, type BackendId, type ComfyKind } from '@/state/settings';
 
@@ -222,6 +226,33 @@ export async function generateImage(
   if (input.comic && kind !== 'comic') throw new Error('这是漫画分镜，当前出图方案不是漫画方案');
   if (!input.comic && kind === 'comic') throw new Error('当前出图方案是漫画方案，不能画插画 tag');
 
+  const job = input as GenerateInput & { messageId?: number; tag?: string };
+  const active = factsEnabled() && job.messageId !== undefined && job.tag ? getContext() : undefined;
+  const receipt = active
+    ? captureDispatch(
+        active.getCurrentChatId() ?? '',
+        job,
+        promptHash(job.tag!),
+        branchKeys(active.chat, job.messageId!)[job.messageId!],
+      )
+    : undefined;
+  if (receipt && active) {
+    const chat = active.getCurrentChatId();
+    const stamp = storyStamp(active.chat[receipt.floor]?.mes ?? '');
+    pendingReceipts.set(receipt, () => {
+      const live = getContext(),
+        m = live?.chat[receipt.floor];
+      return (
+        !!live &&
+        !!m &&
+        live.getCurrentChatId() === chat &&
+        (m.swipe_id ?? 0) === receipt.swipe &&
+        storyStamp(m.mes) === stamp &&
+        branchKeys(live.chat, receipt.floor)[receipt.floor] === receipt.branch &&
+        parseImageTags(m.mes)[receipt.seq] === job.tag
+      );
+    });
+  }
   const isNai = status.backend === 'nai';
   const characters = input.characters ?? [];
   // 支持与否由后端说了算:ComfyUI 恒不支持;NAI 看模型是否 4.5/V5
@@ -322,6 +353,7 @@ export async function generateImage(
 
     // 退避文案到此为止:图已拿到,落盘还要一会儿,不该继续显示「稍后重试」
     progress.onRetry?.(null);
+    if (receipt) resultProofs.set(result, receipt);
     return { result, seed: input.seed, size, backend: status.backend, charactersApplied, meta };
   } finally {
     release?.();

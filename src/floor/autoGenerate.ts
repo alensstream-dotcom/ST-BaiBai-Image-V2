@@ -1,3 +1,4 @@
+import { factsEnabled } from '../autoTag/visibilityMask';
 /**
  * 「写入 tag 后自动生成图片」握手(autoTag.autoGenerate,默认开)。
  *
@@ -54,6 +55,12 @@ export function consumeAutoGenerate(
   if (!permit) return null;
   flags.delete(k);
   if (permit.matches && !permit.matches()) return null;
+  if (factsEnabled()) {
+    dispatched.set(k, permit);
+    queueMicrotask(() => {
+      if (dispatched.get(k) === permit) dispatched.delete(k);
+    });
+  }
   return permit.mode;
 }
 
@@ -77,6 +84,7 @@ export function shouldAutoGenerate(mode: AutoGenerateMode, phase: AutoGeneratePh
 /** 撤销某楼层的全部标记(写回正文失败时调用)。 */
 export function clearAutoGenerateForFloor(chatId: string, messageId: number): void {
   const prefix = `${chatId}|${messageId}|`;
+  for (const k of dispatched.keys()) if (k.startsWith(prefix)) dispatched.delete(k);
   for (const k of [...flags.keys()]) {
     if (k.startsWith(prefix)) flags.delete(k);
   }
@@ -85,4 +93,69 @@ export function clearAutoGenerateForFloor(chatId: string, messageId: number): vo
 /** 清空全部标记(切聊天 / 删楼后的全量重建时调用)。 */
 export function clearAutoGenerateFlags(): void {
   flags.clear();
+  dispatched.clear();
+}
+
+export type ImageReceipt = {
+  origin: 'auto' | 'manual' | 'external';
+  result: 'saved';
+  requestId: string;
+  hash: string;
+  branch: string;
+  floor: number;
+  swipe: number;
+  seq: number;
+};
+const dispatched = new Map<string, GenerationPermit>();
+export const resultProofs = new WeakMap<object, ImageReceipt>();
+// Branch predicate is deliberately ephemeral. No chat id or message text is stored.
+export const pendingReceipts = new WeakMap<ImageReceipt, () => boolean>();
+export function assertActiveReceipt(result: object) {
+  const receipt = resultProofs.get(result);
+  if (receipt && pendingReceipts.get(receipt)?.() === false)
+    throw new DOMException('生成所属分支或图签已变化', 'AbortError');
+  return receipt;
+}
+let counter = 0;
+
+// Card consumes its permit and starts the job in the same synchronous turn.
+// Capture ownership before queueing. Never associate a later manual retry by time.
+export function captureDispatch(
+  chat: string,
+  input: object,
+  hash: string,
+  branch: string,
+): ImageReceipt | undefined {
+  if (!factsEnabled()) return;
+  const { messageId, swipeId, seq } = input as { messageId: number; swipeId: number; seq: number };
+  if (![messageId, swipeId, seq].every(Number.isSafeInteger)) return;
+  const id = key(chat, messageId, swipeId, seq);
+  const permit = dispatched.get(id);
+  dispatched.delete(id);
+  return {
+    origin: permit?.mode === 'auto' ? 'auto' : 'manual',
+    hash,
+    branch,
+    floor: messageId,
+    swipe: swipeId,
+    seq,
+    requestId: Date.now().toString(36) + '-' + (++counter).toString(36),
+    result: 'saved',
+  };
+}
+export function readReceipt(entry: { receipt?: ImageReceipt; meta?: unknown }) {
+  const v = entry.receipt;
+  if (
+    v &&
+    typeof v.requestId === 'string' &&
+    /^[a-z0-9]+-[a-z0-9]+$/.test(v.requestId) &&
+    v.result === 'saved' &&
+    ['auto', 'manual', 'external'].includes(v.origin) &&
+    [v.floor, v.swipe, v.seq].every((x) => Number.isSafeInteger(x) && x >= 0)
+  )
+    return v;
+  const meta = entry.meta as { positive?: unknown } | undefined;
+  return typeof meta?.positive === 'string'
+    ? ({ origin: 'unknown', result: 'unverified', base: 'available', characters: 'unknown' } as const)
+    : ({ origin: 'unknown', result: 'unverified' } as const);
 }

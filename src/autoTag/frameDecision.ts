@@ -1,11 +1,13 @@
 import type { FrameRisk } from './storyConsistencyLint';
-import { applyGroundingFixes, extractVerifierJson } from './groundingVerifier';
+import { evidenceWindow, applyGroundingFixes, extractVerifierJson } from './groundingVerifier';
 import { garmentLayer, type GarmentLayer } from './wardrobeLayers';
 import { reconcileWardrobe, type WardrobePlanInput } from './wardrobePlan';
 import type { Orientation } from '@/backends/size';
 import type { ImagePlan, ImageInsertion } from './protocol';
 import {
   rankedTurns,
+  sceneContradiction,
+  inspectBeat,
   candidateAt,
   excessForce,
   trimForce,
@@ -25,12 +27,22 @@ import {
   lookProfiles,
   type SceneLook,
   bindFrameCharacters,
+  lookCollision,
   guardAppearance,
 } from './appearanceGuard';
 import { nonRealFrame } from './wardrobeScene';
 import { CharIdentityIndex } from '@/state/charIdentity';
 import type { TargetSegment } from './clean';
-import { shotsEnabled, revisionRights, buildMask, projectionPolicy, nextEnabled } from './visibilityMask';
+import {
+  factsEnabled,
+  cancelOwn,
+  projectCrop,
+  shotsEnabled,
+  revisionRights,
+  buildMask,
+  projectionPolicy,
+  nextEnabled,
+} from './visibilityMask';
 
 export interface ProjectionOptions {
   wardrobe?: Pick<WardrobePlanInput, 'history' | 'segments' | 'swipe' | 'original' | 'profiles'>;
@@ -95,7 +107,7 @@ export function previewFloor(tape: FloorEvidence, clean: Readonly<ImagePlan>, op
       shotsEnabled() &&
       !clean.world &&
       !point.away &&
-      (group.length || looks.size || /齐刘海|发绳|散发|披散/.test(point.narrative))
+      (group.length || looks.size || /齐刘海|发绳|散发|披散|黑长直|剪短/.test(point.narrative))
     ) {
       const current = group.map((i) => clean.images[i]).filter((f) => !nonRealFrame(f));
       const news = advanceLooks(looks, point.narrative, point.day, options.profiles ?? [], current);
@@ -143,6 +155,7 @@ export function previewFloor(tape: FloorEvidence, clean: Readonly<ImagePlan>, op
           : lookProfiles(availableView, [...scoped.values()]);
       profilesByFrame.set(index, visible);
       const bound = bindFrameCharacters(image.characters, visible);
+      if (factsEnabled() && !clean.world) inspectBeat(tape, image, true);
       image.characters.forEach((actor, actorIndex) => {
         const entry = bound[actorIndex];
         if (!entry) return;
@@ -190,7 +203,16 @@ export function previewFloor(tape: FloorEvidence, clean: Readonly<ImagePlan>, op
       }
     }
   }
-  return { images, groups, profilesByPosition, profilesByFrame, appearance, delta };
+  if (factsEnabled()) images.forEach(finalizeProjection);
+  return {
+    images,
+    groups,
+    profilesByPosition,
+    profilesByFrame,
+    appearance,
+    delta,
+    collisions: factsEnabled() ? images.flatMap((f, i) => (lookCollision(f) ? [i] : [])) : [],
+  };
 }
 
 export function chooseVerification(
@@ -304,7 +326,9 @@ const split = (s: string) =>
 function undoEcho(clean: string, shown: string, revised: string) {
   if (shown === revised) return clean;
   const echo = new Set(split(shown).filter((t) => !split(clean).includes(t)));
-  const next = split(revised).filter((t) => !echo.has(t));
+  const next = factsEnabled()
+    ? split(cancelOwn(clean, shown, revised))
+    : split(revised).filter((t) => !echo.has(t));
   for (const t of split(clean))
     if (
       !split(shown).includes(t) &&
@@ -318,6 +342,7 @@ function contradiction(tape: FloorEvidence, before: ImageInsertion, next: ImageI
   const p = tape.points[tape.index.get(next.position)!];
   if (!p) return true;
   const desc = [next.tag, next.nl].join(' ').toLowerCase().replaceAll('_', ' ');
+  if (factsEnabled() && (fractured(before, next) || sceneContradiction(p, desc))) return true;
   const added = split(next.tag)
     .filter((t) => !split(before.tag).includes(t))
     .join(' ')
@@ -485,7 +510,27 @@ function reviewDomains(
 ) {
   const p = tape.points[tape.index.get(before.position)!];
   const text = beatSlice(p, before) ?? p.text;
+  const locked =
+    factsEnabled() &&
+    evidenceWindow(
+      tape.points.map((x) => ({ id: x.id, text: x.text, sourceLine: x.line })),
+      p.id,
+      tape,
+      inferBeat(p, before),
+    ).sceneLocked;
+  const venueRejected =
+    factsEnabled() &&
+    (locked || sceneContradiction(p, after.tag + ' ' + after.nl) || fractured(before, after));
   const ok = (f: ImageInsertion) => {
+    if (venueRejected) {
+      const old = [before, ...before.characters];
+      for (const [j, c] of [f, ...f.characters].entries()) {
+        if (split(old[j].tag).some((t) => venue.test(t) && !split(c.tag).includes(t))) return false;
+        if (split(c.tag).some((t) => !split(old[j].tag).includes(t) && (venue.test(t) || pose.test(t))))
+          return false;
+        if (c.nl !== old[j].nl && (venue.test(c.nl) || pose.test(c.nl))) return false;
+      }
+    }
     if (!protectRelations(p, before, f) || contradiction(tape, before, f)) return false;
     if (!shotIssue(before, text) && shotIssue(f, text)) return false;
     if (candidateAt(tape, f).blocked && !candidateAt(tape, before).blocked) return false;
@@ -514,6 +559,13 @@ function reviewDomains(
   let best = before;
   for (const part of ['scene', 'wardrobe', 'action'] as const) {
     const piece = part === 'wardrobe' ? clothingOnly(best, after) : fragment(best, after, part);
+    if (piece && venueRejected && part === 'action') {
+      const old = [best, ...best.characters];
+      for (const [j, c] of [piece, ...piece.characters].entries())
+        c.tag = split(c.tag)
+          .filter((t) => !pose.test(t) || split(old[j].tag).includes(t))
+          .join(', ');
+    }
     if (!piece || JSON.stringify(piece) === JSON.stringify(best)) continue;
     // Never tear a rejected action or clothing description into a new sentence.
     if (
@@ -924,7 +976,22 @@ export function selectShots(
   const valid = images.flatMap((f, i) => {
     const story = byId.get(f.position);
     if (story === undefined || shotIssue(f, story, profiles)) return [];
-    const score = (ranks.get(f.position) ?? 0) - (seen.has(f.position) ? 3 : 0);
+    let utility = 0;
+    if (factsEnabled()) {
+      if (/换鞋|提鞋|脚抬起/.test(story)) {
+        const view = [f.tag, ...f.characters.map((c) => c.tag)].join(' ');
+        if (/one foot raised|raising .*foot|lifting .*foot|standing on one leg/.test(view)) utility += 8;
+        else if (/pov|hands only/.test(view)) utility -= 6;
+      }
+      if (
+        /拉住|拉架/.test(story) &&
+        /frightened|scared/.test(JSON.stringify(f)) &&
+        !/惊|怕|吓/.test(story) &&
+        !f.characters.some((c) => story.includes(c.name))
+      )
+        return [];
+    }
+    const score = utility + (ranks.get(f.position) ?? 0) - (seen.has(f.position) ? 3 : 0);
     seen.add(f.position);
     return [{ i, score }];
   });
@@ -935,4 +1002,55 @@ export function selectShots(
       .map((x) => x.i),
   );
   return images.filter((_, i) => keep.has(i));
+}
+
+const exterior = /\b(?:outdoors?|outside|alley(?:way)?|on the street)\b/i;
+const interior = /\b(?:indoors?|inside|restaurant interior|hotel lobby)\b/i;
+const pose = /\b(?:seated|sitting|at (?:the |a )?table|in (?:the |a )?chair)\b/i;
+const venue = /\b(?:indoors?|outdoors?|inside|outside|alley(?:way)?|restaurant|korean bbq|hotel lobby)\b/i;
+function fractured(before: ImageInsertion, f: ImageInsertion) {
+  if ((exterior.test(f.tag) && interior.test(f.nl)) || (interior.test(f.tag) && exterior.test(f.nl)))
+    return true;
+  const old = [before, ...before.characters],
+    next = [f, ...f.characters];
+  const residual = [
+    /pointing (?:at|to) (?:her |his |own )*nose/i,
+    /clenched fists?|fists? clenched/i,
+    /shaking hands|handshake/i,
+  ];
+  for (const re of residual) {
+    if (
+      old.some((c) => re.test(c.tag)) &&
+      !next.some((c) => re.test(c.tag)) &&
+      next.some((c) => re.test(c.nl))
+    )
+      return true;
+  }
+  return false;
+}
+
+// Only the same actor's single definite phrase can be synchronized.
+export function finalizeProjection(f: ImageInsertion) {
+  if (!factsEnabled() || f.layout) return;
+  projectCrop(f);
+  for (const c of f.characters) {
+    const fields = f.characters.length === 1 ? [c, f] : [c];
+    for (const field of fields) {
+      if (!field.nl || /\b(?:another|someone|other|beside him|beside her|his and her)\b/i.test(field.nl))
+        continue;
+      for (const pattern of [
+        /\b(?:black|brown|red|white|blonde|blue|silver|pink|gray) hair\b/gi,
+        /\b(?:nightgown|bathrobe)\b/gi,
+      ]) {
+        const matches = c.tag.match(pattern),
+          mention = field.nl.match(pattern);
+        if (
+          matches?.length === 1 &&
+          mention?.length === 1 &&
+          matches[0].toLowerCase() !== mention[0].toLowerCase()
+        )
+          field.nl = field.nl.replace(pattern, matches[0]);
+      }
+    }
+  }
 }

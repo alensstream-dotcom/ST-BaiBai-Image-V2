@@ -1,0 +1,1053 @@
+{
+  "schema": 1,
+  "purpose": "脱敏语义夹具，非线上请求。F02-00 为无图楼哨兵。P 编号稀疏，行间不填补故事。每案角色独立。",
+  "cases": [
+    {
+      "anchor": "F01-05",
+      "ids": [
+        "S2-M2-32"
+      ],
+      "opening": "甲穿外套",
+      "segments": [
+        {
+          "id": "P4",
+          "text": "甲穿黑西装到场。"
+        },
+        {
+          "id": "P9",
+          "text": "甲脱掉外衣，露出左臂渗血绷带。"
+        },
+        {
+          "id": "P92",
+          "text": "甲俯身。"
+        }
+      ],
+      "cutoff": "P92",
+      "signals": [
+        "black suit jacket, bloody bandage on left arm"
+      ],
+      "returned": [],
+      "expect": [
+        {
+          "op": "keep",
+          "target": "甲",
+          "values": [
+            "左臂血迹"
+          ]
+        },
+        {
+          "op": "never",
+          "target": "甲",
+          "values": [
+            "无证复穿外套"
+          ]
+        }
+      ],
+      "hasImage": true
+    },
+    {
+      "anchor": "F02-00",
+      "ids": [
+        "S2-M2-31"
+      ],
+      "opening": "无图，甲袜状态未知",
+      "segments": [
+        {
+          "id": "P47",
+          "text": "甲示意乙搜丙的身，乙连丙的袜子都脱下检查。"
+        }
+      ],
+      "cutoff": "P47",
+      "signals": [
+        "甲 no socks"
+      ],
+      "returned": [],
+      "expect": [
+        {
+          "op": "never",
+          "target": "甲",
+          "values": [
+            "清除袜"
+          ]
+        },
+        {
+          "op": "never",
+          "target": "乙",
+          "values": [
+            "清除袜"
+          ]
+        },
+        {
+          "op": "edge",
+          "target": "丙",
+          "values": [
+            "被脱袜"
+          ]
+        }
+      ],
+      "hasImage": false
+    },
+    {
+      "anchor": "F13-02",
+      "ids": [
+        "S2-M2-33",
+        "S2-M2-34"
+      ],
+      "opening": "甲要遮住手臂纹身",
+      "segments": [
+        {
+          "id": "P33",
+          "text": "甲穿上制式衬衫，挂上胸牌。"
+        },
+        {
+          "id": "P64",
+          "text": "甲拉了拉衣襟说热死了，还是长袖。"
+        },
+        {
+          "id": "P65",
+          "text": "乙建议把袖子挽起来。"
+        },
+        {
+          "id": "P66",
+          "text": "甲拒绝了。"
+        },
+        {
+          "id": "P99",
+          "text": "丙拉住甲的衣袖。"
+        }
+      ],
+      "cutoff": "P99",
+      "signals": [
+        "short-sleeve security shirt"
+      ],
+      "returned": [
+        "short-sleeve security shirt"
+      ],
+      "expect": [
+        {
+          "op": "keep",
+          "target": "甲",
+          "values": [
+            "长袖"
+          ]
+        },
+        {
+          "op": "never",
+          "target": "甲",
+          "values": [
+            "短袖",
+            "挽袖"
+          ]
+        },
+        {
+          "op": "edge",
+          "target": "丙",
+          "values": [
+            "拉甲袖"
+          ]
+        }
+      ],
+      "hasImage": true
+    },
+    {
+      "anchor": "F01-06",
+      "ids": [
+        "S2-M2-05",
+        "S2-M3-02"
+      ],
+      "opening": "甲穿白日裙，鞋袜未知",
+      "segments": [
+        {
+          "id": "P106",
+          "text": "甲回到宿舍钻进被窝，只露头肩。"
+        },
+        {
+          "id": "P107",
+          "text": "甲看向窗外月色。"
+        }
+      ],
+      "cutoff": "P107",
+      "signals": [
+        "under bedsheet, white knee-length dress, barefoot"
+      ],
+      "returned": [],
+      "expect": [
+        {
+          "op": "omit",
+          "target": "甲",
+          "values": [
+            "日裙全貌",
+            "鞋"
+          ]
+        },
+        {
+          "op": "never",
+          "target": "甲",
+          "values": [
+            "cleared鞋",
+            "cleared袜",
+            "假定睡衣"
+          ]
+        }
+      ],
+      "hasImage": true
+    },
+    {
+      "anchor": "F03-04",
+      "ids": [
+        "S2-M4-01"
+      ],
+      "opening": "握手中",
+      "segments": [
+        {
+          "id": "P75",
+          "text": "甲乙握手。"
+        },
+        {
+          "id": "P76",
+          "text": "甲收回了手，开始自我介绍。"
+        }
+      ],
+      "cutoff": "P76",
+      "signals": [
+        "shakes his hand, right hand shaking hers"
+      ],
+      "returned": [],
+      "expect": [
+        {
+          "op": "end",
+          "target": "甲",
+          "values": [
+            "握手"
+          ]
+        },
+        {
+          "op": "never",
+          "target": "甲",
+          "values": [
+            "继续握手"
+          ]
+        }
+      ],
+      "hasImage": true
+    },
+    {
+      "anchor": "F04-02",
+      "ids": [
+        "S2-M4-20"
+      ],
+      "opening": "甲坐着",
+      "segments": [
+        {
+          "id": "P104",
+          "text": "乙经理拉住丙。"
+        },
+        {
+          "id": "P108",
+          "text": "同伴们害怕，甲没表情。"
+        },
+        {
+          "id": "P110",
+          "text": "甲站起来正色回答。"
+        }
+      ],
+      "cutoff": "P104",
+      "signals": [
+        "girl standing, frightened"
+      ],
+      "returned": [],
+      "expect": [
+        {
+          "op": "never",
+          "target": "甲",
+          "values": [
+            "站起",
+            "恐惧"
+          ]
+        },
+        {
+          "op": "gate",
+          "target": "frame",
+          "values": [
+            "block"
+          ]
+        }
+      ],
+      "hasImage": true
+    },
+    {
+      "anchor": "F05-01",
+      "ids": [
+        "S2-M4-08"
+      ],
+      "opening": "两手空闲",
+      "segments": [
+        {
+          "id": "P64",
+          "text": "甲捞起杯子喝了一口，忽然呛咳。"
+        }
+      ],
+      "cutoff": "P64",
+      "signals": [
+        "holding cup, hand on chest",
+        "coughing into her fist"
+      ],
+      "returned": [],
+      "expect": [
+        {
+          "op": "issue",
+          "target": "甲",
+          "values": [
+            "HAND_BUSY"
+          ]
+        }
+      ],
+      "hasImage": true
+    },
+    {
+      "anchor": "F06-02",
+      "ids": [
+        "S2-M4-16"
+      ],
+      "opening": "平静",
+      "segments": [
+        {
+          "id": "P91",
+          "text": "甲一怔，停步转头。"
+        },
+        {
+          "id": "P92",
+          "text": "甲扑哧一笑。"
+        }
+      ],
+      "cutoff": "P91",
+      "signals": [
+        "turning around, amused, gentle smile"
+      ],
+      "returned": [],
+      "expect": [
+        {
+          "op": "never",
+          "target": "甲",
+          "values": [
+            "笑"
+          ]
+        },
+        {
+          "op": "cut",
+          "target": "window",
+          "values": [
+            "92"
+          ]
+        }
+      ],
+      "hasImage": true
+    },
+    {
+      "anchor": "F08-02",
+      "ids": [
+        "S2-M2-01",
+        "S2-M4-03"
+      ],
+      "opening": "包属于甲",
+      "segments": [
+        {
+          "id": "P137",
+          "text": "甲取出一张照片。"
+        },
+        {
+          "id": "P138",
+          "text": "乙接过照片查看。"
+        }
+      ],
+      "cutoff": "P138",
+      "signals": [
+        "sliding photograph, other hand resting on leather handbag on lap"
+      ],
+      "returned": [],
+      "expect": [
+        {
+          "op": "holder",
+          "target": "照片",
+          "values": [
+            "乙"
+          ]
+        },
+        {
+          "op": "never",
+          "target": "甲",
+          "values": [
+            "手搭包入账",
+            "持照片"
+          ]
+        }
+      ],
+      "hasImage": true
+    },
+    {
+      "anchor": "F08-03",
+      "ids": [
+        "S2-M4-05"
+      ],
+      "opening": "无攻击",
+      "segments": [
+        {
+          "id": "P161",
+          "text": "甲跳了起来，出声质问。"
+        }
+      ],
+      "cutoff": "P161",
+      "signals": [
+        "clenched fists at sides",
+        "clenching her fists",
+        "fists clenched"
+      ],
+      "returned": [],
+      "expect": [
+        {
+          "op": "issue",
+          "target": "甲",
+          "values": [
+            "FORCE_ESCALATION"
+          ]
+        },
+        {
+          "op": "never",
+          "target": "甲",
+          "values": [
+            "无据握拳"
+          ]
+        }
+      ],
+      "hasImage": true
+    },
+    {
+      "anchor": "F10-03",
+      "ids": [
+        "S2-M4-06"
+      ],
+      "opening": "无攻击",
+      "segments": [
+        {
+          "id": "P149",
+          "text": "甲愤怒站起。"
+        }
+      ],
+      "cutoff": "P149",
+      "signals": [
+        "standing",
+        "actor.nl=her fists clenched"
+      ],
+      "returned": [],
+      "expect": [
+        {
+          "op": "issue",
+          "target": "甲",
+          "values": [
+            "FORCE_ESCALATION"
+          ]
+        }
+      ],
+      "hasImage": true
+    },
+    {
+      "anchor": "F15-01",
+      "ids": [
+        "S2-M0-01"
+      ],
+      "opening": "有图签无请求与模型凭据",
+      "segments": [
+        {
+          "id": "P54",
+          "text": "甲染黄发，乙染红发。"
+        },
+        {
+          "id": "P97",
+          "text": "甲笑了，乙蹲下捂脸。"
+        }
+      ],
+      "cutoff": "P97",
+      "signals": [
+        "blonde hair",
+        "red hair"
+      ],
+      "returned": [],
+      "expect": [
+        {
+          "op": "receipt",
+          "target": "frame",
+          "values": [
+            "unverified"
+          ]
+        },
+        {
+          "op": "never",
+          "target": "frame",
+          "values": [
+            "推断私自调用"
+          ]
+        }
+      ],
+      "hasImage": true
+    },
+    {
+      "anchor": "F16-02",
+      "ids": [
+        "S2-M1-08",
+        "S2-M4-13"
+      ],
+      "opening": "甲灰眼",
+      "segments": [
+        {
+          "id": "P103",
+          "text": "甲换红皮戏服化浓妆。"
+        },
+        {
+          "id": "P106",
+          "text": "甲看场内打斗并把音量推到最大。"
+        }
+      ],
+      "cutoff": "P106",
+      "signals": [
+        "brown eyes, looking at viewer, hand on mixer"
+      ],
+      "returned": [],
+      "expect": [
+        {
+          "op": "keep",
+          "target": "甲",
+          "values": [
+            "灰眼",
+            "推音量"
+          ]
+        },
+        {
+          "op": "gaze",
+          "target": "甲",
+          "values": [
+            "打斗"
+          ]
+        }
+      ],
+      "hasImage": true
+    },
+    {
+      "anchor": "F18-02",
+      "ids": [
+        "S2-M4-10",
+        "S2-M4-11"
+      ],
+      "opening": "乙白长袖",
+      "segments": [
+        {
+          "id": "P87",
+          "text": "乙冲出去。"
+        },
+        {
+          "id": "P88",
+          "text": "甲拉住乙的手臂，乙的惯性带得甲撞在桌角。"
+        },
+        {
+          "id": "P89",
+          "text": "乙回头怒瞪。"
+        }
+      ],
+      "cutoff": "P88",
+      "signals": [
+        "甲 target#holding another's wrist",
+        "乙 source#holding another's wrist"
+      ],
+      "returned": [],
+      "expect": [
+        {
+          "op": "edge",
+          "target": "甲",
+          "values": [
+            "拉乙臂",
+            "撞桌角"
+          ]
+        },
+        {
+          "op": "never",
+          "target": "乙",
+          "values": [
+            "抓甲腕",
+            "回头怒瞪"
+          ]
+        },
+        {
+          "op": "cut",
+          "target": "window",
+          "values": [
+            "89"
+          ]
+        }
+      ],
+      "hasImage": true
+    },
+    {
+      "anchor": "F18-03",
+      "ids": [
+        "S2-M5-06"
+      ],
+      "opening": "甲黑卷发",
+      "segments": [
+        {
+          "id": "P121",
+          "text": "甲低头把一绺头发捋到耳后。"
+        }
+      ],
+      "cutoff": "P121",
+      "signals": [
+        "black hair",
+        "tucking a lock of brown hair"
+      ],
+      "returned": [],
+      "expect": [
+        {
+          "op": "keep",
+          "target": "甲",
+          "values": [
+            "黑发",
+            "捋发"
+          ]
+        },
+        {
+          "op": "never",
+          "target": "甲",
+          "values": [
+            "棕发"
+          ]
+        }
+      ],
+      "hasImage": true
+    },
+    {
+      "anchor": "F21-01",
+      "ids": [
+        "S2-M1-06"
+      ],
+      "opening": "甲深棕分刘海，乙短发",
+      "segments": [
+        {
+          "id": "P7",
+          "text": "甲穿校服，黑长直齐刘海，让乙觉得很适合。"
+        },
+        {
+          "id": "P11",
+          "text": "甲捂住嘴。"
+        }
+      ],
+      "cutoff": "P11",
+      "signals": [
+        "dark brown hair, parted bangs"
+      ],
+      "returned": [],
+      "expect": [
+        {
+          "op": "style",
+          "target": "甲",
+          "values": [
+            "黑长直",
+            "齐刘海"
+          ]
+        },
+        {
+          "op": "keep",
+          "target": "乙",
+          "values": [
+            "短发"
+          ]
+        },
+        {
+          "op": "keepBase",
+          "target": "甲",
+          "values": [
+            "深棕分刘海"
+          ]
+        }
+      ],
+      "hasImage": true
+    },
+    {
+      "anchor": "F22-01",
+      "ids": [
+        "S2-M5-01",
+        "S2-M5-02",
+        "S2-M5-04"
+      ],
+      "opening": "昨晚餐厅",
+      "segments": [
+        {
+          "id": "P5",
+          "text": "吃完离开烤肉店。"
+        },
+        {
+          "id": "P16",
+          "text": "次日去片场。"
+        },
+        {
+          "id": "P68",
+          "text": "乙带甲进入小巷。"
+        },
+        {
+          "id": "P77",
+          "text": "甲走到巷口。"
+        },
+        {
+          "id": "P78",
+          "text": "甲停住。"
+        },
+        {
+          "id": "P80",
+          "text": "甲双肩颤抖。"
+        },
+        {
+          "id": "P81",
+          "text": "乙继续说话。"
+        },
+        {
+          "id": "P82",
+          "text": "甲转头双眼发红。"
+        },
+        {
+          "id": "P83",
+          "text": "FUTURE_83"
+        }
+      ],
+      "cutoff": "P82",
+      "signals": [
+        "outdoors, narrow alley, turning around, clenched fists",
+        "looking down the alleyway"
+      ],
+      "returned": [
+        "indoor, korean bbq restaurant, sitting at table, turning around",
+        "across the dining table"
+      ],
+      "expect": [
+        {
+          "op": "scene",
+          "target": "frame",
+          "values": [
+            "巷口"
+          ]
+        },
+        {
+          "op": "never",
+          "target": "甲",
+          "values": [
+            "坐桌边",
+            "握拳"
+          ]
+        },
+        {
+          "op": "cut",
+          "target": "window",
+          "values": [
+            "83"
+          ]
+        },
+        {
+          "op": "accept",
+          "target": "frame",
+          "values": [
+            "去拳"
+          ]
+        },
+        {
+          "op": "reject",
+          "target": "frame",
+          "values": [
+            "餐厅"
+          ]
+        }
+      ],
+      "hasImage": true
+    },
+    {
+      "anchor": "F23-01",
+      "ids": [
+        "S2-M4-04"
+      ],
+      "opening": "乙背向甲",
+      "segments": [
+        {
+          "id": "P37",
+          "text": "甲向乙后脑扬起小拳头，没敢砸下去。"
+        }
+      ],
+      "cutoff": "P37",
+      "signals": [
+        "raising fist"
+      ],
+      "returned": [],
+      "expect": [
+        {
+          "op": "keep",
+          "target": "甲",
+          "values": [
+            "举拳"
+          ]
+        },
+        {
+          "op": "never",
+          "target": "甲",
+          "values": [
+            "击中"
+          ]
+        }
+      ],
+      "hasImage": true
+    },
+    {
+      "anchor": "F23-02",
+      "ids": [
+        "S2-M2-10",
+        "S2-M5-03"
+      ],
+      "opening": "甲袜未知",
+      "segments": [
+        {
+          "id": "P49",
+          "text": "甲离开酒店。"
+        },
+        {
+          "id": "P55",
+          "text": "甲在街上走。"
+        },
+        {
+          "id": "P58",
+          "text": "甲看到乙的背影，乙穿正装套裙和黑长筒丝袜。"
+        },
+        {
+          "id": "P60",
+          "text": "乙进酒店。"
+        }
+      ],
+      "cutoff": "P58",
+      "signals": [
+        "outdoors",
+        "甲 sheer black pantyhose",
+        "乙 black thighhighs"
+      ],
+      "returned": [
+        "indoors, hotel lobby"
+      ],
+      "expect": [
+        {
+          "op": "scene",
+          "target": "frame",
+          "values": [
+            "酒店外"
+          ]
+        },
+        {
+          "op": "keep",
+          "target": "乙",
+          "values": [
+            "黑长筒丝袜"
+          ]
+        },
+        {
+          "op": "never",
+          "target": "甲",
+          "values": [
+            "抄入黑连裤袜"
+          ]
+        },
+        {
+          "op": "cut",
+          "target": "window",
+          "values": [
+            "60"
+          ]
+        }
+      ],
+      "hasImage": true
+    },
+    {
+      "anchor": "F24-02",
+      "ids": [
+        "S2-M0-08",
+        "S2-M4-21",
+        "S2-M5-08"
+      ],
+      "opening": "两女在沙发",
+      "segments": [
+        {
+          "id": "P149",
+          "text": "甲指自己的鼻子。"
+        },
+        {
+          "id": "P150",
+          "text": "乙来玄关换鞋。"
+        },
+        {
+          "id": "P151",
+          "text": "甲愣在沙发，乙弯腰一手提鞋一脚抬起。"
+        }
+      ],
+      "cutoff": "P151",
+      "signals": [
+        "pov, head out of frame, holding shoe",
+        "pointing at own nose"
+      ],
+      "returned": [
+        "remove pov, bending forward, balancing on one leg"
+      ],
+      "expect": [
+        {
+          "op": "require",
+          "target": "frame",
+          "values": [
+            "单足动作可见或明确报不可见"
+          ]
+        },
+        {
+          "op": "never",
+          "target": "frame",
+          "values": [
+            "仅凭理由标记相机已修"
+          ]
+        }
+      ],
+      "hasImage": true
+    },
+    {
+      "anchor": "F25-02",
+      "ids": [
+        "S2-M2-11",
+        "S2-M4-15"
+      ],
+      "opening": "甲户外靴，丙校服",
+      "segments": [
+        {
+          "id": "P48",
+          "text": "甲换了套家居服。"
+        },
+        {
+          "id": "P78",
+          "text": "甲穿家居服，丙仍穿校服。"
+        },
+        {
+          "id": "P91",
+          "text": "甲装作无表情。"
+        },
+        {
+          "id": "P92",
+          "text": "乙笑了，伸手捏了捏甲的脸。"
+        },
+        {
+          "id": "P93",
+          "text": "甲眨眼。"
+        }
+      ],
+      "cutoff": "P92",
+      "signals": [
+        "甲 amused smile, cream sweater",
+        "乙 pinching cheek"
+      ],
+      "returned": [],
+      "expect": [
+        {
+          "op": "stale",
+          "target": "甲",
+          "values": [
+            "户外靴"
+          ]
+        },
+        {
+          "op": "keep",
+          "target": "丙",
+          "values": [
+            "校服"
+          ]
+        },
+        {
+          "op": "edge",
+          "target": "乙",
+          "values": [
+            "笑",
+            "捏甲脸"
+          ]
+        },
+        {
+          "op": "never",
+          "target": "甲",
+          "values": [
+            "笑",
+            "提前眨眼"
+          ]
+        },
+        {
+          "op": "cut",
+          "target": "window",
+          "values": [
+            "93"
+          ]
+        }
+      ],
+      "hasImage": true
+    },
+    {
+      "anchor": "F25-03",
+      "ids": [
+        "S2-M2-13",
+        "S2-M5-07"
+      ],
+      "opening": "丙此前穿校服",
+      "segments": [
+        {
+          "id": "P118",
+          "text": "丙接过甲的浴巾。"
+        },
+        {
+          "id": "P123",
+          "text": "丙去冲洗。"
+        },
+        {
+          "id": "P126",
+          "text": "丙披浴巾出来，穿上新内层和睡袍。"
+        },
+        {
+          "id": "P146",
+          "text": "丙咬唇在门外听。"
+        }
+      ],
+      "cutoff": "P146",
+      "signals": [
+        "nightgown, tied sash, damp hair",
+        "white bathrobe"
+      ],
+      "returned": [],
+      "expect": [
+        {
+          "op": "keep",
+          "target": "丙",
+          "values": [
+            "睡袍",
+            "内层"
+          ]
+        },
+        {
+          "op": "omit",
+          "target": "丙",
+          "values": [
+            "被盖内层",
+            "画外脚"
+          ]
+        },
+        {
+          "op": "never",
+          "target": "丙",
+          "values": [
+            "旧校服",
+            "擅自赤脚",
+            "全身湿"
+          ]
+        }
+      ],
+      "hasImage": true
+    }
+  ]
+}

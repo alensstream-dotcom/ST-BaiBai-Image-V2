@@ -1,4 +1,4 @@
-import { shotsEnabled, nextEnabled } from './visibilityMask';
+import { factsEnabled, shotsEnabled, nextEnabled } from './visibilityMask';
 import type { TargetSegment } from './clean';
 import type { ImageInsertion, StoryEvent } from './protocol';
 import { outfitText, type WardrobeState } from './wardrobeLayers';
@@ -25,7 +25,7 @@ export function nonRealFrame(frame: Pick<ImageInsertion, 'tag' | 'nl' | 'world'>
 /** Keep the same high-confidence rule for old empty ledgers and current drafts. */
 export function shirtEvidence(text: string) {
   const shirt = text.match(/(红|白|黑|蓝|灰|绿|黄)色?(长袖|短袖)?衬[衫衣]/);
-  if (!shirt || !/穿着|身穿/.test(text)) return;
+  if (!shirt || (!/穿着|身穿/.test(text) && !(factsEnabled() && /换上|穿上/.test(text)))) return;
   const colors: Record<string, string> = {
     红: 'red',
     白: 'white',
@@ -59,6 +59,9 @@ export function factualText(raw: string) {
     .join('，');
 }
 function worldCue(text: string, event?: StoryEvent): StoryWorld | undefined {
+  if (factsEnabled() && /做梦$/.test(text)) return 'dream';
+  if (factsEnabled() && /^旧照片中/.test(text)) return 'photo';
+  if (factsEnabled() && /剧中.*(?:扮演|角色)|戏中角色/.test(text)) return 'imagined';
   const label = event?.value ?? event?.what;
   if (label && !isOtherWorld(label)) return 'main';
   if (resume.test(text)) return 'main';
@@ -228,6 +231,8 @@ export function outfitTransition(text: string) {
     );
   const body = clauses.join('，');
   if (/睡袍[^；]{0,42}穿(?:了起来|好|上)/.test(body)) return { kind: 'robe', garment: 'nightgown' } as const;
+  if (factsEnabled() && outfitTransitions(body).at(-1)?.garment === '睡袍')
+    return { kind: 'robe', garment: 'nightgown' } as const;
   const robe = body.match(
     /(?:换(?:了|上|好|成)?|穿(?:着|好|上|了)?|披[着上]?|裹[着上]?)(?:了|件|一件|一条|条|套|一套|上|白色|新的|崭新的|宽松的|的){0,5}(睡袍|浴袍|浴巾)/,
   );
@@ -266,4 +271,22 @@ export function bedScene(text: string) {
     !/和衣|没睡|床边|床沿|没有钻|还没躺|不想睡/.test(text) &&
     /(?:钻进|躲进|缩进|钻入|裹进|躺进|盖上)(?:了)?被(?:子|窝)|躺在床上.{0,6}(?:入睡|睡觉)|上床睡觉/.test(text)
   );
+}
+
+// A towel can change hands before it becomes clothing. Keep verbs in reading order.
+export function outfitTransitions(text: string) {
+  const steps: Array<{ relation: 'held' | 'draped' | 'worn'; garment: string }> = [];
+  for (const clause of factualText(text).split(/[，。]/)) {
+    if (/未|不曾|没有|建议|打算|准备|提及/.test(clause)) continue;
+    for (const m of clause.matchAll(
+      /(接过|拿着|披上?|裹上?|穿上?|换上?|和)(?:[^，。]{0,5}?)(浴巾|内层|内衣|睡袍|浴袍|家居服|戏服|外套)/g,
+    )) {
+      if (m[1] === '和' && !steps.length) continue;
+      steps.push({
+        relation: /接过|拿着/.test(m[1]) ? 'held' : /披|裹/.test(m[1]) ? 'draped' : 'worn',
+        garment: m[2],
+      });
+    }
+  }
+  return steps;
 }

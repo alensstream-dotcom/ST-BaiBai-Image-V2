@@ -1,3 +1,4 @@
+import { assertActiveReceipt, type ImageReceipt } from './autoGenerate';
 import type { ComfyImageResult } from '@/backends/comfyui';
 import { utf8ToBase64 } from '@/base64';
 import { normalizeImagePath } from '@/floor/missingImages';
@@ -26,6 +27,7 @@ import { settings } from '@/state/settings';
  */
 
 export interface BbiImageEntry {
+  receipt?: ImageReceipt;
   /** 本次生成唯一 id。 */
   generationId: string;
   /** ST 静态路径 /user/images/... 或旧 /user/files/...（<img src> 直接引用）。 */
@@ -457,6 +459,7 @@ export async function saveImageResult(
   if (!chatId) throw new Error('当前聊天不可用');
 
   const hash = promptHash(tag);
+  assertActiveReceipt(result);
   const characterName = ctx.chat[messageId]?.name?.trim() || ctx.name2?.trim() || '未命名角色';
   const { path, genId, createdAt } = await uploadImageWithSidecar(
     characterName,
@@ -468,7 +471,15 @@ export async function saveImageResult(
     meta,
   );
 
+  const proof = assertActiveReceipt(result);
   const entry: BbiImageEntry = {
+    ...(proof &&
+    proof.floor === messageId &&
+    proof.seq === seq &&
+    proof.swipe === swipeId &&
+    proof.hash === hash
+      ? { receipt: proof }
+      : {}),
     generationId: genId,
     path,
     prompt: tag,

@@ -4,7 +4,7 @@ import type { ChatMsg } from '@/api/client';
 import { prepareTargetText, type TargetSegment } from '@/autoTag/clean';
 import { isStoryMessage, type STMessage } from '@/st/context';
 import { selectGroundingGroup, type LintHint } from './storyConsistencyLint';
-import { tokenKey, nextEnabled } from './visibilityMask';
+import { factsEnabled, tokenKey, nextEnabled } from './visibilityMask';
 import { lintAndFixFrame, type ImageCharacterPrompt, type ImageInsertion } from '@/autoTag/protocol';
 import type { Orientation } from '@/backends/size';
 import { FORBIDDEN_SUBTAG, stripImageTags } from '@/st/imageTagRegex';
@@ -128,6 +128,9 @@ export function buildGroundingVerifyMessages(options: GroundingVerifyBuildOption
   );
   const first = options.tape && at >= 0 ? candidateAt(options.tape, images[at]) : undefined;
   const evidence = options.tape ? evidenceWindow(prefix, cutoff, options.tape, first?.beat) : undefined;
+  const safe =
+    factsEnabled() && options.tape ? cutoffFilter(options.tape, cutoff, first?.beat) : (s: string) => s;
+  const maxBytes = factsEnabled() ? 1024 : 1440;
   const windowText = evidence?.text ?? buildGroundingWindow(prefix, cutoff);
   const included = new Set<number>();
   const frameBlocks = images.flatMap((raw, index) => {
@@ -188,13 +191,15 @@ export function buildGroundingVerifyMessages(options: GroundingVerifyBuildOption
       prefix.some((p) => p.id === c.proof),
   );
   let added = evidence?.addedBytes ?? 0;
+  let remainingProofs = 5 - (evidence?.proof.length ?? 0);
   if (constraints?.length) {
-    const facts = constraints.slice(0, 6);
+    const facts = constraints.slice(0, factsEnabled() ? remainingProofs : 6);
     const line = () => '核对方向、动作阶段与环境 ' + JSON.stringify(facts);
-    while (facts.length && bytes(line()) + added > 1440) facts.pop();
+    while (facts.length && bytes(line()) + added > maxBytes) facts.pop();
     if (facts.length) {
       userParts.push(line());
       added += bytes(line());
+      remainingProofs -= facts.length;
     }
   }
   if (nextEnabled() && options.tape && first) {
@@ -214,7 +219,10 @@ export function buildGroundingVerifyMessages(options: GroundingVerifyBuildOption
               .slice(0, 2)
               .join(','),
         );
-    const block = boundedFacts(facts, Math.max(0, 1440 - added));
+    const block = boundedFacts(
+      factsEnabled() ? facts.slice(0, remainingProofs) : facts,
+      Math.max(0, maxBytes - added),
+    );
     if (block) {
       userParts.push(block);
       added += bytes(block);
@@ -228,11 +236,11 @@ export function buildGroundingVerifyMessages(options: GroundingVerifyBuildOption
 
   const messages: ChatMsg[] = [];
   if (jailbreak?.trim()) {
-    messages.push({ role: 'system', content: jailbreak.trim() });
+    messages.push({ role: 'system', content: safe(jailbreak.trim()) });
   }
   messages.push(
     { role: 'system', content: VERIFIER_SYSTEM_PROMPT },
-    { role: 'user', content: userParts.join('\n\n') },
+    { role: 'user', content: safe(userParts.join('\n\n')) },
   );
   return messages;
 }
@@ -435,12 +443,19 @@ export function evidenceWindow(
   beat?: number,
 ) {
   const end = segments.findIndex((p) => p.id === position);
-  if (end < 0) return { text: '', addedBytes: 0, proof: [] as string[] };
+  if (end < 0) return { text: '', addedBytes: 0, proof: [] as string[], sceneLocked: true };
   const byId = new Map(segments.slice(0, end + 1).map((s) => [s.id, s.text]));
   const prefix = tape.points.filter((p) => byId.has(p.id) && (p.usable || p.id === position));
   const active = prefix.at(-1);
   if (active && beat !== undefined) byId.set(active.id, throughBeat(active, beat));
-  const recent = prefix.slice(-3);
+  const recent = prefix
+    .slice(-3)
+    .filter(
+      (p) =>
+        !factsEnabled() ||
+        p.id === position ||
+        (p.dayNumber === active?.dayNumber && p.scope === active?.scope),
+    );
   const extra = prefix.slice(0, -3).reverse();
   const chosen = new Set<string>();
   const add = (p?: (typeof prefix)[number]) => {
@@ -451,6 +466,7 @@ export function evidenceWindow(
     (p) =>
       p.world === last?.world && p.dayNumber === last.dayNumber && (!nextEnabled() || p.scope === last.scope),
   );
+  if (factsEnabled() && last?.placeAt) add(relevant.find((p) => p.id === last.placeAt));
   if (nextEnabled() && last) {
     for (const actor of last.subjects)
       add(relevant.find((p) => p.subjects.includes(actor) && (p.change || p.links.length || p.props.length)));
@@ -460,7 +476,7 @@ export function evidenceWindow(
   add(relevant.find((p) => p.facts.some((f) => f.kind === 'look')));
   add(relevant.find((p) => p.change || p.events.some((e) => /wear|takeOff/.test(e.op))));
   add(relevant.find((p) => p.links.length || p.props.length));
-  add(places[1]);
+  if (!factsEnabled() || places[1]?.place === last?.place) add(places[1]);
   add(relevant.find((p) => /夜色|深夜|晨光|清晨|下雨|夜晚/.test(p.narrative)));
   const citations = extra
     .filter((p) => chosen.has(p.id))
@@ -473,16 +489,32 @@ export function evidenceWindow(
       }
       return [text + ' ⟦' + p.id + '⟧'];
     });
+  if (factsEnabled())
+    while (bytes(citations.join('\n\n')) > 1024) {
+      const removed = citations.shift();
+      if (!removed) break;
+      chosen.delete(removed.match(/⟦(P\d+)⟧$/)?.[1] ?? '');
+    }
   const near = recent.map((p) => excerpt(byId.get(p.id)!, p === last ? 2400 : 1080) + ' ⟦' + p.id + '⟧');
   return {
     text: [...citations, ...near].join('\n\n'),
     addedBytes: bytes(citations.join('\n\n')),
     proof: [...chosen],
+    ...(factsEnabled()
+      ? {
+          sceneLocked:
+            !!active?.placeAt && !recent.some((p) => p.id === active.placeAt) && !chosen.has(active.placeAt),
+        }
+      : {}),
   };
 }
 
 function proofExcerpt(text: string) {
   if (nextEnabled() && bytes(text) > 184) {
+    if (factsEnabled()) {
+      const place = text.split(/[，。；！？]/).find((s) => /进入|巷口|小巷|街上|离开|进门/.test(s));
+      if (place) return bytes(place) <= 184 ? place : '';
+    }
     const clause = text.split(/[，。；！？]/).find((s) => /穿着|换上|皮衣|换装|假发|脱下|摘下/.test(s));
     if (clause) return bytes(clause) <= 184 ? clause : '';
     return (
@@ -493,4 +525,24 @@ function proofExcerpt(text: string) {
     );
   }
   return excerpt(text, 184);
+}
+
+// The complete tape still knows the withheld suffix when the caller passed a prefix.
+function cutoffFilter(tape: FloorEvidence, position: string, beat?: number) {
+  const i = tape.index.get(position)!;
+  const at = tape.points[i];
+  if (!at) return (s: string) => s;
+  const prefix = throughBeat(at, beat);
+  const before = tape.points
+    .slice(0, i)
+    .map((p) => p.text)
+    .concat(prefix)
+    .join('\n');
+  const future = [at.text.slice(prefix.length), ...tape.points.slice(i + 1).map((p) => p.text)].join('\n');
+  const quotes = new Set(future.match(/[\p{Script=Han}]{6,}|[A-Za-z0-9]+(?:_[a-zA-Z0-9]+)+/gu) ?? []);
+  return (s: string) => {
+    if (!s) return s;
+    for (const term of quotes) if (!before.includes(term) && s.includes(term)) s = s.replaceAll(term, '');
+    return s;
+  };
 }

@@ -2,7 +2,7 @@ import type { CharTagEntry } from '@/state/charTags';
 import { CharIdentityIndex, nameKey } from '@/state/charIdentity';
 import type { TargetSegment } from './clean';
 import type { ImageInsertion, ImagePlan, StoryEvent } from './protocol';
-import { shotsEnabled, nextEnabled, tokenKey, buildMask } from './visibilityMask';
+import { projectCrop, factsEnabled, shotsEnabled, nextEnabled, tokenKey, buildMask } from './visibilityMask';
 import {
   cleanWardrobeNote,
   emptyWardrobe,
@@ -14,11 +14,13 @@ import {
   mergeWardrobe,
   parseOutfit,
   staleWardrobe,
+  type LayerRecord,
   type Condition,
   type GarmentLayer,
   type WardrobeState,
 } from './wardrobeLayers';
 import {
+  outfitTransitions,
   outfitTransition,
   bedScene,
   shirtEvidence,
@@ -32,6 +34,10 @@ import { inferBeat, type FloorEvidence } from './storyEvidence';
 import { withContinuity, packEvidence, wardrobeDelta, wardrobeName, type WardrobeHistory } from './wardrobe';
 
 interface Track {
+  context: string;
+  home?: boolean;
+  protectSocks?: boolean;
+  avoidStockings?: boolean;
   bed?: boolean;
   outfit?: 'home' | 'robe' | 'costume' | 'other';
   /** Confirmed changes release only that layer's earlier veto. */
@@ -382,6 +388,14 @@ function projectVisible(
   const add: string[] = [];
   for (const layer of LAYER_ORDER) {
     if (nextEnabled() && veto.includes(layer)) continue;
+    if (
+      factsEnabled() &&
+      layer === 'accessory' &&
+      active.layers.accessory?.tags.includes('face mask') &&
+      mask.face &&
+      !observed.layers.accessory?.tags.includes('face mask')
+    )
+      add.push('face mask');
     if (track.bed && (layer === 'outer' || layer === 'footwear')) continue;
     const old = active.layers[layer];
     const shown = observed.layers[layer];
@@ -459,7 +473,12 @@ function projectVisible(
       Object.keys(shown.conditions).every((k) => k === 'open');
     if (shown?.state === 'cleared' || (shown && Object.keys(shown.conditions).length && !closureOnly))
       continue;
-    if (layer === 'top' && (active.layers.outer?.state === 'set' || observed.layers.outer?.state === 'set')) continue;
+    if (
+      layer === 'top' &&
+      !(factsEnabled() && (observed.layers.outer?.closure ?? active.layers.outer?.closure) === 'open') &&
+      (active.layers.outer?.state === 'set' || observed.layers.outer?.state === 'set')
+    )
+      continue;
     if (layer === 'dress' && (observed.layers.top || observed.layers.bottom)) continue;
     if ((layer === 'top' || layer === 'bottom') && observed.layers.dress) continue;
     if (old.state === 'stale' || (old.state === 'cleared' && !old.tags.length)) continue;
@@ -491,7 +510,22 @@ function projectVisible(
 function observe(track: Track, frame: ImageInsertion, index: number, original?: ImageInsertion) {
   const actor = frame.characters[index];
   if (shotsEnabled()) actor.tag = cleanWardrobeNote(actor.tag);
+  actor.tag = eligibleAtoms(actor.tag, track);
   const after = parseOutfit(actor.tag);
+  if (
+    factsEnabled() &&
+    track.suspended.has('footwear') &&
+    track.outfit &&
+    after.layers.footwear?.state === 'set'
+  ) {
+    const inactive = after.layers.footwear.tags;
+    if (inactive.some((t) => /boots?|heels?|sneakers?/i.test(t)))
+      actor.tag = actor.tag
+        .split(',')
+        .filter((t) => !inactive.includes(t.trim()))
+        .join(',');
+    delete after.layers.footwear;
+  }
   for (const layer of LAYER_ORDER) {
     if (after.layers[layer]?.tags.some(globalRemoval)) delete after.layers[layer];
   }
@@ -565,6 +599,7 @@ export function reconcileWardrobe({ history, profiles, segments, plan, original,
     const name = wardrobeName(names, raw);
     if (name && !tracks.has(name))
       tracks.set(name, {
+        context: '',
         epoch: 0,
         suspended: new Set(),
         removed: new Set(),
@@ -604,6 +639,18 @@ export function reconcileWardrobe({ history, profiles, segments, plan, original,
     list.push(index);
     frames.set(image.sourceLine, list);
   }
+  if (factsEnabled() && !original) plan.images.forEach(projectCrop);
+  if (factsEnabled())
+    for (const point of scene.points) {
+      if (point.away) continue;
+      const subject = point.narrative.match(/(?:连|脱下|脱掉)([\p{Script=Han}]{1,4})的袜/u)?.[1];
+      if (
+        subject &&
+        names.resolve(subject).kind === 'unknown' &&
+        !/这个|那个|自己|对方|她|他|别人/.test(subject)
+      )
+        ensure(subject);
+    }
   const changes = new Map<string, WardrobeState>();
   if (plan.world === 'nonreal') return wardrobeDelta(changes, swipe);
   const spellings = [...new Set([...tracks.keys(), ...profiles.flatMap(p => p.aliases ?? [])]
@@ -637,6 +684,7 @@ export function reconcileWardrobe({ history, profiles, segments, plan, original,
       }
     }
   }
+  let sequence = 0;
   for (const { point, indices } of moments()) {
     const real = indices.filter(
       (i) => !nonRealFrame(plan.images[i]) && !(original?.[i] && nonRealFrame(original[i])),
@@ -694,6 +742,12 @@ export function reconcileWardrobe({ history, profiles, segments, plan, original,
           }
           continue;
         }
+        if (
+          factsEnabled() &&
+          /袜子都脱|脱下.{1,6}的袜|未穿袖|没扣|建议.*短袖/.test(point.narrative) &&
+          !point.day
+        )
+          continue;
         advance(track, clause ? { ...point, narrative: clause } : point, clauses.size ? !!clause : targets);
       }
     }
@@ -709,6 +763,7 @@ export function reconcileWardrobe({ history, profiles, segments, plan, original,
       applyEvent(track, event);
     }
     // Siblings at the same cursor never see each other's observations.
+    if (factsEnabled()) garmentFacts(point, tracks, names, spellings, ++sequence, !!tape);
     const common = new Map<string,Track>();
     const seenAtPoint = new Map<string,Track[]>();
     for (const i of real) {
@@ -788,6 +843,16 @@ export function reconcileWardrobe({ history, profiles, segments, plan, original,
   }
   for (const [name, track] of tracks) {
     const proposed = proposals.get(name);
+    if (factsEnabled() && proposed)
+      for (const k of LAYER_ORDER) {
+        const item = proposed.layers[k];
+        if (
+          item &&
+          ((k === 'footwear' && track.suspended.has(k)) ||
+            item.tags.some((t) => !eligibleAtoms(t, track).trim()))
+        )
+          delete proposed.layers[k];
+      }
     // 混合世界线没有可靠的楼末来源，限用已定位的现实帧和明确的现实换装。
     if (proposed && (!isolated || track.resumed.size)) {
       const active = stateOf(track);
@@ -847,6 +912,7 @@ export function reconcileWardrobe({ history, profiles, segments, plan, original,
     }
     if (hasWardrobe(track.patch)) changes.set(name, track.patch);
   }
+  if (factsEnabled()) plan.images.forEach(projectCrop);
   const hasWorld = plan.events?.some(e => e.op === 'world');
   if (!changes.size && !plan.images.length && !isolated && !reset && !hasWorld) return null;
   const delta = wardrobeDelta(changes, swipe, history.entries);
@@ -871,4 +937,232 @@ export function materialize(
     ? { ...(delta ?? wardrobeDelta(new Map(), swipe)), evidence, continuing: tape.continuing }
     : delta;
   return withContinuity(saved, tape, source, swipe, branchKey);
+}
+
+// Facts are applied to the named owner, never to the camera or the searcher.
+function garmentFacts(
+  point: ScenePoint,
+  tracks: Map<string, Track>,
+  names: CharIdentityIndex,
+  spellings: string[],
+  seq: number,
+  hasTape: boolean,
+) {
+  const resolve = (s: string) => [...mentionedActors(s, spellings, names)].filter(Boolean);
+  let owner = tracks.size === 1 ? [...tracks.keys()][0] : '';
+  // Allow a current sleeve complaint only when we know the speaker.
+  const speech = point.text.match(/([^，。；“”]{1,32})(?:说|抱怨|嘟囔|喊)(?:道)?[：:]?[“「][^”」]{0,24}还(?:是|穿着)?长袖/);
+  const speaker = speech && resolve(speech[1]);
+  const assertion = speaker?.length === 1 && !/建议|下次|剧本|曾经|转述/.test(speech?.[0] ?? '')
+    ? '，' + speaker[0] + '还是长袖' : '';
+  const text = point.narrative + assertion;
+  for (const t of tracks.values()) {
+    if (point.day) {
+      t.context = '';
+      t.home = t.protectSocks = t.avoidStockings = false;
+    }
+    if (point.publicScene) t.home = false;
+    if (/搜.{0,15}袜|袜子都脱|脱下.{1,6}的袜/.test(text)) t.protectSocks = true;
+    if (/早餐|睡觉|洗浴|被窝/.test(text)) t.home = true;
+    if (/职业短裙|丝袜|长筒袜/.test(text)) t.avoidStockings = true;
+  }
+  for (const c of text.split(/[，。；]/)) {
+    const refs = resolve(c);
+    if (refs.length) owner = refs.length === 1 ? refs[0] : '';
+    const searched = c.match(/(?:连|脱下|脱掉)([^的，]{1,8})的袜/);
+    if (searched) owner = resolve(searched[1])[0] ?? '';
+    const send = c.match(/(.+?)脱下(?:了)?外套(?:递)?给(.+)/);
+    if (send) owner = resolve(send[1])[0] ?? '';
+    const t = tracks.get(owner);
+    if (!t || !c || /打算|建议|剧本|下次|曾穿|没有|提到|谈及|正要|未穿|没扣|想要/.test(c)) continue;
+    t.context = (t.context + '，' + c.split(/看到|看见|望见/)[0]).slice(-384);
+    const state = stateOf(t);
+    const old = (k: GarmentLayer) =>
+      state.layers[k]?.state === 'set'
+        ? state.layers[k]
+        : !t.reset && t.changing.has(k)
+          ? t.before.layers[k]
+          : undefined;
+    const id = (k: string, prior = '') => {
+      let h = 2166136261;
+      for (const ch of [owner, k, prior, seq, point.line, c].join('|'))
+        h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+      return 'g' + (h >>> 0).toString(36);
+    };
+    function commit(k: GarmentLayer, row: LayerRecord) {
+      t!.patch.layers[k] = row;
+      t!.explicit.delete(k);
+      t!.corrected.add(k);
+      t!.changing.delete(k);
+      t!.resumed.add(k);
+      if (row.state === 'cleared') t!.removed.add(k);
+      else {
+        t!.removed.delete(k);
+        t!.suspended.delete(k);
+      }
+    }
+    const clear = (k: GarmentLayer, itemId = old(k)?.itemId) =>
+      commit(k, { state: 'cleared', tags: [absent[k]], conditions: {}, ...(itemId ? { itemId } : {}) });
+    if (!hasTape && /手心|掌心/.test(c) && /汗/.test(c)) t.patch.conditions.sweat = 'sweaty palms';
+    if (/脱(?:下|掉|去|了)?鞋|赤脚|没穿鞋/.test(c)) clear('footwear');
+    if (/裸腿|脱(?:下|掉|去|了)?.{0,5}袜|袜子都脱/.test(c)) clear('legwear');
+    if (/仍穿/.test(c))
+      for (const k of ['legwear', 'footwear'] as const) {
+        if (narrativeLayers[k].test(c.split('仍穿').at(-1)!) && old(k)?.state === 'set') commit(k, old(k)!);
+      }
+    if (
+      /(?:换|穿).{0,4}(?:家居服|居家服|睡袍|浴袍)/.test(c) &&
+      !/仍穿.{0,4}(靴|鞋)/.test(text) &&
+      old('footwear')?.tags.some((s) => /boots?|heels?|sneakers?/i.test(s))
+    )
+      suspend(t, 'footwear');
+    if (/换.{0,3}新连衣裙/.test(c)) {
+      commit('dress', {
+        state: 'set',
+        tags: ['dress'],
+        conditions: {},
+        itemId: id('dress', old('dress')?.itemId),
+      });
+      for (const k of ['top', 'bottom'] as const) clear(k);
+      if (old('outer')?.tags.some((s) => /corset vest|waistcoat/.test(s))) suspend(t, 'outer');
+    }
+    if (/脱(?:掉|下|去|了)外衣/.test(c)) clear('outer');
+    if (/穿.{0,6}黑长筒(?:丝)?袜/.test(c) && !/(看见|看到|望见)/.test(c) && !old('legwear'))
+      commit('legwear', { state: 'set', tags: ['black thighhighs'], conditions: {}, itemId: id('legwear') });
+    const coat = old('outer') ?? t.before.layers.outer;
+    if (send || /外套放(?:在)?椅背/.test(c)) {
+      const receiver = send ? resolve(send[2])[0] : owner;
+      const dest = tracks.get(receiver);
+      if (dest) {
+        const itemId = coat?.itemId ?? id('outer');
+        clear('outer', itemId);
+        dest.patch.objects = [
+          ...(stateOf(dest).objects ?? []),
+          {
+            itemId,
+            tag: coat?.tags[0] ?? 'coat',
+            conditions: coat?.conditions,
+            holder: send ? receiver : null,
+            ...(!send ? { place: '椅背' } : {}),
+          },
+        ].slice(-8);
+      }
+    }
+    for (const step of outfitTransitions(c)) {
+      const objects = stateOf(t).objects ?? [];
+      if (step.garment === '浴巾') {
+        const left = objects.filter((x) => x.tag !== 'towel');
+        t.patch.objects =
+          step.relation === 'held' ? [...left, { itemId: id('towel'), holder: owner, tag: 'towel' }] : left;
+      }
+      if (step.garment === '外套' && step.relation !== 'held') {
+        const held = objects.find((x) => x.holder === owner && garmentLayer(x.tag) === 'outer');
+        if (held) {
+          commit('outer', {
+            state: 'set',
+            tags: [held.tag],
+            itemId: held.itemId,
+            fit: step.relation === 'draped' ? 'draped' : 'sleeved',
+            conditions: held.conditions ?? {},
+          });
+          t.patch.objects = objects.filter((x) => x !== held);
+        }
+      }
+      if (/内衣|内层/.test(step.garment) && step.relation === 'worn')
+        commit('innerwear', {
+          state: 'set',
+          tags: ['underwear'],
+          conditions: {},
+          itemId: id('innerwear', old('innerwear')?.itemId),
+        });
+    }
+    if (/(?:戴上|戴着|摘下)口罩/.test(c)) {
+      const rest = (old('accessory')?.tags ?? []).filter((x) => !/\bmask\b/.test(x));
+      if (!c.includes('摘下')) rest.push('face mask');
+      if (rest.length) commit('accessory', { state: 'set', tags: rest, conditions: {} });
+      else clear('accessory');
+    }
+    if (/换.{0,8}新衬衫/.test(c)) {
+      const shirt = old('top');
+      const tag = (shirt?.tags[0] ?? 'shirt').replace(/\b(?:dirty|wet|torn|stained|bloody)\s+/gi, '');
+      commit('top', { state: 'set', tags: [tag], conditions: {}, itemId: id('top', shirt?.itemId) });
+    }
+    const k = /风衣|外套|大衣/.test(c)
+      ? 'outer'
+      : /衫|袖|纽扣|长袖/.test(c)
+        ? 'top'
+        : /晾干/.test(c) && /外套/.test(t.context)
+          ? 'outer'
+          : undefined;
+    if (!k) continue;
+    const row =
+      old(k) ??
+      (k === 'top' && /还是长袖/.test(c) && /衬衫/.test(t.context)
+        ? parseOutfit('shirt').layers.top
+        : undefined);
+    if (!row || row.state !== 'set') continue;
+    const change = { ...row, conditions: { ...row.conditions }, tags: [...row.tags] };
+    const cond = change.conditions;
+    const noun = k === 'outer' ? 'coat' : 'shirt';
+    if (/淋湿|湿透/.test(c)) cond.wet = 'wet ' + noun;
+    if (/撕破|裂口/.test(c)) cond.torn = 'torn ' + noun;
+    if (/血迹/.test(c)) cond.blood = 'blood on sleeve';
+    if (/卷起|挽起/.test(c)) cond.rolled = 'rolled sleeves';
+    if (/放下.*袖/.test(c)) {
+      cond.rolled = null;
+      change.tags = change.tags.filter(s => !/^rolled(?: up)? sleeves$/i.test(s));
+    }
+    if (/扣好/.test(c)) {
+      change.closure = 'closed';
+      cond.open = null;
+      const closed = (s:string) => s.replace(/\b(?:open|unbuttoned|unzipped)\s+/gi, '');
+      change.tags = change.tags.map(closed);
+      for (const axis of Object.keys(cond) as Condition[]) {
+        const tag = cond[axis];
+        if (tag) cond[axis] = closed(tag);
+      }
+    }
+    if (/晾干|已干/.test(c)) {
+      cond.wet = null;
+      const dry = (s: string) => s.replace(/\b(?:wet|soaked|damp|drenched)\s*/gi, '').trim();
+      change.tags = change.tags.map(dry).filter(Boolean);
+      for (const axis of Object.keys(cond) as Condition[]) if (cond[axis]) cond[axis] = dry(cond[axis]!);
+    }
+    if (/还是长袖|还穿着长袖/.test(c))
+      change.tags[0] = 'long sleeve ' + row.tags[0].replace(/\b(?:short|long)[ -]sleeves?\s*/gi, '');
+    if (!same(change, row) && change.tags.length) commit(k, change);
+  }
+}
+function eligibleAtoms(tag: string, t: Track) {
+  if (!factsEnabled()) return tag;
+  const state = stateOf(t);
+  const held = state.layers.accessory?.tags ?? [];
+  const keep = tag.split(',').filter((atom) => {
+    const key = tokenKey(atom);
+    if (t.protectSocks && /no socks|socks removed/.test(key)) return false;
+    if ((t.bed || /被窝|被下/.test(t.context)) && /barefoot/.test(key)) return false;
+    if (
+      t.avoidStockings &&
+      !state.layers.legwear &&
+      !/丝袜|长筒袜/.test(t.context) &&
+      /pantyhose|thighhighs|stockings/.test(key)
+    )
+      return false;
+    if (held.some((x) => tokenKey(x) === key)) return true;
+    const needed = [
+      [/blindfold/, /眼罩/],
+      [/gloves/, /手套/],
+      [/\brope\b/, /绳/],
+      [/face mask/, /口罩/],
+      ...(t.home
+        ? [
+            [/\bhat\b/, /帽/],
+            [/heavy makeup/, /浓妆/],
+            [/glasses/, /眼镜/],
+          ]
+        : []),
+    ];
+    return !needed.some(([tag, proof]) => tag.test(key) && !proof.test(t.context));
+  });
+  return keep.join(',');
 }

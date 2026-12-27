@@ -1,5 +1,6 @@
 import {
   shotsEnabled,
+  factsEnabled,
   nextEnabled,
   CLOTHING_LAYERS,
   tokenKey,
@@ -28,7 +29,15 @@ export type Condition = keyof typeof conditionRules;
 const conditionKeys = Object.keys(conditionRules) as Condition[];
 /** 空值是显式恢复。人物和每件衣物各自保有状态，换掉外套不会抹掉脸上的泪痕。 */
 export type Conditions = Partial<Record<Condition, string | null>>;
+export interface HeldItem {
+  itemId: string;
+  tag: string;
+  holder: string | null;
+  place?: string;
+  conditions?: Conditions;
+}
 export interface LayerRecord {
+  itemId?: string;
   fit?: 'draped' | 'sleeved';
   closure?: 'open' | 'partial' | 'closed';
   state: LayerStatus;
@@ -36,6 +45,7 @@ export interface LayerRecord {
   conditions: Conditions;
 }
 export interface WardrobeState {
+  objects?: HeldItem[];
   layers: Partial<Record<GarmentLayer, LayerRecord>>;
   conditions: Conditions;
   /** 只供旧字符串档案保留无法分层的附注，绝不注入画面。 */
@@ -44,7 +54,7 @@ export interface WardrobeState {
 
 export const emptyWardrobe = (): WardrobeState => ({ layers: {}, conditions: {} });
 export const hasWardrobe = (s: WardrobeState) =>
-  !!(Object.keys(s.layers).length || Object.keys(s.conditions).length || s.notes?.length);
+  !!(s.objects || Object.keys(s.layers).length || Object.keys(s.conditions).length || s.notes?.length);
 
 const RE_COUNT_OR_SEX = /^(?:\d*\s*)?(?:girl|girls|boy|boys|female|male|woman|man|solo)$/i;
 const RE_HAIR_OR_EYE = /\b(?:hair|bangs|sidelocks|ponytail|twintails|braid|braids|hair bun|double bun|bob cut|hime cut|updo|ahoge|eyes|pupils|eyelashes|eyebrows|heterochromia|closed eyes|one eye closed|half-closed eyes)\b/i;
@@ -67,8 +77,12 @@ const modifier = /^(?:open|torn|damaged|ripped|wet|soaked|dirty|damp|bloody|dust
 const umbrella = (tags: string[]) => tags.some(t => /\buniform\b/.test(tokenKey(t))) &&
   !tags.some(t => /\b(?:dress|gown|one[ -]piece)\b/.test(tokenKey(t)));
 
+export const contactPhrase =
+  /\b(?:resting on|rests on|lying on|on (?:her |his )?lap|leaning against|reaching (?:for|into)|gripping|hand touching)\b/i;
 export function garmentLayer(token: string): GarmentLayer | undefined {
   const t = tokenKey(token);
+  if (factsEnabled() && contactPhrase.test(t)) return;
+  if (factsEnabled() && /^(?:surgical |face )?mask$/.test(t)) return 'accessory';
   if (!t || t.length > 96 || RE_COUNT_OR_SEX.test(t) || RE_ACTION_OR_POSE.test(t.replace(/\bsweat\b/g, '')) ||
     /\b(?:on (?:the )?(?:floor|bed|desk|chair|hanger|table|ground)|in (?:her |his |one )?hands?|draped over (?:a |the )?chair)\b/.test(t)) return;
   if (shotsEnabled() && t === 'wrapped towel') return 'dress';
@@ -117,6 +131,14 @@ export function staleWardrobe(): WardrobeState {
 
 /** 从一个角色块或旧格式 wardrobe 值提取稀疏证据。省略的层保持 unknown。 */
 export function cleanWardrobeNote(s: string) {
+  if (factsEnabled() && /\[(?:home|sleep\/(?:home|bed))\]/i.test(s)) {
+    const tokens = s
+      .replace(/\s*\[(?:home|sleep\/(?:home|bed))\](?=\s*[,，;；]|$)/gi, '')
+      .split(/[,，;；]/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    return [...new Set(tokens)].join(', ');
+  }
   return shotsEnabled() ? s.replace(/\s*\[sleep\/bed\](?=\s*[,，;；]|$)/gi, '').trim() : s.trim();
 }
 export function parseOutfit(raw: string, legacy = false): WardrobeState {
@@ -127,6 +149,7 @@ export function parseOutfit(raw: string, legacy = false): WardrobeState {
     .map((t) => t.trim())
     .filter(Boolean)) {
     if (atom.length > 128 || FORBIDDEN_SUBTAG.test(atom)) continue;
+    if (factsEnabled() && contactPhrase.test(atom)) continue;
     const key = tokenKey(atom);
     const layer = garmentLayer(atom);
     const removal = visibilityMask('', atom).modifiers;
@@ -186,6 +209,7 @@ function baseOf(value: string): string {
 
 function mergeLayer(old: LayerRecord | undefined, incoming: LayerRecord): LayerRecord {
   if (old?.state !== 'set' || incoming.state !== 'set') return incoming;
+  if (factsEnabled() && incoming.itemId && incoming.itemId !== old.itemId) return incoming;
   const current = baseOf(incoming.tags[0]);
   const previous = baseOf(old.tags[0]);
   // 通用状态词如 wet shirt 不应丢掉原有的 white。换款时不转移上一件衣物的污渍。
@@ -207,7 +231,10 @@ function mergeLayer(old: LayerRecord | undefined, incoming: LayerRecord): LayerR
 /** 纯合并。冲突消除也写入屏障，旧图永远不能再次补回互斥的款式。 */
 export function mergeWardrobe(old: WardrobeState, patch: WardrobeState): WardrobeState {
   const next: WardrobeState = {
-    ...old, layers: { ...old.layers }, conditions: { ...old.conditions, ...patch.conditions },
+    ...old,
+    ...(factsEnabled() && patch.objects ? { objects: patch.objects } : {}),
+    layers: { ...old.layers },
+    conditions: { ...old.conditions, ...patch.conditions },
     ...(patch.notes ? { notes: patch.notes } : {}),
   };
   for (const layer of LAYER_ORDER) {
@@ -283,12 +310,42 @@ export function readState(value: unknown): WardrobeState | undefined {
       if (token === null || safe(token)) to[kind] = token === null ? null : cleanWardrobeNote(token);
     }
   };
+  const validId = (v: unknown) => typeof v === 'string' && /^g[0-9a-z]{1,20}$/.test(v);
+  if (factsEnabled() && Array.isArray(raw.objects)) {
+    state.objects = [];
+    for (const v of raw.objects.slice(0, 8)) {
+      if (
+        !v ||
+        !validId(v.itemId) ||
+        !safe(v.tag) ||
+        contactPhrase.test(v.tag) ||
+        !(safe(v.holder) || (v.holder === null && safe(v.place)))
+      )
+        continue;
+      const conditions: Conditions = {};
+      copy(v.conditions, conditions);
+      state.objects.push({
+        itemId: v.itemId,
+        tag: v.tag,
+        conditions,
+        holder: v.holder,
+        ...(safe(v.place) ? { place: v.place } : {}),
+      });
+    }
+  }
   for (const layer of LAYER_ORDER) {
     const item = raw.layers[layer];
     if (!item || !['set', 'cleared', 'stale'].includes(item.state) || !Array.isArray(item.tags)) continue;
-    const tags = item.tags.filter(safe).map(cleanWardrobeNote).filter(Boolean).slice(0, 32);
+    const tags = item.tags
+      .filter(safe)
+      .filter((t) => !factsEnabled() || !contactPhrase.test(t))
+      .map(cleanWardrobeNote)
+      .filter(Boolean)
+      .slice(0, 32);
     if (item.state === 'set' && !tags.length) continue;
     const next = record(item.state, tags);
+    if (factsEnabled() && validId(item.itemId)) next.itemId = item.itemId;
+    if (factsEnabled() && item.closure === 'closed' && layer === 'top') next.closure = 'closed';
     if (item.state === 'set') copy(item.conditions, next.conditions);
     if (shotsEnabled() && layer === 'outer' && item.state === 'set') {
       if (item.fit === 'draped' || item.fit === 'sleeved') next.fit = item.fit;

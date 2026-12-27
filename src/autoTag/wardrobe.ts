@@ -1,5 +1,5 @@
 import { readLooks, type SceneLook } from './appearanceGuard';
-import { shotsEnabled, nextEnabled } from './visibilityMask';
+import { factsEnabled, shotsEnabled, nextEnabled } from './visibilityMask';
 import {
   collectEvidence,
   emptyCarry,
@@ -23,6 +23,7 @@ import { usableLine,shirtEvidence, incompatibleOutfit, invalidates, nonRealFrame
 import {
   cleanWardrobeNote,
   safeOutfit,
+  contactPhrase,
   LAYER_ORDER,
   RE_MALE_STABLE_TRAIT,
   emptyWardrobe,
@@ -56,6 +57,7 @@ export interface ContinuitySidecar {
   limited?: true;
 }
 export interface WardrobeFloorDelta {
+  compatibility?: 'invalid-extension';
   looks?: SceneLook[];
   continuity?: ContinuitySidecar;
   evidence?: SavedEvidence;
@@ -100,7 +102,11 @@ const MAX_CHARACTERS = 16;
 
 function sanitizeWardrobeText(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  const cleaned = cleanWardrobeNote(raw)
+  // Preserve the legacy display suffix for v1 readers. Prompt and layer parsing
+  // always strip registered annotations before use.
+  const cleaned = (
+    factsEnabled() && /\[sleep\/home\]$/i.test(raw.trim()) ? raw.trim() : cleanWardrobeNote(raw)
+  )
     .replace(/[\r\n]+/g, ' ')
     .slice(0, 320);
   if (!cleaned || FORBIDDEN_SUBTAG.test(cleaned)) return '';
@@ -117,7 +123,15 @@ export function makeWardrobeFloorDelta(
   let count = 0;
   for (const [k, v] of Object.entries(rawEntries)) {
     const name = k.trim();
-    const text = sanitizeWardrobeText(v);
+    const value = sanitizeWardrobeText(v);
+    const text =
+      factsEnabled() && contactPhrase.test(value)
+        ? value
+            .split(/[,，;；]/)
+            .map((t) => t.trim())
+            .filter((t) => !contactPhrase.test(t))
+            .join(', ')
+        : value;
     if (!safeName(name) || !text) continue;
     entries[name] = text;
     count += 1;
@@ -161,16 +175,44 @@ export function readWardrobeFloorDelta(message: STMessage | undefined): Wardrobe
   let count = 0;
   for (const [k, v] of Object.entries(obj.entries as Record<string, unknown>).slice(0,32)) {
     const name = k.trim();
-    const text = sanitizeWardrobeText(v);
+    const value = sanitizeWardrobeText(v);
+    const text =
+      factsEnabled() && contactPhrase.test(value)
+        ? value
+            .split(/[,，;；]/)
+            .map((t) => t.trim())
+            .filter((t) => !contactPhrase.test(t))
+            .join(', ')
+        : value;
     if (!safeName(name) || !text) continue;
     entries[name] = text;
     count += 1;
   }
   if (obj.states && typeof obj.states === 'object' && !Array.isArray(obj.states)) {
+    let invalid = false;
     const states = new Map<string, WardrobeState>();
     for (const [name, rawState] of Object.entries(obj.states).slice(0, 32)) {
       const state = readState(rawState);
-      if (state && safeName(name)) states.set(name, state);
+      if (!safeName(name)) continue;
+      if (factsEnabled()) {
+        const fields = rawState as WardrobeState | undefined;
+        const malformed =
+          !state ||
+          LAYER_ORDER.some((k) => fields?.layers?.[k] !== undefined && !state.layers[k]) ||
+          (fields?.objects !== undefined &&
+            (!Array.isArray(fields.objects) || fields.objects.length !== state.objects?.length));
+        if (malformed) {
+          invalid = true;
+          const recovered = parseOutfit(entries[name] ?? '');
+          if (state) {
+            for (const k of LAYER_ORDER) if (state.layers[k]) recovered.layers[k] = state.layers[k];
+            recovered.conditions = { ...recovered.conditions, ...state.conditions };
+          }
+          states.set(name, recovered);
+          continue;
+        }
+      }
+      if (state) states.set(name, state);
     }
     const evidence = checkedEvidence(obj.evidence, message?.mes ?? '');
     const continuity = nextEnabled()
@@ -185,6 +227,7 @@ export function readWardrobeFloorDelta(message: STMessage | undefined): Wardrobe
         ? { continuity, ...(obj.looks && shotsEnabled() ? { looks: readLooks(obj.looks) } : {}) }
         : {}),
       states: Object.fromEntries(states),
+      ...(invalid ? { compatibility: 'invalid-extension' as const } : {}),
       ...(evidence ? { evidence } : {}),
       ...(typeof obj.continuing === 'boolean' ? { continuing: obj.continuing } : {}),
       ...(boundary ? { reset: boundary } : {}),
@@ -528,7 +571,19 @@ function replay(
             conditionOrigins[k] = prev.conditionOrigins?.[k] ?? { source: prev.source, floor: prev.floor };
           }
         }
-        ledger.set(name, { name, state, outfit: outfitText(state), floor, source: 'floor', origins, conditionOrigins });
+        const suffix =
+          factsEnabled() && !delta.states && /\[sleep\/home\]$/i.test(delta.entries[spelling] ?? '')
+            ? ' [sleep/home]'
+            : '';
+        ledger.set(name, {
+          name,
+          state,
+          outfit: outfitText(state) + suffix,
+          floor,
+          source: 'floor',
+          origins,
+          conditionOrigins,
+        });
       }
     }
     if (floor < from) continue;
@@ -576,6 +631,22 @@ function replay(
     if (!name) continue;
     const state = parseOutfit(outfit, true);
     const entry: ActiveWardrobeEntry = { name, outfit, state, floor: -1, source: 'manual' };
+    if (
+      factsEnabled() &&
+      state.layers.top?.state === 'set' &&
+      Object.keys(state.layers).length === 1 &&
+      !inherited[key]?.length
+    ) {
+      const prior = automatic.get(name);
+      if (prior) {
+        entry.state = mergeWardrobe(prior.state, state);
+        for (const k of LAYER_ORDER)
+          if (k !== 'top' && entry.state.layers[k] === prior.state.layers[k] && prior.state.layers[k]) {
+            (entry.origins ??= {})[k] = layerOrigin(prior, k);
+          }
+        entry.outfit = outfitText(entry.state);
+      }
+    }
     if (inherited[key]?.length) {
       const auto = automatic.get(name);
       const base = emptyWardrobe();
@@ -634,7 +705,18 @@ export function layerOrigin(entry: ActiveWardrobeEntry, layer: GarmentLayer): Wa
 
 export function currentChatWardrobeEntries(): ActiveWardrobeEntry[] {
   const ctx = getContext();
-  return ctx?.chat ? wardrobeStateBeforeFloor(ctx.chat, ctx.chat.length, ctx.chatMetadata) : [];
+  const entries = ctx?.chat ? wardrobeStateBeforeFloor(ctx.chat, ctx.chat.length, ctx.chatMetadata) : [];
+  if (!factsEnabled() || !ctx) return entries;
+  // Preserve the quick editor's raw top override, never serialize inherited layers back into it.
+  const manual = readManualWardrobeOverrides(ctx.chatMetadata);
+  return entries.map((e) =>
+    e.source === 'manual' &&
+    manual[e.name] &&
+    Object.keys(parseOutfit(manual[e.name]).layers).length === 1 &&
+    parseOutfit(manual[e.name]).layers.top
+      ? { ...e, outfit: manual[e.name] }
+      : e,
+  );
 }
 
 export function buildRecentWardrobeBlock(
@@ -649,7 +731,12 @@ export function buildRecentWardrobeBlock(
 export function formatWardrobeBlock(history: WardrobeHistory, segments: readonly TargetSegment[], strict=false): string {
   const opening = wardrobeScene(segments, history.continuing,[],history.initialWorld).points.find(p=>usableLine(p.text));
   const entries = history.entries.flatMap(original => {
-    const e=strict && original.source!=='manual'?{...original,outfit:safeOutfit(original.state)}:original;
+    const e =
+      strict && original.source !== 'manual'
+        ? { ...original, outfit: safeOutfit(original.state) }
+        : factsEnabled()
+          ? { ...original, outfit: cleanWardrobeNote(original.outfit) }
+          : original;
     if (!e.outfit) return [];
     if (!opening || !invalidates(opening, e.state)) return [e];
     if (e.source !== 'manual') return [];

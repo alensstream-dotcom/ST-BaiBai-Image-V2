@@ -1,12 +1,13 @@
+import type { RiskCode } from './storyConsistencyLint';
 import { CharIdentityIndex, nameKey } from '@/state/charIdentity';
 import { safeProfile, withTemporaryHair } from './appearanceGuard';
-import { shotsEnabled, nextEnabled } from './visibilityMask';
+import { visibilityMask, factsEnabled, fabricConflict, shotsEnabled, nextEnabled } from './visibilityMask';
 import { pending } from './wardrobeScene';
 import type { TargetSegment } from './clean';
 import type { StoryEvent } from './protocol';
 import type { CharTagEntry } from '@/state/charTags';
 import { entriesAtPosition, type PositionedCharOp } from './charAnchors';
-import { usableLine, wardrobeScene, type ScenePoint } from './wardrobeScene';
+import { nonRealFrame, usableLine, wardrobeScene, type ScenePoint } from './wardrobeScene';
 
 export interface Point extends ScenePoint {
   id: string;
@@ -115,23 +116,31 @@ export function collectEvidence(input: EvidenceInput): FloorEvidence {
     }
     const t = point.narrative;
     const current = point.away ? {} : last;
-    const place = /坐进车|坐上(?:了)?车|上了车|车里|车内|车后座|in the car/i.test(t)
-      ? 'vehicle'
-      : /走出.{0,4}(?:大楼|房子|车)|来到街上|户外|屋外|(?<!待机)室外/.test(t)
-        ? 'outdoors'
-        : /门外|门口|车外/.test(t)
+    const place =
+      factsEnabled() && /跨过门槛|走进屋|进入屋里|进入酒店|进酒店/.test(t)
+        ? 'building'
+        : factsEnabled() && /准备推门|正要进门|门口停步|还没进门/.test(point.text)
           ? 'threshold'
-          : /室内|走廊|教室|卧室|屋内|公司里|进门/.test(t)
-            ? 'building'
-            : undefined;
+          : factsEnabled() && /小巷|巷口|街上|街面|离开(?:酒店|烤肉店)/.test(t)
+            ? 'outdoors'
+            : /坐进车|坐上(?:了)?车|上了车|车里|车内|车后座|in the car/i.test(t)
+              ? 'vehicle'
+              : /走出.{0,4}(?:大楼|房子|车)|来到街上|户外|屋外|(?<!待机)室外/.test(t)
+                ? 'outdoors'
+                : /门外|门口|车外/.test(t)
+                  ? 'threshold'
+                  : /室内|走廊|教室|卧室|屋内|公司里|进门/.test(t)
+                    ? 'building'
+                    : undefined;
     if (place) {
       if (current.place !== place) delete current.material;
       current.place = place;
       current.placeAt = id;
     }
-    if (/夜晚|夜里|午夜|夜色|深夜|夜雨/.test(t)) current.light = 'night';
+    if ((factsEnabled() && /雨夜/.test(t)) || /夜晚|夜里|午夜|夜色|深夜|夜雨/.test(t))
+      current.light = 'night';
     else if (/早晨|清晨|天亮|日上三竿|白天|午后/.test(t)) current.light = 'day';
-    if (/下雨|雨中|夜雨|雨天/.test(t)) current.weather = 'rain';
+    if ((factsEnabled() && /雨夜/.test(t)) || /下雨|雨中|夜雨|雨天/.test(t)) current.weather = 'rain';
     else if (/放晴|晴天/.test(t)) current.weather = 'sun';
     else if (/下雪|雪中/.test(t)) current.weather = 'snow';
     const m = t.match(/木质|大理石|玻璃|砖墙|木地板/);
@@ -352,7 +361,14 @@ const signals: [Physical, RegExp, string][] = [
 export function zoneFacts(who: string, p: string, text: string): ZoneFact[] {
   const out: ZoneFact[] = [];
   for (const part of text.toLowerCase().split(/[，,。；]/)) {
-    const site = /手臂/.test(part) ? 'arm' : sites.find(([, re]) => re.test(part))?.[0];
+    const site =
+      factsEnabled() && /掌心/.test(part)
+        ? 'hand'
+        : factsEnabled() && /(?:左|右)臂/.test(part)
+          ? 'arm'
+          : /手臂/.test(part)
+            ? 'arm'
+            : sites.find(([, re]) => re.test(part))?.[0];
     if (!site) continue;
     if (nextEnabled() && /洗手|洗完手/.test(part) && !/擦干/.test(part)) {
       out.push({ who, p, site: 'hand', condition: 'wet', value: 'wet' });
@@ -362,6 +378,8 @@ export function zoneFacts(who: string, p: string, text: string): ZoneFact[] {
       (nextEnabled() && /洗脸|洗了脸|洗干净/.test(part)) || /洗净|擦净|擦干|擦去|擦掉|消退|梳好/.test(part);
     const found = signals.filter(
       ([k, re]) =>
+        (factsEnabled() &&
+          ((k === 'blood' && /渗血/.test(part)) || (k === 'sweat' && /掌心.{0,6}汗/.test(part)))) ||
         re.test(part) ||
         (nextEnabled() &&
           ((k === 'sweat' && /手汗|手心.{0,6}汗/.test(part)) || (k === 'blood' && /染血/.test(part)))),
@@ -689,14 +707,14 @@ function objectsAt(p: string, t: string, names: string[], edges: ActionEdge[]) {
       for (const owner of names) out.push({ p, item, status: 'held', owner, instance: item + '@' + owner });
       continue;
     }
-    if (/合撑|共用|共撑|共享/.test(t)) {
+    if ((factsEnabled() && /同撑/.test(t)) || /合撑|共用|共撑|共享/.test(t)) {
       out.push({ p, item, status: 'shared', holders: [...names] });
       continue;
     }
     const status =
       shotsEnabled() && /还没|尚未|尚不曾|未曾|没(?:有)?(?:拿|取|掏)出/.test(part)
         ? 'hidden'
-        : /打碎|摔碎|破裂/.test(part)
+        : (factsEnabled() && /折断/.test(part)) || /打碎|摔碎|破裂/.test(part)
           ? 'broken'
           : /放下|放在|放到|放回|放.{0,12}面前/.test(part)
             ? 'placed'
@@ -890,6 +908,7 @@ export function candidateAt(tape: FloorEvidence, image: Candidate) {
     /未落|没有砸|没有打|还没打|停在半空|悬停/.test(end) &&
     /\b(?:punching|hit(?:ting)? (?:him|her)|impact|punch lands)\b/i.test(visual);
   const blocked =
+    (factsEnabled() && inspectBeat(tape, image).hard) ||
     prematureBlow ||
     unsupportedForce ||
     earlyGrip ||
@@ -931,5 +950,182 @@ export function planningEvidence(segments: readonly TargetSegment[]) {
   return boundedFacts(
     [...buckets].map(([hint, ids]) => ids.join('、') + ' ' + hint),
     640,
+  );
+}
+
+const punch =
+  /\b(?:clenched fists?|fists? clenched|clenching (?:her |his |their )?fists?|raised fists?|punching)\b/i;
+const grip =
+  /\b(?:handshake|shak(?:e[sd]?|ing) (?:his |her |their )?hands?|hand shaking (?:hers|his)|hands clasped together)\b/i;
+const wordsOf = (x: { tag: string; nl: string }) => (x.tag + ', ' + x.nl).toLowerCase().replaceAll('_', ' ');
+const removeAtom = (tag: string, re: RegExp) =>
+  tag
+    .split(',')
+    .filter((x) => !re.test(x.trim().replaceAll('_', ' ')))
+    .join(',')
+    .trim();
+
+// Shared read-only check for draft, proposed patch and dispatch. Only the private
+// preview clone can opt into narrow edits. Soft suspicions never deny a permit.
+export function inspectBeat(tape: FloorEvidence, f: Candidate, repair = false) {
+  const codes = new Set<RiskCode>();
+  let hard = false;
+  const report = (code: RiskCode, stop = false) => {
+    codes.add(code);
+    hard ||= stop;
+  };
+  const p = tape.points[tape.index.get(f.position) ?? -1];
+  if (!factsEnabled() || !p || p.away || nonRealFrame(f)) return { codes: [...codes], hard };
+  const beat = inferBeat(p, f);
+  const text = throughBeat(p, beat);
+  const rows = [f, ...f.characters];
+  const all = rows.map(wordsOf).join(' ');
+  const edges = p.edges?.filter((e) => e.beat <= beat) ?? [];
+  const action = edges.filter(
+    (e) =>
+      e.to &&
+      e.to !== e.who &&
+      /^(?:拉住?|抓住|扯住)$/.test(e.verb) &&
+      e.site === 'arm' &&
+      e.phase === 'touch',
+  );
+  const bind = (n?: string) => f.characters.filter((c) => c.name === n);
+  for (const e of action) {
+    const [a] = bind(e.who),
+      [b] = bind(e.to);
+    const active = /\bsource#(?:holding|grabbing|pulling) (?:another's |her |his )?(?:wrist|arm)\b/i;
+    const passive = /\btarget#(?:holding|grabbing|pulling) (?:another's |her |his )?(?:wrist|arm)\b/i;
+    if (!a || !b || !active.test(b.tag)) continue;
+    report('ACTION_REVERSED', true);
+    if (
+      repair &&
+      action.length === 1 &&
+      bind(e.who).length === 1 &&
+      bind(e.to).length === 1 &&
+      passive.test(a.tag) &&
+      !p.ambiguous &&
+      !/grab|wrist|pull|holding.*arm/i.test([a.nl, b.nl, f.nl].join(' '))
+    ) {
+      a.tag = a.tag.replace(passive, (m) => m.replace('target#', 'source#').replace(/wrist/i, 'arm'));
+      b.tag = b.tag.replace(active, (m) => m.replace('source#', 'target#').replace(/wrist/i, 'arm'));
+    }
+  }
+  if (
+    /伸.{0,3}手|收回|抽回|拒绝|未握|松开/.test(text) &&
+    grip.test(all) &&
+    !/(?:收回|伸.{0,3}手).{0,10}(?:握住|握手)/.test(text)
+  )
+    report('PHASE_CONFLICT', true);
+  if (
+    /(?:抬起|提鞋|换鞋)/.test(text) &&
+    /脚|鞋/.test(text) &&
+    /pov|hands only/.test(all) &&
+    !/one foot raised|lifting .*foot|raising .*foot/.test(all)
+  )
+    report('COVERAGE_GAP');
+  if (/伸出(?:左|右)手/.test(text) && /both (?:observer )?hands|two observer hands/.test(all))
+    report('HAND_BUSY');
+  if (/接过.*(?:照片|相片)/.test(text) && /sliding (?:the |a )?photo/.test(all))
+    report('PHASE_CONFLICT', true);
+  if (/没敢砸|未落|没.{0,2}打中/.test(text) && /\b(?:hit(?:ting)?|punching|impact|striking)\b/.test(all))
+    report('PHASE_CONFLICT', true);
+  if (
+    (/扛起|扛在|横抱/.test(text) && /floating|no (?:contact|support)|gap between|unsupported/.test(all)) ||
+    fabricConflict(f)
+  )
+    report('CONTACT_MISSING', true);
+  if (
+    (/并肩.*向下看/.test(text) && /looking at each other/.test(all)) ||
+    (/副驾.*望窗/.test(text) && /looking at viewer/.test(all))
+  )
+    report('WEAK_DIRECTION');
+  if (/窗/.test(text) && !/镜子/.test(text) && /reflected (?:person|girl|man)|human reflection/.test(all))
+    report('NO_MIRROR');
+  if (sceneContradiction(p, all)) report('SCENE_CONFLICT');
+  if (p.light === 'night' && /morning|daylight|sunlight/.test(all)) report('SOFT_LIGHT');
+  const pendingProse = rows.some(
+    (c) =>
+      punch.test(c.nl) &&
+      !/,\s*(?:(?:her|his) fists? clenched|clenching (?:her|his) fists?)(?: at (?:her |his )?sides)?(?=[,.]|$)/i.test(
+        c.nl,
+      ),
+  );
+  for (const c of rows) {
+    const v = wordsOf(c);
+    const solo = f.characters.length === 1;
+    const local = solo || ('name' in c && text.includes(c.name));
+    if (!/拳|攥紧|捏紧|挥击|打人/.test(text) && punch.test(v)) {
+      report('FORCE_ESCALATION', true);
+      if (repair && !pendingProse) {
+        c.tag = removeAtom(
+          c.tag,
+          /^(?:clenched fists?|fists? clenched|clenching (?:her |his )?fists?|raised fists?)(?: at (?:her |his )?sides)?$/i,
+        );
+        c.nl = c.nl.replace(
+          /,\s*(?:(?:her|his) fists? clenched|clenching (?:her|his) fists?)(?: at (?:her |his )?sides)?(?=[,.]|$)/gi,
+          '',
+        );
+      }
+    }
+    const person = solo ? all : v;
+    if (
+      /holding (?:a )?cup/.test(person) &&
+      /hand on (?:her |his )?chest/.test(person) &&
+      /covering.*mouth|coughing into (?:her |his )?fist/.test(person)
+    )
+      report('HAND_BUSY', true);
+    if (!/交叉|跨臂|左手|右手/.test(text) && /left hand.{0,26}right ear|right hand.{0,26}left ear/.test(v))
+      report('HAND_CROSS');
+    if (!local) continue;
+    if (/看.*打斗|盯.*场内/.test(text) && /looking at viewer/.test(v)) {
+      report('WEAK_DIRECTION');
+      if (repair) c.tag = c.tag.replace(/\blooking at viewer\b/i, 'looking at the fight');
+    }
+    if (
+      repair &&
+      'name' in c &&
+      /笑.*捏/.test(text) &&
+      text.split('笑')[0].endsWith(c.name) &&
+      !/\b(?:smile|smiling)\b/.test(v) &&
+      visibilityMask(f.tag, c.tag).face
+    ) {
+      c.tag += ', smile';
+    }
+    const wrongSmile =
+      'name' in c &&
+      text.includes('捏') &&
+      text.split('捏').at(-1)!.includes(c.name) &&
+      /笑/.test(text.split('捏')[0]) &&
+      !text.includes(c.name + '笑');
+    if (
+      (wrongSmile ||
+        (solo && /强忍泪水|冷战|恐惧|讽刺|一怔|无表情/.test(text) && !/苦笑|讥笑|微笑|一笑/.test(text))) &&
+      /(?:^|,\s*)(?:(?:gentle|amused|happy) )?(?:smile|smiling)\b/.test(v)
+    ) {
+      report('EMOTION_CONFLICT');
+      if (repair) c.tag = removeAtom(c.tag, /^(?:(?:gentle|amused|happy) )?(?:smile|smiling|amused)$/i);
+    }
+    if (repair && wrongSmile && !/眨眼/.test(text)) c.tag = removeAtom(c.tag, /^blinking$/i);
+    if (repair && /不明飞物/.test(text) && !/烟盒/.test(text))
+      c.tag = c.tag.replace(/\bcigarette (?:pack|case)\b/gi, 'unidentified object');
+    if (repair && /双眼.*红/.test(text) && !/哭|泪/.test(text))
+      c.tag = removeAtom(c.tag, /^(?:crying|sobbing|red eyes)$/i);
+  }
+  return { codes: [...codes], hard };
+}
+export function sceneContradiction(p: Partial<Point>, desc: string) {
+  const s = desc.toLowerCase().replaceAll('_', ' ');
+  if (factsEnabled()) {
+    if ((p.place === 'outdoors' || p.place === 'threshold') && /\b(?:indoors?|inside|hotel lobby)\b/.test(s))
+      return true;
+    if (p.place === 'building' && /\b(?:outdoors?|outside)\b/.test(s)) return true;
+  }
+  return (
+    ((p.place === 'outdoors' || p.place === 'threshold') &&
+      /\b(?:indoors|restaurant interior|inside (?:a |the )?(?:hotel|restaurant)|korean bbq|barbecue restaurant|bedroom)\b/.test(
+        s,
+      )) ||
+    ((p.place === 'vehicle' || p.place === 'building') && /\b(?:outdoors|street outside)\b/.test(s)) ||
+    (p.weather === 'rain' && /\b(?:sunny|clear sky)\b/.test(s))
   );
 }

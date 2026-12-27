@@ -1,4 +1,5 @@
 import {
+  inspectBeat,
   excessForce,
   inferBeat,
   beatSlice,
@@ -420,6 +421,7 @@ function frameRisks(tape: FloorEvidence, plan: ImagePlan, hints: LintHint[]) {
         pendingCue.test(p.text)
       )
         add('TRANSITION');
+      if (!plan.world) for (const code of inspectBeat(tape, f).codes) add(code);
       if (nonRealFrame(f) && !p.away && !plan.world) add('WORLD_AMBIGUOUS');
       if (isHighRiskMultiFrame(f)) add('INTERACTION');
       if (!p.away && !nonRealFrame(f)) {

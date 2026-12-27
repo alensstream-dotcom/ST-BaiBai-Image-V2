@@ -2,6 +2,7 @@ import type { PositionedCharOp } from '@/autoTag/charAnchors';
 import type { ImageCharacterPrompt } from '@/autoTag/protocol';
 import {
   shotsEnabled,
+  factsEnabled,
   isColorTrait,
   tokenKey,
   visibilityMask,
@@ -24,6 +25,7 @@ const transient = /\b(?:wearing|holding|carrying|grabbing|looking|standing|sitti
 type Part = 'color' | 'length' | 'texture' | 'style' | 'bangs';
 /** 拆解 long black hair 的语义以判断冲突，渲染仍复用原子原词。 */
 function hairParts(key: string): Partial<Record<Part, string>> | null {
+  if (factsEnabled()) key = key.replace(/^(shoulder|waist|hip|medium)-length /, '$1 length ');
   if ((shotsEnabled() && key === 'one side up') || silhouette.test(key)) return { style: key };
   if (bangs.test(key)) return { bangs: key };
   const parts: Partial<Record<Part, string>> = {};
@@ -209,6 +211,10 @@ export function guardAppearance(base: string, tag: string, entry: CharTagEntry):
       for (const set of [/^(?:slim|slender|thin|muscular|curvy|chubby|plump)$/, /^(?:short|tall)$/, / skin$/])
         if (set.test(key) && add.filter((t) => set.test(tokenKey(t))).length === 1) return false;
     }
+    if (factsEnabled() && mask.face && /^mole (?:on|under|above) /.test(key)) {
+      const confirmed = add.filter((t) => /^mole (?:on|under|above) /.test(tokenKey(t)));
+      if (confirmed.length === 1) return key === tokenKey(confirmed[0]);
+    }
     if (iris && isColorTrait(key, 'eyes')) return key === tokenKey(iris);
     const parts = hairParts(key);
     if (!parts) return true;
@@ -303,6 +309,8 @@ export function admitAppearance(
 // Sparse, branch-scoped overlay. A style-only delta cannot extend the TTL of
 // the first sighting. A tombstone records contrary evidence even without images.
 export interface SceneLook {
+  body?: string;
+  extra?: string;
   name: string;
   hair: string;
   eyes: string;
@@ -323,10 +331,20 @@ export function readLooks(raw: unknown): SceneLook[] {
       {
         name: v.name,
         ...(v.end === true ? { end: true as const } : {}),
+        ...(factsEnabled()
+          ? {
+              body: cleanProfileField('body', typeof v.body === 'string' ? v.body : ''),
+              extra: cleanProfileField('extra', typeof v.extra === 'string' ? v.extra : ''),
+            }
+          : {}),
         hair: cleanProfileField('hair', v.hair),
         eyes: cleanProfileField('eyes', v.eyes),
         style: split(v.style)
-          .filter((t) => /^(?:one side up|blunt bangs|hair down)$/.test(t))
+          .filter(
+            (t) =>
+              /^(?:one side up|blunt bangs|hair down)$/.test(t) ||
+              (factsEnabled() && /^(?:black hair|straight hair|long hair|short hair)$/.test(t)),
+          )
           .join(', '),
       },
     ];
@@ -350,7 +368,16 @@ export function lookProfiles(entries: CharTagEntry[], looks: readonly SceneLook[
       nl: '',
       history: [],
       desc: '',
-      fields: { hair: x.hair, eyes: x.eyes, skin: '', extra: '', body: '', fandom: '', sex: '', outfit: '' },
+      fields: {
+        hair: x.hair,
+        eyes: x.eyes,
+        skin: '',
+        extra: x.extra ?? '',
+        body: x.body ?? '',
+        fandom: '',
+        sex: '',
+        outfit: '',
+      },
     };
     const styles = split(x.style);
     const hair = split(entry.fields.hair).filter(
@@ -360,7 +387,13 @@ export function lookProfiles(entries: CharTagEntry[], looks: readonly SceneLook[
         ),
     );
     const value = styles.length
-      ? { ...entry, fields: { ...entry.fields, hair: [...hair, ...styles].join(', ') } }
+      ? {
+          ...entry,
+          fields: {
+            ...entry.fields,
+            hair: factsEnabled() ? replaceHair(entry.fields.hair, x.style) : [...hair, ...styles].join(', '),
+          },
+        }
       : entry;
     if (prior) result[i] = value;
     else result.push(value);
@@ -374,6 +407,7 @@ export function advanceLooks(
   profiles: readonly CharTagEntry[],
   shots: readonly import('./protocol').ImageInsertion[] = [],
 ) {
+  if (factsEnabled()) story = story.replace(/[“「『"][^”」』"]*[”」』"]/g, '');
   const names = new CharIdentityIndex(profiles);
   const changes: SceneLook[] = [];
   const actors = new Set([
@@ -419,6 +453,13 @@ export function advanceLooks(
               tags.filter((t) => mask.length || !hairParts(tokenKey(t))?.length).join(', '),
             )
           : '',
+        ...(factsEnabled()
+          ? {
+              body:
+                mask.body && /full body|visible build/.test(f.tag) ? cleanProfileField('body', c.tag) : '',
+              extra: mask.face ? cleanProfileField('extra', c.tag) : '',
+            }
+          : {}),
         eyes: mask.iris ? cleanProfileField('eyes', c.tag) : '',
       };
       if (style)
@@ -429,15 +470,43 @@ export function advanceLooks(
       list.push(draft);
       entries.set(name, list);
     }
+  const clauses = new Map<string, string[]>();
+  if (factsEnabled()) {
+    let subject = '';
+    for (const clause of story.split(/(?<=[。；])|[，,]/)) {
+      const matches = subjects.filter(
+        (n) =>
+          clause.includes(n) ||
+          profiles
+            .find((p) => p.name === n)
+            ?.aliases?.some((a) => clause.includes(a) && names.resolve(a).kind === 'bound'),
+      );
+      if (matches.length) subject = matches.length === 1 ? matches[0] : '';
+      if (subject && !/建议|尚未|打算|准备|没有|未卸|没卸|提到|曾经/.test(clause)) {
+        const own = clauses.get(subject) ?? [];
+        own.push(clause);
+        clauses.set(subject, own);
+      }
+      if (/[。；]$/.test(clause)) subject = '';
+    }
+  }
   for (const name of new Set([...actors, ...entries.keys()])) {
     const old = looks.get(name);
+    const scoped=factsEnabled()&&subjects.length?(clauses.get(name)??[]).join('，'):story
     const target =
-      subjects.length === 1
-        ? subjects[0] === name
-        : !subjects.length && entries.size === 1 && entries.has(name);
-    const changed = target && /染成|剪短|发色变成|原本就是|瞳色变成/.test(story);
+      factsEnabled() && subjects.length
+        ? !!scoped
+        : subjects.length === 1
+          ? subjects[0] === name
+          : !subjects.length && entries.size === 1 && entries.has(name);
+    const changed = target && /染成|剪短|发色变成|原本就是|瞳色变成/.test(scoped);
     const stylesEnd =
-      day || (target && /摘下假发|卸妆|结束拍摄|换回常服|解开.{0,4}(?:头发|发绳|马尾)|披散/.test(story));
+      day ||
+      (target &&
+        (factsEnabled()
+          ? /摘下假发|(?<!开始)(?<!正在)卸妆(?!中)|结束拍摄|换回常服|解开.{0,4}(?:头发|发绳|马尾)|披散/
+          : /摘下假发|卸妆|结束拍摄|换回常服|解开.{0,4}(?:头发|发绳|马尾)|披散/
+        ).test(scoped));
     const samples = entries.get(name) ?? [];
     const draft =
       samples.length && samples.every((x) => JSON.stringify(x) === JSON.stringify(samples[0]))
@@ -445,14 +514,36 @@ export function advanceLooks(
         : undefined;
     const unseen = names.resolve(name).kind === 'unknown' && !old?.hair && !old?.eyes && !changed;
     const style = new Set(split(stylesEnd ? '' : (old?.style ?? '')));
-    if (target && /齐刘海/.test(story)) style.add('blunt bangs');
-    if (target && /解开.{0,4}(?:头发|发绳|马尾)|披散/.test(story)) style.add('hair down');
+    if (factsEnabled() && target && !/尚未|打算|准备|没有/.test(scoped)) {
+      if (/黑长直/.test(scoped)) for (const t of ['black hair', 'long hair', 'straight hair']) style.add(t);
+      if (/剪短/.test(scoped)) {
+        style.delete('long hair');
+        style.add('short hair');
+      }
+    }
+    if (target && !(factsEnabled() && /没有|打算|准备/.test(scoped)) && /齐刘海/.test(scoped))
+      style.add('blunt bangs');
+    if (target && /解开.{0,4}(?:头发|发绳|马尾)|披散/.test(scoped)) style.add('hair down');
     else if (!stylesEnd && draft?.style && !style.has('hair down'))
       for (const t of split(draft.style)) style.add(t);
     const next = {
       name,
-      hair: changed ? '' : old?.hair || (unseen ? (draft?.hair ?? '') : ''),
-      eyes: changed ? '' : old?.eyes || (unseen ? (draft?.eyes ?? '') : ''),
+      ...(factsEnabled()
+        ? unseen && draft
+          ? { body: draft.body, extra: draft.extra }
+          : old
+            ? { body: old.body, extra: old.extra }
+            : {}
+        : {}),
+      hair: changed
+        ? factsEnabled() && old?.hair && /剪短/.test(scoped)
+          ? replaceHair(old.hair, 'short hair')
+          : ''
+        : old?.hair || (unseen ? (draft?.hair ?? '') : ''),
+      eyes:
+        changed && (!factsEnabled() || /瞳色变成/.test(scoped))
+          ? ''
+          : old?.eyes || (unseen ? (draft?.eyes ?? '') : ''),
       style: [...style].join(', '),
     };
     if (!old && !next.hair && !next.eyes && !next.style) continue;
@@ -460,8 +551,8 @@ export function advanceLooks(
     looks.set(name, next);
     changes.push({
       ...next,
-      ...(!unseen ? { hair: '', eyes: '' } : {}),
-      ...(changed ? { end: true as const } : {}),
+      ...(!unseen && !(factsEnabled() && changed) ? { hair: '', eyes: '' } : {}),
+      ...(changed && !(factsEnabled() && (next.hair || next.eyes)) ? { end: true as const } : {}),
     });
   }
   return changes;
@@ -482,4 +573,58 @@ export function conflictsWithLook(item: PositionedCharOp, looks: readonly SceneL
       b = item.op.kind === 'new' ? color(item.op.fields[field], field) : undefined;
     return !!(a && b && a !== b);
   });
+}
+
+/** Keep independently observed axes. A new colour does not authorise a new haircut. */
+function replaceHair(raw: string, overlay: string) {
+  const keys = new Set(split(overlay).flatMap((x) => Object.keys(hairParts(tokenKey(x)) ?? {})));
+  const keep = split(raw).flatMap((x) => {
+    const parts = hairParts(tokenKey(x));
+    if (!parts || !Object.keys(parts).some((k) => keys.has(k))) return [x];
+    return Object.entries(parts).flatMap(([k, v]) =>
+      keys.has(k) ? [] : [k === 'texture' || k === 'length' ? v + ' hair' : v],
+    );
+  });
+  return [...new Set([...keep, ...split(overlay)])].join(', ');
+}
+export function alignProposal(
+  item: PositionedCharOp,
+  looks: readonly SceneLook[],
+  text: string,
+): PositionedCharOp {
+  if (!factsEnabled() || item.op.kind !== 'new') return item;
+  const old = looks.find((x) => !x.end && x.name === item.op.name);
+  if (!old) return item;
+  const fields = { ...item.op.fields };
+  const subject = text.split(/[，。；]/).find((t) => t.includes(item.op.name)) ?? '';
+  if (old.hair && !/染成|剪短|发色变成|原本就是/.test(subject))
+    fields.hair = replaceHair(fields.hair, old.hair);
+  if (old.eyes && !/瞳色变成|原本就是/.test(subject)) fields.eyes = old.eyes;
+  if (old.body) fields.body = old.body;
+  if (old.extra && faceMark.test(tokenKey(old.extra))) {
+    const rest = split(fields.extra).filter((t) => !faceMark.test(tokenKey(t)));
+    fields.extra = [...rest, old.extra].join(', ');
+  }
+  return { ...item, op: { ...item.op, fields } };
+}
+export function lookCollision(f: import('./protocol').ImageInsertion) {
+  const views = f.characters.flatMap((c) => {
+    const mask = visibilityMask(f.tag, c.tag);
+    if (!mask.face || !mask.hair || !mask.iris) return [];
+    const cells: Record<string, string> = {};
+    for (const t of split(c.tag)) {
+      const k = tokenKey(t);
+      Object.assign(cells, hairParts(k));
+      if (isColorTrait(k, 'eyes')) cells.iris = k;
+      if (faceMark.test(k)) cells.mark = k;
+    }
+    return [{ name: c.name, cells }];
+  });
+  return views.some((a, i) =>
+    views.slice(i + 1).some((b) => {
+      if (!a.name || a.name === b.name) return false;
+      const fields = Object.keys(a.cells).filter((k) => k in b.cells);
+      return fields.length >= 4 && fields.filter((k) => a.cells[k] !== b.cells[k]).length <= 1;
+    }),
+  );
 }

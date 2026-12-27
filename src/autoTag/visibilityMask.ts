@@ -1,3 +1,4 @@
+import type { ImageInsertion } from './protocol';
 /** 只决定本帧是否允许补全，不修改档案或衣着账本。 */
 // Shared by all pure stages without importing the runner or creating a cycle.
 // Independent rollback: previous continuity protections stay active.
@@ -6,6 +7,10 @@ export const shotsEnabled = () => shotPolicy.mode === 'enforced' && nextEnabled(
 
 export const projectionPolicy: { nextMode: 'off' | 'shadow' | 'enforced' } = { nextMode: 'enforced' };
 export const nextEnabled = () => projectionPolicy.nextMode === 'enforced';
+
+/** Independent rollback of the Space2 fact checks only. */
+export const factPolicy: { mode: 'off' | 'shadow' | 'enforced' } = { mode: 'enforced' };
+export const factsEnabled = () => shotsEnabled() && factPolicy.mode === 'enforced';
 
 export const HEADLESS_CROP_TOKENS = Object.freeze([
   'head out of frame', 'head outside frame', 'head cropped', 'cropped head', 'headless', 'lower body', 'feet only', 'hands only',
@@ -62,7 +67,9 @@ export function visibilityMask(base: string, character: string): VisibilityMask 
   const all = [...camera, ...actor];
   const has = (re: RegExp) => all.some(t => re.test(t));
   const headCue = actor.some(t => /\b(?:hair|bangs|eyes|face|head|ponytail)\b/.test(t));
-  const detail = has(/^(?!girl |boy |female |male |character |solo |face |head |hair |eye |eyes ).+ focus$/);
+  const partial = factsEnabled() && actor.some((t) => /\b(?:sleeve|hand|arm|hands|forearms) only\b/.test(t));
+  const detail =
+    partial || has(/^(?!girl |boy |female |male |character |solo |face |head |hair |eye |eyes ).+ focus$/);
   const headless = all.some(t => HEADLESS_CROP_TOKENS.some(crop => t.replace(/-/g, ' ') === crop)
     && !(t.startsWith('pov ') && !actor.includes(t) && headCue))
     || (!headCue && actor.some(t => /\b(?:hands?|forearms?|arms?) reaching from (?:the )?(?:bottom|lower)|neck visible at lower edge/.test(t)))
@@ -107,6 +114,18 @@ export function visibilityMask(base: string, character: string): VisibilityMask 
     exempt.add('footwear');
     if (has(/^upper body$/)) exempt.add('bottom');
   }
+  if (factsEnabled()) {
+    if (
+      has(/^(?:foot|feet) focus$/) &&
+      !headCue &&
+      !actor.some((t) => /smil|laugh|blush|expression/.test(t))
+    ) {
+      exempt.delete('footwear');
+      exempt.delete('legwear');
+    }
+    if (has(/^(?:thighs visible|visible stocking tops)$/)) exempt.delete('legwear');
+    if (has(/under (?:a |the )?(?:bedsheet|blanket|duvet)/)) for (const k of CLOTHING_LAYERS) exempt.add(k);
+  }
   for (const atom of all) {
     const token = atom.replace(/-/g, ' ').replace(/\boff (white|shoulder)\b/g,'$1').replace(/\bbutton down\b/g,'button');
     const layers = CLOTHING_LAYERS.filter(layer => layerWords[layer].test(token));
@@ -139,6 +158,9 @@ export function visibilityMask(base: string, character: string): VisibilityMask 
 
 export type MaskField = ClothingLayer | 'hair' | 'face' | 'iris' | 'length' | 'body';
 export interface MaskCell {
+  readonly emit?: boolean;
+  readonly cancelOwn?: boolean;
+  readonly stripConflict?: boolean;
   readonly fill: boolean;
   readonly removeConflict: boolean;
   readonly observe: boolean;
@@ -153,11 +175,36 @@ export function buildMask(base: string, tag: string, bound = true): FrameMask {
   const cells = new Map<MaskField, MaskCell>();
   const cell = (key: MaskField, visible: boolean, modified = false, hidden = false) => {
     const fill = bound && visible && !modified && !hidden;
+    const emit =
+      bound &&
+      !concealed(
+        tokenKey(base + ', ' + tag),
+        key === 'bottom'
+          ? 'skirt'
+          : key === 'top'
+            ? 'shirt'
+            : key === 'footwear'
+              ? 'shoes'
+              : key === 'legwear'
+                ? 'socks'
+                : key,
+      );
     cells.set(key, {
+      ...(factsEnabled()
+        ? { emit: emit && (visible || modified), cancelOwn: true, stripConflict: fill }
+        : {}),
       fill,
       removeConflict: fill,
       observe: bound && (visible || modified),
-      reason: !bound ? 'ambiguous' : modified ? 'modified' : !visible ? 'crop' : hidden ? 'hidden' : 'visible',
+      reason: !bound
+        ? 'ambiguous'
+        : modified
+          ? 'modified'
+          : !visible
+            ? 'crop'
+            : hidden
+              ? 'hidden'
+              : 'visible',
     });
   };
   for (const k of ['hair', 'face', 'iris', 'length', 'body'] as const) cell(k, mask[k]);
@@ -166,7 +213,11 @@ export function buildMask(base: string, tag: string, bound = true): FrameMask {
       k,
       !mask.exemptLayers.has(k),
       mask.modifiers.has(k),
-      k === 'accessory' || k === 'innerwear' || (k === 'top' && /\b(?:jacket|coat|cardigan|hoodie)\b/i.test(tag)),
+      k === 'accessory' ||
+        k === 'innerwear' ||
+        (k === 'top' &&
+          !(factsEnabled() && /\b(?:open|unbuttoned|unzipped)\b/i.test(tag)) &&
+          /\b(?:jacket|coat|cardigan|hoodie)\b/i.test(tag)),
     );
   return { ...mask, cells };
 }
@@ -199,4 +250,112 @@ export function visibleRegion(base: string, tag: string, region: string) {
       shot.includes(s + ' focus') ||
       shot.includes(s + ' visible'),
   );
+}
+
+
+// Compute output visibility separately from permission to infer a new wearing event.
+function concealed(view: string, atom: string) {
+  if (
+    /\b(?:holding|carrying|gripping|handing|torn|lifted|lowered|removed|rolled|off shoulder|collar|neckline|ripped|unbuttoned)\b/.test(
+      atom,
+    )
+  )
+    return false;
+  const lower =
+    layerWords.bottom.test(atom) || layerWords.legwear.test(atom) || layerWords.footwear.test(atom);
+  const torso =
+    layerWords.outer.test(atom) ||
+    layerWords.dress.test(atom) ||
+    layerWords.top.test(atom) ||
+    layerWords.innerwear.test(atom);
+  if (
+    /\b(?:wide shot|long shot|distant view)\b/.test(view) &&
+    /\b(?:tiny embroidery|fine embroidery|mole|beauty mark)\b/.test(atom)
+  )
+    return true;
+  if (/\b(?:foot|feet) focus\b/.test(view)) return torso || layerWords.bottom.test(atom);
+  if (/\b(?:upper body|hands only|sleeve only)\b/.test(view) && lower) return true;
+  if (
+    /\b(?:upper body|medium shot)\b/.test(view) &&
+    /\b(?:knee.length|ankle.length|floor.length|hemline)\b/.test(atom)
+  )
+    return true;
+  if (/\b(?:cowboy shot|thighs visible|feet out of frame)\b/.test(view) && layerWords.footwear.test(atom))
+    return true;
+  if (
+    /\b(?:under (?:a |the )?(?:bedsheet|blanket|duvet)|only head and shoulders|face focus|close[ -]?up)\b/.test(
+      view,
+    ) &&
+    (lower || torso)
+  )
+    return true;
+  if (/\b(?:from behind|back view)\b/.test(view) && /\bfront (?:buttons|zipper|pockets)\b/.test(atom))
+    return true;
+  return (
+    /\b(?:buttoned|closed|zipped) (?:[\w-]+ ){0,3}(?:coat|jacket|blazer|overcoat)\b/.test(view) &&
+    (layerWords.top.test(atom) || layerWords.innerwear.test(atom))
+  );
+}
+
+function cropFields(target: { tag: string; nl: string }, view: string) {
+  const tokens = target.tag.split(',').map((s) => s.trim());
+  const removed = tokens.filter((t) => concealed(view, tokenKey(t)));
+  if (removed.length) target.tag = tokens.filter((t) => !removed.includes(t)).join(', ');
+  // Delete garment list entries only. A narrative clause is never replaced by a template.
+  if (!target.nl) return;
+  const phrase =
+    /(?:,\s*|\s+and\s+)(?:(?:a|her|his|the|white|red|blue|black|long|short|high|brown|green|knee-length|leather|pleated)\s+){0,5}(?:skirt|heels|boots|shoes|socks|tights|stockings|dress|shirt|blouse|pants|jeans)(?=,|\.| and |$)/gi;
+  target.nl = target.nl.replace(phrase, (s) => (concealed(view, tokenKey(s)) ? '' : s));
+  // A trailing adjunct can be removed without losing its subject or action.
+  const adjunct =
+    /(?:,? wearing| in| with) (?:(?:a|her|his|the|white|red|blue|black|long|short|high|brown|green|knee-length|leather|pleated) ){0,5}(?:skirt|heels|boots|shoes|socks|tights|stockings|dress|shirt|blouse|pants|jeans)(?=[,.]|$)/gi;
+  target.nl = target.nl.replace(adjunct, (s, offset: number) => {
+    const prefix = target.nl.slice(0, offset).trim();
+    return prefix.split(/\s+/).length >= 2 && !/\b(?:is|are|was|were)$/.test(prefix) && concealed(view, tokenKey(s))
+      ? ''
+      : s;
+  });
+}
+export function projectCrop(frame: ImageInsertion) {
+  if (!factsEnabled()) return;
+  const common = frame.tag;
+  for (const actor of frame.characters) cropFields(actor, tokenKey(common + ', ' + actor.tag));
+  cropFields(frame, tokenKey(common + (frame.characters.length === 1 ? ', ' + frame.characters[0].tag : '')));
+}
+export function fabricConflict(f: ImageInsertion) {
+  return f.characters.some((c) => {
+    const s = tokenKey([f.tag, f.nl, c.tag, c.nl].join(', '));
+    return (
+      /\b(?:buttoned|zipped|intact|closed)\b/.test(s) &&
+      /\b(?:hand|fingers?) (?:passes? |passing )?through (?:the |an )?(?:intact |closed )?(?:fabric|coat|shirt)\b/.test(
+        s,
+      )
+    );
+  });
+}
+
+// Field and actor are scoped by the caller. Within one field use occurrence numbers,
+// so removing our second 'coat' never consumes the user's first 'coat'.
+export function cancelOwn(original: string, shown: string, revised: string) {
+  if (shown === revised) return original;
+  const split = (s: string) =>
+    s
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean);
+  const counts = (s: string) => {
+    const index = new Map<string, number>();
+    for (const word of split(s)) index.set(word, (index.get(word) ?? 0) + 1);
+    return index;
+  };
+  const old = counts(original),
+    proposed = counts(shown),
+    seen = new Map<string, number>();
+  return split(revised)
+    .filter((word) => {
+      const n = (seen.get(word) ?? 0) + 1;
+      seen.set(word, n);
+      return n <= (old.get(word) ?? 0) || n > (proposed.get(word) ?? 0);
+    })
+    .join(', ');
 }

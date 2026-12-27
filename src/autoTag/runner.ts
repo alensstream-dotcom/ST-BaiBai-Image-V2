@@ -1,3 +1,4 @@
+import { factPolicy, factsEnabled } from './visibilityMask';
 import {
   inferBeat,
   beatSlice,
@@ -19,6 +20,7 @@ import {
   continuityPolicy,
   deadlineMs,
   withDeadline,
+  finalizeProjection,
   previewFloor,
 } from './frameDecision';
 import { requestCompletion, requestViaMainApi, requestViaPreset } from '@/api/client';
@@ -26,6 +28,7 @@ import { readBookMemoryBeforeFloor } from '@/autoTag/bookMemory';
 import { relocateProof, captureRunVersion, RunGuard } from '@/autoTag/runGuard';
 import {
   conflictsWithLook,
+  alignProposal,
   admitAppearance,
   bindFrameCharacters,
   guardAppearance,
@@ -36,6 +39,7 @@ import { CharIdentityIndex, branchKeys, nameKey } from '@/state/charIdentity';
 import { attachConsistencyDiagnostic, safeHistory } from '@/state/history';
 import {
   recordShots,
+  recordFactDecision,
   appliedReasons,
   traceDecision,
   createDiagnostic,
@@ -739,14 +743,38 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         })
       : planOps;
     const effectiveOps = admitAppearance(
-      guardProfileOps(candidates, anchors.entries, lockedNames).filter(
-        (op) =>
-          !conflictsWithLook(
+      guardProfileOps(candidates, anchors.entries, lockedNames)
+        .map((op) => {
+          const result = alignProposal(
             op,
             history?.looks ?? [],
             preparedTarget.segments.find((s) => s.sourceLine === op.sourceLine)?.text ?? '',
-          ),
-      ),
+          );
+          if (factsEnabled() && op.op.kind === 'new' && result.op.kind === 'new') {
+            const fields = result.op.fields;
+            const codes = (['hair', 'eyes', 'body', 'extra'] as const)
+              .filter((k) => op.op.kind === 'new' && fields[k] !== op.op.fields[k])
+              .map((k) => 'LOOK_' + k.toUpperCase());
+            if (codes.length)
+              recordFactDecision(
+                summary,
+                plan.images.findIndex((f) => f.sourceLine === op.sourceLine),
+                'local',
+                undefined,
+                undefined,
+                codes,
+              );
+          }
+          return result;
+        })
+        .filter(
+          (op) =>
+            !conflictsWithLook(
+              op,
+              history?.looks ?? [],
+              preparedTarget.segments.find((s) => s.sourceLine === op.sourceLine)?.text ?? '',
+            ),
+        ),
       preparedTarget.segments,
       plan.images,
       anchors.entries,
@@ -808,7 +836,36 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     const clean = plan.images;
     let view = tape ? project(clean) : undefined;
     if (evidence && !tape) diagnostic('runForFloor:shadow', { groups: project(clean).groups.size });
-    if (view) plan.images = view.images;
+    if (tape && history && view && factPolicy.mode === 'shadow') {
+      // This scope is synchronous and never yields to the host or calls the API.
+      const saved = factPolicy.mode;
+      try {
+        factPolicy.mode = 'enforced';
+        const shadow = previewFloor(
+          gather()!,
+          { ...plan, images: clean },
+          {
+            profiles: anchors.entries,
+            ops: effectiveOps,
+            locked: lockedNames,
+            wardrobe: { history, profiles, segments: preparedTarget.segments, swipe: swipeId ?? 0 },
+          },
+        );
+        for (const [i, f] of shadow.images.entries())
+          recordFactDecision(summary, i, 'shadow', view.images[i], f);
+      } finally {
+        factPolicy.mode = saved;
+      }
+    }
+    if (view) {
+      plan.images = view.images;
+      if (factsEnabled())
+        for (const [i, f] of view.images.entries()) {
+          const collision = view.collisions.includes(i);
+          if (collision || JSON.stringify(clean[i]) !== JSON.stringify(f))
+            recordFactDecision(summary, i, 'local', clean[i], f, collision ? ['LOOK_COLLISION'] : []);
+        }
+    }
     if (tape && continuityPolicy.nextMode === 'enforced') {
       summary.projection = {
         changed: plan.images.filter((f, i) => JSON.stringify(f) !== JSON.stringify(clean[i])).length,
@@ -859,7 +916,9 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           tape && continuityPolicy.reviewPolicy
             ? chooseVerification(
                 plan.images,
-                continuityPolicy.nextMode === 'enforced' ? [...raw.risks, ...lint.risks] : lint.risks,
+                continuityPolicy.nextMode === 'enforced' && !factsEnabled()
+                  ? [...raw.risks, ...lint.risks]
+                  : lint.risks,
                 enabled,
                 tape,
               )
@@ -1101,6 +1160,8 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
               )
             : undefined;
           if (vetted) {
+              for (const i of vetted.rejected)
+                recordFactDecision(summary, i, 'rejected', original[i], original[i], ['DOMAIN_REJECTED']);
             for (const index of vetted.partial)
               traceDecision(summary, 'verify', 'rejected', group.position, index);
             for (const index of vetted.rejected)
@@ -1187,6 +1248,8 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
               new Set(group.indices),
             );
           if (fixReport.appliedCount > 0) {
+            for (const { index } of fixReport.reasons)
+              recordFactDecision(summary, index, 'applied', original[index], plan.images[index]);
             summary.reasons = appliedReasons(
               fixReport.reasons,
               original,
@@ -1291,6 +1354,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         if (!character.tag) throw new Error('角色提示词为空，已阻止写入');
       }
     }
+    if (factsEnabled()) plan.images.forEach(finalizeProjection);
     if (qualify && plan.images.some(issueFor)) return forget();
     const nextWardrobeDelta = local
       ? null
@@ -1522,6 +1586,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
             if (summary.projection) summary.projection.blocked++;
             return;
           }
+          recordFactDecision(summary, seq, 'permitted');
           markForAutoGenerate(
             chatId,
             floor,
@@ -1553,6 +1618,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           const ordered = [...plan.images].sort((a, b) => a.sourceLine - b.sourceLine);
           for (const [i, seq] of seqs.entries()) {
             if (ordered[i] && unsafeToGenerate(ordered[i])) {
+                recordFactDecision(summary, seq, 'blocked');
               if (summary.projection) summary.projection.blocked++;
               traceDecision(
                 summary,

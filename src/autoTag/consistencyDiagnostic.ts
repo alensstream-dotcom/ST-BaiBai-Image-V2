@@ -1,3 +1,4 @@
+import { factsEnabled } from './visibilityMask';
 import type { LintHint } from './storyConsistencyLint';
 import type { ActiveWardrobeEntry, WardrobeFloorDelta } from './wardrobe';
 import {
@@ -38,6 +39,7 @@ export function recordShots(report: ConsistencyDiagnostic, stage: ShotStage, ind
   };
 }
 export interface ConsistencyDiagnostic {
+  facts?: FactDecision[];
   shots?: {
     source: 'currentRun';
     schema: 1;
@@ -159,4 +161,45 @@ export function appliedReasons(fixes: Omit<Fix, 'nl'>[], before: readonly { nl: 
     index, position, reason: safeReason(reason, story),
     nl: !nlOn ? 'off' : before[index]?.nl === after[index]?.nl ? 'preserved' : 'synced',
   }));
+}
+
+type ObservedFrame = { tag: string; nl: string; characters: { name: string; tag: string; nl: string }[] };
+type FactDecision = {
+  index: number;
+  stage: 'blocked' | 'permitted' | 'applied' | 'rejected' | 'local' | 'shadow';
+  changed: string[];
+  cameraChanged: boolean;
+  codes?: string[];
+};
+export function recordFactDecision(
+  report: ConsistencyDiagnostic,
+  index: number,
+  stage: FactDecision['stage'],
+  before?: ObservedFrame,
+  after?: ObservedFrame,
+  codes: string[] = [],
+) {
+  if ((stage !== 'shadow' && !factsEnabled()) || (report.facts?.length ?? 0) >= 96) return;
+  const changed: string[] = [];
+  const camera = (v?: ObservedFrame) =>
+    v?.tag
+      .split(',')
+      .map((t) => t.trim())
+      .filter((t) => /^(pov|wide shot|upper body|close-up|cowboy shot|full body|medium shot)$/i.test(t))
+      .sort()
+      .join(',');
+  if (before && after) {
+    for (const k of ['tag', 'nl'] as const) {
+      if (before[k] !== after[k]) changed.push(k === 'tag' ? 'baseTag' : 'baseNl');
+      if (after.characters.some((c, i) => before.characters[i]?.[k] !== c[k]))
+        changed.push(k === 'tag' ? 'actorTag' : 'actorNl');
+    }
+  }
+  (report.facts ??= []).push({
+    stage,
+    index,
+    changed,
+    cameraChanged: camera(before) !== camera(after),
+    codes: codes.filter((x) => /^[A-Z_]{2,32}$/.test(x)).slice(0, 12),
+  });
 }
