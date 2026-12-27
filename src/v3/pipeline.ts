@@ -4,10 +4,10 @@ import { scanDirectorExemplars } from '@/autoTag/directorExemplarLibrary';
 import { lintAndFixFrame, type CharChange, type ImageInsertion, type ImagePlan } from '@/autoTag/protocol';
 import { normalizeOrientation, type Orientation } from '@/backends/size';
 import { FORBIDDEN_SUBTAG } from '@/st/imageTagRegex';
-import { composeFrameFromSnapshot } from './composer';
+import { cleanVisualNl, composeFrameFromSnapshot } from './composer';
 import { buildSingleCallMessages, buildStage1Messages, buildStage2Messages } from './prompts';
 import { buildV3SegmentedStory, normalizeV3Anchor, resolveAnchor } from './segmenter';
-import { buildStage2Payload, groupShots, SLOTS, type V3StoryStore } from './storyStore';
+import { buildStage2Payload, groupShots, SLOTS, splitVisualTags, type V3StoryStore } from './storyStore';
 import type {
   BodyPatchInput, IdentityUpdateInput, ShotSnapshot, SingleCallOutput, SingleVisualShot,
   Stage1EventInput, Stage1Output, Stage1PromptOptions,
@@ -277,7 +277,7 @@ function prepareFloor(params: V3FloorPipelineParams) {
     bookMemoryText, userNote, taskMode = 'whole', taskHint,
   } = params;
   const segmented = buildV3SegmentedStory(segments);
-  const memoryBlock = storeBefore.buildStage1Memory(undefined, segmented.formattedText);
+  const memoryBlock = storeBefore.buildStage1Memory(undefined, segmented.formattedText, params.floor);
   const prompt = {
     memoryBlock, formattedStory: segmented.formattedText, minShots, maxShots, usePreset,
     jailbreakPrompt, bookMemoryText, userNote, taskMode, taskHint,
@@ -386,12 +386,15 @@ export async function runV3FloorPipeline(params: V3FloorPipelineParams) {
       stats.missingShotIds.push(shot.shotId);
       continue;
     }
-    const chars = (image.characters ?? []).map(c => ({ ...c, nl: nlOn ? c.nl : '' }));
+    const chars = (image.characters ?? []).map(c => ({
+      ...c, tag: splitVisualTags(c.tag).join(', '), nl: nlOn ? cleanVisualNl(c.nl) : '',
+    }));
     const size = lockedSize ?? image.size ?? shot.size;
-    const fixed = lintAndFixFrame(image.tag, nlOn ? image.nl ?? '' : '', chars, size);
+    const fixed = lintAndFixFrame(splitVisualTags(image.tag).join(', '), nlOn ? cleanVisualNl(image.nl) : '', chars, size);
     const { paragraphId, sourceLine } = resolveAnchor(shot.pos || image.position, segmented);
     const insertion: ImageInsertion = {
-      ...fixed, size: lockedSize ?? fixed.size, position: paragraphId, sourceLine, negative: image.negative ?? '',
+      ...fixed, size: lockedSize ?? fixed.size, position: paragraphId, sourceLine,
+      negative: splitVisualTags(image.negative ?? '').join(', '),
     };
     plan.images.push(insertion);
   }

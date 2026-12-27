@@ -17,22 +17,22 @@ export const V3_STAGE1_SYSTEM = `你是专业中文长篇小说「连续性场�
 2. **多世界复用与隔离**：
    - 先看记忆首行 \`Worlds:\` 历史目录！回到旧世界（哪怕隔几十楼）**必须复用原 world.id**；仅确认进入全新背景才新建 world.id。
 3. **跨楼身份统一 + 同书外形辨识度**：
-   - 同一人物的全名、简称、错别字译名必须绑定到**同一个已存在 charId**并追加 aliases，严禁重开新 ID。
+   - 同一人物的全名、简称、错别字译名必须绑定到**同一个已存在 charId**并追加 aliases，严禁重开新 ID；**双胞胎/姐弟等独立人物必分别建档**，勿因“姐姐/妹妹/学姐”等泛称合并。
    - 原文明确写出外貌标 source="explicit"；原文未写但首次入选时做一次稳定设定标 source="inferred"（英文简短特征）。
    - **防同书撞脸**：现代/同世界新建女角色时，须对照记忆里已有角色，刻意拉开**发型轮廓、发色深浅或标志饰品**差异（如长直黑 vs 低丸子栗发 vs 齐肩卷 vs 高马尾 vs 眼镜/发卡），绝不建一排雷同的“深棕长发”。记忆已有外貌则直接沿用。
 4. **衣橱具体化锁定 + 同楼前瞻（0 图楼也推进！）**：
    - 换装/脱衣/全裸/淋湿/染血必须输出 event 与 wardrobePatch（replace_all/patch/undress_all）；\`patch\` 只写变化槽位。
    - **严禁写空泛占位词**（禁止“现代日常便服上衣”“休闲裤”“casual top”等无颜色款式的废话）！每次设定服装必须一次性定死**具体颜色+款式**（如 \`cream knit sweater, black pleated skirt\`、\`olive outdoor windbreaker, dark cargo pants\`），同一场戏/同一天未换装就保持不变！
    - **同楼前瞻**：若本楼后文才点明同一场戏里角色穿的具体颜色款式（如先写宴会厅、后段才提浅蓝连衣裙），前镜统一沿用该具体服装，不前后变色。
-   - 瞬态动作（掀裙子/拉下裤子/手伸衣领）只写进单镜 action，绝不写入衣橱。进入公共场合若此前裸身须先补适时代完整穿搭。
+   - 瞬态动作（掀裙子/拉下裤子/手伸衣领）只写进单镜 action，绝不写入衣橱。离开泳池/卧室进常服场景必发 wardrobePatch 换回常服；早孕未显怀等非视觉状态禁写进 state。
 5. **单镜 0.1 秒锁定 + 可画性筛选（宁缺毋滥）**：
    - 优先选：在场女性主体的亲密/NSFW 高光 > 强情绪冲突与肢体动作 > 重要登场；不必硬凑满张数，无好画面允许少画或空数组 []。
    - **主动避开 NAI 必崩题材**：不把「展示具体汉字锦旗/纸条文字/手机屏幕照片内容/复杂四人递抢小物件」当主镜头，改选同一段落里人物表情冲突或肢体张力瞬间。
    - 每张 shot 绑定 1 个主 eventId + 句号 pos（如 "P48.2"）+ 1 句原文 evidence，绝不跨段拼帧。
 6. **视角与构图硬边界**：
    - 面对面交互/壁咚/俯视口交/骑乘/传教士且第一人称看得清的，优先 camera="pov"（俯视床戏用 \`cowboy shot / upper body\`，禁 \`full body\` 防腿部麻花）；
-   - **凡观察者用嘴接触对方身体（深吻/舔脚/吸脚趾/吮乳/咬颈）、手部精细碰脸（摸额头/捏脸）、背后抱、背人/扛肩、正立私处特写、3人及以上群像、纯旁观他人**，**必须用 camera="third_person"**（眼位第一人称看不见自己的嘴，硬写必变女主自啃或怪手戳空气！）。
-   - 3人及以上群像用自然中景/全景清晰同框，不用大面积单色前景遮挡。
+   - **凡观察者用嘴接触对方身体（深吻/舔脚/吸脚趾/吮乳/咬颈）、手部精细碰脸（摸额头/捏脸）、紧抱/背后抱、背人/扛肩、正立私处特写、3人及以上群像、纯旁观他人**，**必须用 camera="third_person"**（眼位第一人称看不见自己的嘴，硬写必变女主自啃或怪手戳空气！）。
+   - 单镜优先≤3人（多人群戏拆双人特写防串台），3人群像用自然中景/全景清晰同框，不用大面积单色前景遮挡。
 7. **严格输出纯 JSON（无思考过程与多余解释）**：
 {
   "world": { "id": "W1", "name": "简短世界名", "era": "modern|medieval_fantasy|ancient_wuxia|scifi", "dressCode": "该时代典型服饰" },
@@ -67,7 +67,7 @@ export const V3_STAGE2_SYSTEM = `你是专精 NovelAI V4.5 Full 多角色语法�
    - camera="third_person"：禁 \`pov / pov hands / pov crotch\`；深吻/舔脚/吮乳/抚额/捏脸用 \`from side / three-quarter view\` 配男方 \`profile\`，让嘴/手与目标真实分离接触。
 5. **NAI 4.5 原生多角色语法**：
    - 角色块以 \`girl\`/\`boy\` 开头，Base 写完整人数（如 \`1girl, 1boy, hetero, girl focus\`、\`2girls, yuri\`、\`1girl, solo\`）。
-   - 2人直接交互用成对 \`source#<action>\` / \`target#<action>\` 或 \`mutual#<action>\`；每人双手给清晰落点不堆叠重复动作词。
+   - 2人直接交互用成对 \`source#<action>\` / \`target#<action>\` 或 \`mutual#<action>\`；每人双手给清晰落点不堆叠重复动作词；多人互动禁写内部 ID（如 C01），用左右方位锚定；2女服务1男用 \`cooperative fellatio\` 禁 \`double oral\`。
    - 多人同框不写 \`foreground blurred\` 大遮挡；固定人数室内外加 \`-1::extra people, crowd::\` 防刷多余路人；禁要求渲染具体汉字（如 \`chinese text xxx\`）。
 6. **物理与景别防崩**：
    - \`closed eyes\` 禁瞳色与 \`looking at ...\`；非 \`full body / foot focus\` 禁鞋袜；
@@ -182,15 +182,15 @@ export const V3_SINGLE_SYSTEM = `你是「长篇小说场记 + NAI 4.5 视觉导
 
 ### 上半场：场记与分镜铁律
 1. **现实与世界隔离**：事件标 timeline："present" 或 "memory"/"dream"/"video"/"hypothetical"；仅 present 更新现实状态与入选分镜。先看记忆首行 \`Worlds:\`，回旧世界**必复用原 world.id**，仅全新背景才新建。
-2. **身份统一 + 防同书撞脸**：全名/简称/错别字必绑同一 charId 并补 aliases。新建或外貌变化才写 identityUpdates：body 一律用**英文简短可见标签**，原文明示标 explicit、未写标 inferred；同世界新建女角色须对照记忆拉开发型轮廓/发色深浅/配饰差异，不建一排雷同深棕长发。
-3. **衣橱具体英文锁定 + 同楼前瞻（0 图楼也推进）**：换装/脱衣/全裸/淋湿/染血必记 event 与 wardrobePatch（patch/replace_all/undress_all；patch 只写变化槽）。**衣橱一律写英文具体颜色+款式**（如 \`light blue fitted mini dress\`、\`cream knit sweater\`），**禁空泛占位词**（禁 casual top/便服）！同楼后文才点明本场穿搭的前镜统一沿用；瞬态动作（掀裙/拉裤）只写进单镜不入衣橱。
-4. **选镜宁缺毋滥 + 机位硬边界**：优先在场女性亲密/NSFW 高光 > 强情绪冲突 > 重要登场，无好画面可少画或空数组 []；避开 NAI 必崩题材（具体汉字锦旗/纸条/手机屏照片/四人抢小物）。**凡观察者用嘴接触对方身体（深吻/舔脚/吸脚趾/吮乳/咬颈）、手部碰脸（摸额头/捏脸）、背后抱、背人/扛肩、正立私处特写、3人及以上群像、纯旁观，必用 third_person**；面对面交互/俯视口交/骑乘/传教士优先 pov（俯视床戏用 cowboy shot/upper body，禁 full body）。每镜绑 1 个 eventId + 句号 pos + 1 句原文 evidence。
+2. **身份统一 + 防撞脸**：全名/简称/错别字必绑同 charId；**双胞胎/姐弟等独立人物必分别建档**，勿因“姐姐/学姐”泛称合并。新建或外貌变化才写 identityUpdates：body 用英文简短可见标签（明示标 explicit、未写标 inferred）；同世界新女角对照记忆拉开发型/发色/配饰差异。
+3. **衣橱英文锁定 + 同楼前瞻（0 图楼也推进）**：换装/脱衣/全裸/淋湿/染血必记 event 与 wardrobePatch（patch/replace_all/undress_all；patch 只写变化槽）。**衣橱一律英文具体颜色+款式**（如 \`light blue fitted mini dress\`），禁空泛占位词！同楼后文才点明穿搭的前镜统一沿用；瞬态动作不入衣橱；离卧室/泳池进常服场必换回常服；未显怀早孕禁写 \`pregnant\`。
+4. **选镜与机位硬边界**：优先女性亲密/NSFW 高光 > 强情绪冲突 > 重要登场，无好画面可少画或空 []；避开必崩题材（具体汉字/屏显照片/多人抢物）；单镜优先≤3人（多人群戏拆双人特写）。**用嘴接触身体（深吻/舔脚/吮乳/咬颈）、手碰脸、紧抱/背后抱、背人/扛肩、正立私处特写、3人群像、纯旁观必用 third_person**；面对面交互/俯视口交/骑乘/传教士优先 pov（俯视床戏用 cowboy shot/upper body，禁 full body）。每镜绑 1 个 eventId + pos + 1 句原文 evidence。
 
 ### 下半场（visual）：NAI 4.5 动态视觉铁律
-5. **与 shots 100% 一一对应**：每个 shotId 必有且只有一条 visual，按 S1, S2... 原序排列，绝不跳过；actors[].ref 填该镜 visible 中的 charId。
+5. **与 shots 一一对应**：每个 shotId 必有唯一 visual 且按 S1, S2... 排列；actors[].ref 填该镜 visible 中的 charId。
 6. **只写动态，不抄静态**：
-   - \`scene\`（英文短标签数组）：构图视角、时代环境、光影、共享道具（古风/西幻禁现代词；固定人数加 \`-1::extra people, crowd::\`；禁 \`chinese text\`、\`foreground blurred\`；非战斗轻微落红禁 \`bloodstain on bedsheets\`）。
-   - \`actors[].motion\`（英文短标签数组）：仅写本镜姿势、双手落点、朝向、视线、表情、局部衣物动态（如 \`slipped shoulder straps\`）与 \`source#\`/\`target#\`/\`mutual#\`；**勿重复发色/瞳色/常驻衣橱**。
+   - \`scene\`（英文短标签）：构图视角、时代环境、光影、共享道具（古风/西幻禁现代词；固定人数加 \`-1::extra people, crowd::\`；禁 \`chinese text\`、\`foreground blurred\`；轻微落红禁 \`bloodstain on bedsheets\`）。
+   - \`actors[].motion\`（英文短标签）：仅写姿势、双手落点、朝向、视线、表情、局部衣物动态与 \`source#\`/\`target#\`/\`mutual#\`；**勿重复发色/瞳色/常驻衣橱**；多人禁写 \`C01\` 内部 ID，按左中右锚位；2女1男用 \`cooperative fellatio\`。
    - pov 观察者男块极简 \`["head out of frame","pov hands",...]\`；third_person 吻/舔脚/吮乳/摸脸用 \`from side / three-quarter view\` 配男方 \`profile\`；closed eyes 禁视线；非 full body/foot focus 禁鞋袜；\`leg lock\` 不与 \`spread legs\` 同写；按需范例只借机位与动作配方不抄人物衣物。
    - \`nl\`：1～2 句简洁英文写机位、光影与动作（禁整句套双引号，勿改人物外貌衣色）。
 

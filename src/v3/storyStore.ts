@@ -1,3 +1,4 @@
+import { tokenKey } from '@/autoTag/visibilityMask';
 import type { STMessage } from '@/st/context';
 import type {
   BodyPatchInput, BodyRecord, IdentityRecord, IdentityUpdateInput, SceneRecord, ShotSnapshot,
@@ -36,39 +37,188 @@ function findIdentity(identities: Map<string, IdentityRecord>, name: string) {
   return match ?? undefined; // 简称有歧义时不猜测
 }
 
-function register(identities: Map<string, IdentityRecord>, update: IdentityUpdateInput, reserved: Set<string>) {
+const SHARED_TITLES = new Set(('姐姐 妹妹 哥哥 弟弟 学姐 学长 学弟 学妹 同学 老师 小姐 大小姐 少爷 大少爷 夫人 女士 先生 '
+  + '队长 副队长 警官 局长 老板 经理 医生 护士 大叔 阿姨 男人 女人 女生 男生 女孩 男孩 主角 主人公 随从 管家 秘书 '
+  + '执事 职员 前辈 后辈 班长 会长 部长 组长 师兄 师姐 师弟 师妹 前女友 女友 男友 室友 朋友 同事 店员 保安').split(' '));
+
+export function isSharedTitleAlias(alias: string): boolean {
+  return SHARED_TITLES.has(alias)
+    || /^.(?:学姐|学长|学弟|学妹|老师|同学|小姐|少爷|队长|警官|医生|老板|经理|先生|女士|夫人|前辈|哥|姐|弟|妹)$/u.test(alias);
+}
+
+function shortName(name: string) {
+  if (isSharedTitleAlias(name)) return '';
+  if (/^\p{Script=Han}{3}$/u.test(name)) return [...name].slice(1).join('');
+  return name.includes('·') ? name.split('·')[0] : '';
+}
+
+function singleTypo(a: string, b: string) {
+  if (!/^\p{Script=Han}{2,}$/u.test(a) || !/^\p{Script=Han}{2,}$/u.test(b)) return false;
+  const left = [...a], right = [...b];
+  return left.length === right.length && left.filter((c, i) => c !== right[i]).length === 1;
+}
+
+// 临时登记和现实存档沿用同一 ID，但只写入各自时间线上的别名。
+function writeIdentity(identities: Map<string, IdentityRecord>, id: string, update: IdentityUpdateInput) {
+  const person = identities.get(id);
   const name = trim(update.canonical);
-  const aliases = unique((update.aliases ?? []).map(trim));
-  const requested = trim(update.id);
-  const short = /^\p{Script=Han}{3}$/u.test(name) ? [...name].slice(1).join('') :
-    name.includes('·') ? name.split('·')[0] : '';
-  let person = findIdentity(identities, name) ?? aliases.map(a => findIdentity(identities, a)).find(Boolean);
-  if (!person && short) {
-    const candidate = findIdentity(identities, short);
-    if (candidate?.canonical === short) person = candidate;
-  }
-  if (!person && !name) person = identities.get(requested);
-  if (!person && !name) throw new TypeError('新角色缺少 canonical');
-  const id = person?.id ?? (/^C\d+$/.test(requested) && !identities.has(requested)
-    ? requested : allocate(identities, 'C', reserved));
-  const canonical = person && person.canonical !== short ? person.canonical : name;
+  const canonical = person && person.canonical !== shortName(name) ? person.canonical : name;
+  if (!canonical) throw new TypeError('新角色缺少 canonical');
+  const aliases = (update.aliases ?? []).map(trim);
   // 替换记录，避免改到正在用于现实时间线的同一对象。
   identities.set(id, {
     id, canonical,
-    aliases: unique([...(person?.aliases ?? []), person?.canonical ?? '', name, ...aliases, short])
+    aliases: unique([...(person?.aliases ?? []), person?.canonical ?? '', name, ...aliases, shortName(canonical)])
       .filter(a => a !== canonical),
     gender: update.gender ?? person?.gender ?? 'other',
     notes: trim(update.notes) || person?.notes || '',
   });
+}
+
+function register(
+  identities: Map<string, IdentityRecord>, update: IdentityUpdateInput, reserved: Set<string>,
+  batch: IdentityUpdateInput[], remap: Map<string, string>,
+) {
+  const name = trim(update.canonical);
+  const requested = trim(update.id);
+  const short = shortName(name);
+  const byId = identities.get(remap.get(requested) ?? requested);
+  const direct = findIdentity(identities, name);
+  const abbreviated = findIdentity(identities, short);
+  const candidates = [
+    direct, abbreviated?.canonical === short ? abbreviated : undefined, byId,
+    ...(update.aliases ?? []).map(trim).filter(a => !isSharedTitleAlias(a)).map(a => findIdentity(identities, a)),
+  ];
+  const person = candidates.find(candidate => {
+    if (!candidate) return false;
+    if (!name) return true;
+    // 既保护先前重映射过的 ID，也为本批尚未处理的原名保留其已有档案。
+    if (requested && batch.some(other => other.id && other.id !== requested && other.canonical && other.canonical !== name
+      && (remap.get(other.id) === candidate.id || other.canonical === candidate.canonical))) return false;
+    if (candidate.canonical === name) return true;
+    if (isSharedTitleAlias(name) || isSharedTitleAlias(candidate.canonical)) return false;
+    if (candidate === direct && candidate.aliases.includes(name)) return true;
+    if (candidate.canonical === short) return true;
+    // 仅在 ID 或非泛称别名已指向候选人时容忍笔误，不能在全书按一字之差猜人。
+    return singleTypo(candidate.canonical, name);
+  });
+  const id = person?.id ?? (/^C\d+$/.test(requested) && !identities.has(requested)
+    ? requested : allocate(identities, 'C', reserved));
+  writeIdentity(identities, id, update);
+  if (requested) remap.set(requested, id);
   return id;
+}
+
+const EMPTY_VISUAL = /^(?:none|n\/a|na|null|nil|empty|unknown|nothing|无|没有|暂无)$/i;
+const INTERNAL_REF = /\b[CW]\d+\b/i;
+
+export function isVisualFragment(value: string) {
+  return !!value && !EMPTY_VISUAL.test(value) && !INTERNAL_REF.test(value.replace(/_/g, ' '));
+}
+
+export function visualFragments(value: string) {
+  return value.split(/[,，;；\n]+/).map(trim);
+}
+
+export function splitVisualTags(value: string) {
+  return visualFragments(value).filter(isVisualFragment);
+}
+
+const words = (tag: string) => tokenKey(tag).replace(/[-\s]+/g, ' ');
+const EXPRESSION = new Set((
+  'smile smiling grin grinning smirk smirking pout pouting frown frowning scowl glare glaring blush blushing '
+  + 'crying teary sobbing laughing giggling wincing gasping shouting screaming composed cold dominant panicked '
+  + 'flustered nervous anxious angry furious annoyed shy embarrassed shocked surprised scared frightened terrified '
+  + 'worried happy cheerful sad depressed somber relaxed tense stern confident playful tired exhausted determined '
+  + 'resolved vulnerable defiant weak trembling helpless relieved guilty jealous smug mocking cunning malicious'
+).split(' '));
+const MODIFIER = /^(?:slight|slightly|soft|softly|sweet|sweetly|bright|brightly|subtle|subtly|very|faint|faintly|gentle|gently)$/;
+
+// 整条必须是表情或情绪。cold beauty、calm dark eyes 等带外貌中心词的短语原样保留。
+export function isTransientExpression(tag: string) {
+  const parts = words(tag).replace(/\bteary eyes\b/g, 'teary').replace(/ expression$/, '').split(' ');
+  return parts.some(word => EXPRESSION.has(word))
+    && parts.every(word => EXPRESSION.has(word) || MODIFIER.test(word));
+}
+
+const TRANSIENT_MARK = /\b(?:bite marks?|hickeys?|kiss marks?|love bites?|bruise[ds]?|bleeding(?: cut)?|nosebleed|blood on|bloody|bloodstain(?:ed)?|scratch(?:es)?|bandage[ds]?|band ?aid|wound(?:ed|s)?|gunshot wounds?|(?:minor )?scrapes?|cut on (?:arm|hand|face|forearm)|swollen|red marks?|finger marks?|slap marks?|handprints?|palm prints?|reddened cheeks?|blurred unfocused eyes|blinded eyes(?: closed)?|milk tea splash(?:es)?|cream smudges?|gray powder|powder on face|dust smudges?|(?:soot|ash(?: and soot)?)(?: smudges?)?|sweat(?:y|ing|drops?)?|soaked|drenched|wet|muddy|dirty|tears?|teary)\b/;
+
+export function isTransientMark(tag: string): boolean {
+  return TRANSIENT_MARK.test(words(tag));
+}
+
+export function isKinshipClonePhrase(tag: string): boolean {
+  const key = words(tag);
+  return /\b(?:identical )?twins?\b(?! (?:braids?|tails?|buns?|ponytails?|pigtails?|drills?)\b)/.test(key)
+    || /\b(?:(?:subtle|slight|strong|close|striking) )?resembl(?:es?|ing|ance to)\b/.test(key)
+    || /\blooks?(?: just| almost| slightly)? like\b/.test(key)
+    || /\b(?:older|elder|younger|little|big) (?:sister|brother) (?:of|to)\b/.test(key);
+}
+
+// 只匹配指定物件和否定关系，避免误杀 no makeup、no bra、one barefoot 等原生标签。
+const EYEWEAR = /\b(?:glasses|eyeglasses|spectacles|sunglasses)\b/;
+// 按整个标签取舍，后置的 lost in sea、removed during ... 等只需判到状态词。
+const ABSENT_EYEWEAR = new RegExp(
+  '^(?:no|without|not wearing) (?:[\\w-]+ ){0,2}' + EYEWEAR.source
+  + '|' + EYEWEAR.source + ' (?:lost|missing|removed|off|gone|broken|taken off)\\b'
+  + '|\\b(?:took off|taking off|removed|lost|missing|without|no longer wearing) (?:[\\w-]+ ){0,4}' + EYEWEAR.source,
+);
+export const hasEyewear = (tag: string) => EYEWEAR.test(tokenKey(tag));
+export const isAbsentEyewear = (tag: string) => ABSENT_EYEWEAR.test(tokenKey(tag));
+
+const ITEM = '(?:bandages?|shoes?|boots?|socks?|crown|hairpin|glasses|jacket|coat|outerwear|tie|hat|bag|ring|bracelet|necklace|watch|gloves?)';
+const ABSENT_ITEM = new RegExp(
+  '\\b(?:bandage free|no longer wearing|' + ITEM + ' (?:missing|lost|gone|removed|taken off|off)'
+  + '|(?:missing|lost|removed|without) (?:(?:one|a|an|the|her|his|their) )?(?:\\w+ ){0,3}' + ITEM + ')\\b',
+);
+export const isAbsentItem = (tag: string) => ABSENT_ITEM.test(words(tag)) || isAbsentEyewear(tag);
+
+const BODY_PART_TAIL = /^(?:and )?(?:face|cheeks?|neck|collarbone|clavicle|shoulders?|chest|breasts?|back|arms?|forearms?|wrists?|hands?|waist|stomach|abdomen|hips?|thighs?|legs?|knees?|ankles?|foot|feet)$/;
+
+export function cleanBodyFragments(value = ''): string[] {
+  const parts = visualFragments(value);
+  const keep: string[] = [];
+  let dropBodyTail = false;
+  for (const tag of parts) {
+    if (!isVisualFragment(tag)) { dropBodyTail = false; continue; }
+    if (dropBodyTail && BODY_PART_TAIL.test(words(tag))) {
+      if (/^and /i.test(words(tag))) dropBodyTail = false;
+      continue;
+    }
+    dropBodyTail = false;
+    if (isTransientMark(tag)) {
+      if (/\b(?:across|on|over|along)\b/.test(words(tag))) dropBodyTail = true;
+      continue;
+    }
+    if (isKinshipClonePhrase(tag) || isTransientExpression(tag) || isAbsentEyewear(tag)) continue;
+    keep.push(tag);
+  }
+  return keep;
+}
+
+function cleanLook(value = '', key: typeof LOOK[number] | typeof SLOTS[number]) {
+  // 无污染时保留原排版，尤其是换行分隔的发型描述。
+  const parts = visualFragments(value);
+  if (key === 'body' || key === 'extra') {
+    const keep = cleanBodyFragments(value);
+    return keep.length === parts.length ? trim(value) : keep.join(', ');
+  }
+  const keep = parts.filter(tag => {
+    if (!isVisualFragment(tag)) return false;
+    if (key === 'hair' || key === 'eyes') return true;
+    // 旧衣槽不重新套用动作过滤，避免丢失 raised collar 等实物细节。
+    return !isAbsentItem(tag);
+  });
+  return keep.length === parts.length ? trim(value) : keep.join(', ');
 }
 
 function mergeBody(old: BodyRecord | undefined, patch: BodyPatchInput): BodyRecord {
   const next: BodyRecord = { hair: '', eyes: '', body: '', extra: '', source: 'inferred', ...old };
-  if (patch.source === 'explicit') next.source = 'explicit';
   for (const key of LOOK) {
-    const value = trim(patch[key]);
-    if (value && (patch.source === 'explicit' || !next[key])) next[key] = value;
+    const value = cleanLook(patch[key], key);
+    if (!value) continue;
+    if (patch.source === 'explicit') next.source = 'explicit';
+    if (patch.source === 'explicit' || !next[key]) next[key] = value;
   }
   return next;
 }
@@ -76,8 +226,41 @@ function mergeBody(old: BodyRecord | undefined, patch: BodyPatchInput): BodyReco
 // 逐个标签过滤，避免动作混入任意衣物槽或附着状态。
 const MOTION = /\b(?:(?:lift|pull|hold|adjust|push|reach|touch)(?:s|ed|ing)?|(?:tug|drag)(?:s|ged|ging)?|grab(?:s|bed|bing)?|(?:rais|remov|tak)(?:es?|ed|ing)|put(?:s|ting)?|hands?\s+(?:up|on|over))\b|掀|提起|拉[起开下扯]|扯开|抓住|抬手|脱下|穿上|举起|撩起|伸进|拽/iu;
 
-function stableTags(value: string) {
-  return value.split(/[,，;；\n]+/).map(trim).filter(tag => tag && !MOTION.test(tag.replace(/[_-]/g, ' ')));
+function isStableTag(tag: string) {
+  return !MOTION.test(words(tag)) && !isAbsentItem(tag);
+}
+
+const NON_VISUAL_STATUS = /^(?:(?:early|newly|recently|secretly|possibly) )?pregnant$|^early pregnancy$/;
+
+export function stableStateTags(value: string) {
+  return splitVisualTags(value).filter(tag => {
+    const key = words(tag);
+    // 只在状态槽中接受已拉下的裤子，仍过滤 pulling down 等进行中的动作。
+    return key === 'pulled down pants' || (isStableTag(tag) && !NON_VISUAL_STATUS.test(key) && !isTransientExpression(tag));
+  });
+}
+
+const TRANSIENT = new RegExp(
+  '\\b(?:damp|smudge|dirt|dusty?|barefoot|bare foot|cut mark|soaking|stains?|stained|blood|mud|tearing'
+  + '|scuffed|torn|ripped|disheveled|messy|rumpled|wrinkled|flower crown|vine crown|crying'
+  + '|flushed|frightened|pale|anxious|embarrassed|shy|angry|shocked|plastic bag|head covered|covered with'
+  + '|blindfold(?:ed)?|gagged|handcuffed|tied up|bound|in sea|in water|lying on|drunk|aroused|just woke up'
+  + '|sleeping|unconscious|asleep|passed out|fainted|half undressed|unbuttoned|unzipped|open fly'
+  + '|lowered (?:trousers|pants)|(?:pants|trousers) down|pulled down pants|exposed (?:penis|pussy|breasts)'
+  + '|(?:semen|cum)[- ]?stained|cum on|torn crotch'
+  + '|exposed makeshift bomb vest|dead|erection)\\b|' + TRANSIENT_MARK.source,
+);
+const transient = (tag: string) => TRANSIENT.test(words(tag));
+
+function wardrobeAt(outfit: WardrobeRecord | undefined, floor: number) {
+  if (!outfit?.state.length) return outfit;
+  const state = outfit.state.flatMap(stableStateTags);
+  const expired = floor - (outfit.stateUpdatedAt ?? outfit.updatedAt) >= 2;
+  return { ...outfit, state: expired ? state.filter(tag => !transient(tag)) : state };
+}
+
+function hasOutfitDetails(outfit: WardrobeRecord) {
+  return outfit.state.length > 0 || SLOTS.some(key => outfit[key]);
 }
 
 // 只认整段都由泛称组成的描述。颜色、面料和未知修饰都视为有效信息；确定的短裙与未定的二选一分开处理。
@@ -91,35 +274,133 @@ export function isGenericGarment(value: string): boolean {
 
 const isSpecificGarment = (value: string) => !!trim(value) && !isGenericGarment(value);
 
+// 合写外衣和内衣的描述（如 open blouse showing bra）仍是外衣。只在分隔符处拆件。
+export const OUTER_GARMENT = /\b(?:shirt|blouse|sweater|cardigan|hoodie|jacket|coat|vest|tshirt|tee|top|dress|blazer|uniform|tank|polo|sweatshirt|camisole|kimono|robe|suit|dobok|skirt|pants|jeans|shorts|trousers|leggings|slacks|culottes|bikini|swim)\b|衬衫|上衣|毛衣|外套|裙|裤|t恤|卫衣|西装|制服/;
+const PURE_TOP_INNER = (key: string) => /\b(?:bra|bralette|bustier|lingerie|pasties)\b|胸罩|文胸|内衣/.test(key)
+  && !OUTER_GARMENT.test(key);
+const PURE_BOTTOM_INNER = (key: string) => /\b(?:panties|thong|briefs|boxers|underwear|lingerie)\b|内裤|底裤/.test(key)
+  && !OUTER_GARMENT.test(key.replace(/内裤|底裤/g, ''));
+
+export function isPureInnerwear(tag: string, slot?: 'top' | 'bottom') {
+  const key = words(tag);
+  return (slot !== 'bottom' && PURE_TOP_INNER(key)) || (slot !== 'top' && PURE_BOTTOM_INNER(key));
+}
+
+export function isPureLegwear(tag: string) {
+  const key = words(tag);
+  return /\b(?:pantyhose|tights|stockings?|thigh ?highs?|knee ?highs?|over ?the ?knee socks?|calf socks?|ankle socks?|socks?|leg ?warmers?|fishnets?)\b|丝袜|连裤袜|过膝袜|长筒袜|中筒袜|小腿袜|短袜|袜子/.test(key)
+    && !/\b(?:skirt|pants|jeans|shorts|trousers|leggings|slacks|culottes|dress|bikini|swim)\b|裙|裤(?!袜)/.test(key);
+}
+
+function splitBottom(parts: string[]) {
+  const bottom: string[] = [], legwear: string[] = [];
+  for (const tag of parts) (isPureLegwear(tag) ? legwear : bottom).push(tag);
+  return { bottom, legwear };
+}
+
+export const SWIMWEAR = /\b(?:swimsuit|bikini|one[ -]piece|swim trunks|swimwear)\b/;
+export const SLEEPWEAR = /\b(?:pajamas?|pyjamas?|nightgown|nightdress|sleepwear|bathrobe|bath towel)\b/;
+
+export function isSpecialSceneGarment(value: string): boolean {
+  const key = words(value);
+  return PURE_TOP_INNER(key) || PURE_BOTTOM_INNER(key) || SWIMWEAR.test(key) || SLEEPWEAR.test(key)
+    || /\b(?:beach shirt|lounge (?:tee|shirt|top|shorts|pants|wear)|loungewear|towel|lingerie|underwear|dobok|taekwondo|training uniform|apron)\b/.test(key)
+    || /\b(?:athletic (?:t ?shirt|tee|shorts|mini skirt|skirt|tank|top|leggings|tracksuit|track pants|wear)|sportswear|gym (?:wear|clothes|uniform)|maid (?:dress|outfit)|cosplay)\b/.test(key)
+    || /泳衣|泳装|比基尼|睡衣|睡裙|居家服|浴袍|浴巾|道服|练功服|围裙|运动服|运动装|球服|女仆装/.test(key);
+}
+
+const DAILY_CORE = ['outer', 'dress', 'top', 'bottom'] as const;
+const DAILY_SLOTS = [...DAILY_CORE, 'legwear', 'footwear'] as const;
+
+function specialOutfit(outfit: WardrobeRecord) {
+  const main = DAILY_CORE.map(slot => outfit[slot]).filter(Boolean);
+  return main.length ? main.some(isSpecialSceneGarment) : isSpecialSceneGarment(outfit.innerwear);
+}
+
+// 只拷贝可回用的日常衣物。旧快照可能只有当前衣槽，没有穿衣历史。
+export function everydayClothes(outfit: WardrobeRecord['lastClothed']) {
+  if (!outfit) return;
+  const saved: NonNullable<WardrobeRecord['lastClothed']> = {};
+  for (const slot of DAILY_SLOTS) {
+    if (!outfit[slot]) continue;
+    const parts = splitVisualTags(outfit[slot]).filter(tag => !isSpecialSceneGarment(tag));
+    if (slot === 'bottom') {
+      const { bottom, legwear } = splitBottom(parts);
+      if (bottom.length) saved.bottom = bottom.join(', ');
+      if (legwear.length) saved.legwear = legwear.join(', '); // 后续独立袜装槽优先
+    } else if (parts.length) saved[slot] = parts.join(', ');
+  }
+  return DAILY_CORE.some(slot => saved[slot]) ? saved : undefined;
+}
+
+// 已有常服时，局部换成睡衣、泳装等不能让残留的日常单品覆盖整套记忆。
+function clothingHistory(outfit: WardrobeRecord, previous: WardrobeRecord['lastClothed']) {
+  if (previous && specialOutfit(outfit)) return previous;
+  return everydayClothes(outfit) ?? previous;
+}
+
 export function mergeWardrobe(old: WardrobeRecord | undefined, patch: WardrobePatchInput, floor: number) {
   const mode = patch.mode ?? 'patch';
-  const base = mode === 'patch' ? old : undefined;
+  const base = mode === 'patch' ? wardrobeAt(old, floor) : undefined;
   const next: WardrobeRecord = {
     outer: '', dress: '', top: '', bottom: '', legwear: '', footwear: '', innerwear: '', accessory: '',
     ...base, state: [...(base?.state ?? [])], updatedAt: floor,
   };
-  if (mode === 'undress_all') return next;
+  const previous = old && clothingHistory(old, old.lastClothed);
+  if (mode === 'undress_all') {
+    if (previous) next.lastClothed = { ...previous };
+    return next;
+  }
   if (mode !== 'patch' && mode !== 'replace_all') throw new TypeError('未知衣橱模式 ' + mode);
-  const cleared = (key: typeof SLOTS[number]) => patch[key] === null || patch.clearSlots?.includes(key);
+  const cleared = (key: typeof SLOTS[number]) => patch[key] === null || patch.clearSlots?.includes(key)
+    || (key === 'legwear' && EMPTY_VISUAL.test(trim(patch.legwear ?? '')));
+  const inner: string[] = [];
   for (const key of SLOTS) {
     const value = patch[key];
     if (cleared(key)) next[key] = '';
     else if (value) {
-      const garment = stableTags(value).join(', ');
-      if (!garment || (mode === 'patch' && isSpecificGarment(next[key]) && isGenericGarment(garment))) continue;
+      let parts = splitVisualTags(value).filter(isStableTag);
+      if (key === 'bottom') {
+        const { bottom, legwear } = splitBottom(parts);
+        if (legwear.length && (mode === 'patch' || bottom.length)) {
+          // legwear 在 bottom 之后处理，明写的袜装或清空指令仍优先。
+          next.legwear = legwear.join(', ');
+          parts = bottom;
+        }
+      }
+      const garment = parts.join(', ');
+      if (!garment) continue;
+      if (mode === 'patch' && next[key]) {
+        if ((key === 'top' || key === 'bottom') && isPureInnerwear(garment, key)) {
+          inner.push(garment);
+          continue;
+        }
+        if (isSpecificGarment(next[key]) && isGenericGarment(garment) && !isSpecialSceneGarment(next[key])) continue;
+      }
       next[key] = garment;
     }
   }
+  // 旧快照的袜装可能仍附在裙裤后，清空时一并移除。
+  if (mode === 'patch' && cleared('legwear')) {
+    next.bottom = splitBottom(splitVisualTags(next.bottom)).bottom.join(', ');
+  }
+  // 明写的内衣槽和清空指令优先；上下两件同时误写时保留两件。
+  if (inner.length && !cleared('innerwear') && !trim(patch.innerwear ?? '')) next.innerwear = unique(inner).join(', ');
   // 整套都没有新细节时不叠加占位上衣、裤装。显式清空仍优先，state 沿用整套更新语义。
   if (mode === 'replace_all' && old && !SLOTS.some(k => isSpecificGarment(next[k]))
+    && !(specialOutfit(old) && SLOTS.some(k => next[k]))
     && SLOTS.some(k => isSpecificGarment(old[k]))) {
     for (const key of SLOTS) if (!cleared(key)) next[key] = old[key];
   }
+  const tags = unique((patch.state ?? []).flatMap(stableStateTags));
+  delete next.stateUpdatedAt;
   if (patch.clearState || patch.state === null || patch.clearSlots?.includes('state')) next.state = [];
-  else if (patch.state) {
-    const tags = unique(patch.state.flatMap(stableTags));
-    if (tags.length) next.state = tags;
-  }
+  else if (tags.length) next.state = tags;
+  // 只改衣物不为旧状态续期。时间与 updatedAt 一致时仍用原快照结构。
+  else if (base && base.state.some(transient)) next.stateUpdatedAt = base.stateUpdatedAt ?? base.updatedAt;
+  if (next.stateUpdatedAt === floor) delete next.stateUpdatedAt;
+  const daily = clothingHistory(next, previous);
+  if (daily) next.lastClothed = { ...daily };
   return next;
 }
 
@@ -212,12 +493,15 @@ export function buildStage2Payload(snapshot: ShotSnapshot | readonly ShotSnapsho
   const { shotId, pos, worldEra, location, lighting, camera, shotSize, size, action, evidence, characters } = snapshot;
   return {
     shotId, pos, worldEra, location, lighting, camera, shotSize, size, action, evidence,
-    characters: characters.map(({ canonical, gender, body, wardrobe }) => ({
-      canonical, gender,
-      fixedLook: describe(body, LOOK),
-      currentOutfit: describe(wardrobe, SLOTS),
-      currentState: [...(wardrobe?.state ?? [])],
-    })),
+    characters: characters.map(({ canonical, gender, body, wardrobe, eyewearOff }) => {
+      const visible = (value: string) => eyewearOff ? splitVisualTags(value).filter(tag => !hasEyewear(tag)).join(', ') : value;
+      return {
+        canonical, gender,
+        fixedLook: visible(describe(body, LOOK)),
+        currentOutfit: visible(describe(wardrobe, SLOTS)),
+        currentState: (wardrobe?.state ?? []).filter(tag => !eyewearOff || !hasEyewear(tag)),
+      };
+    }),
   };
 }
 
@@ -255,6 +539,7 @@ function addLook(plan: EventPlan, id: string, patch: BodyPatchInput) {
 }
 
 export class V3StoryStore {
+  private currentFloor = 0;
   worlds = new Map<string, WorldRecord>();
   identities = new Map<string, IdentityRecord>();
   bodies = new Map<string, BodyRecord>();
@@ -267,13 +552,16 @@ export class V3StoryStore {
       worlds: [...this.worlds].map(([key, world]) => [key, { ...world }]),
       identities: [...this.identities].map(([key, person]) => [key, { ...person, aliases: [...person.aliases] }]),
       bodies: [...this.bodies].map(([key, body]) => [key, { ...body }]),
-      wardrobes: [...this.wardrobes].map(([key, outfit]) => [key, { ...outfit, state: [...outfit.state] }]),
+      wardrobes: [...this.wardrobes].map(([key, outfit]) => [key, {
+        ...outfit, state: [...outfit.state], ...(outfit.lastClothed && { lastClothed: { ...outfit.lastClothed } }),
+      }]),
       lastScene: { ...this.lastScene },
     };
   }
 
-  private static restore(snap: V3StoryStoreSnapshot) {
+  private static restore(snap: V3StoryStoreSnapshot, floor: number) {
     const store = new V3StoryStore();
+    store.currentFloor = floor;
     store.worlds = new Map(snap.worlds);
     store.identities = new Map(snap.identities);
     store.bodies = new Map(snap.bodies);
@@ -283,15 +571,26 @@ export class V3StoryStore {
   }
 
   clone() {
-    return V3StoryStore.restore(this.toSnapshot());
+    return V3StoryStore.restore(this.toSnapshot(), this.currentFloor);
   }
 
-  static fromSnapshot(snap: V3StoryStoreSnapshot) {
+  static fromSnapshot(snap: V3StoryStoreSnapshot, floor = 0) {
     if (!validSnapshot(snap)) throw new TypeError('无效的 V3 状态快照');
-    return V3StoryStore.restore(snap).clone();
+    const store = V3StoryStore.restore(snap, floor).clone();
+    // 兼容旧楼的未清洗数据，不改写原消息快照。
+    for (const body of store.bodies.values()) {
+      for (const key of LOOK) body[key] = cleanLook(body[key], key);
+    }
+    for (const [key, outfit] of store.wardrobes) {
+      const hadDetails = hasOutfitDetails(outfit);
+      for (const key of SLOTS) outfit[key] = cleanLook(outfit[key], key);
+      outfit.state = outfit.state.flatMap(stableStateTags);
+      if (hadDetails && !hasOutfitDetails(outfit)) store.wardrobes.delete(key);
+    }
+    return store;
   }
 
-  buildStage1Memory(currentWorldHint?: string | Partial<WorldRecord>, targetText = '') {
+  buildStage1Memory(currentWorldHint?: string | Partial<WorldRecord>, targetText = '', currentFloor = this.currentFloor) {
     const hint = (typeof currentWorldHint === 'string' ? currentWorldHint :
       currentWorldHint?.id || currentWorldHint?.name) || this.lastScene.worldId;
     const world = this.worlds.get(hint) ?? [...this.worlds.values()].find(w => w.name === hint);
@@ -306,7 +605,8 @@ export class V3StoryStore {
     const looks: string[] = [];
     let references: ReturnType<typeof referenceBodies> | undefined;
     for (const person of this.identities.values()) {
-      const names = [person.canonical, ...person.aliases].filter(name => name && story.includes(name));
+      const names = [person.canonical, ...person.aliases].filter(name => name && story.includes(name)
+        && (name === person.canonical || findIdentity(this.identities, name) === person));
       const key = person.id + '@' + worldId;
       const local = this.bodies.get(key);
       if (!names.length) {
@@ -320,7 +620,7 @@ export class V3StoryStore {
       const body = local && LOOK.some(k => local[k]) ? local : undefined;
       if (!body) references ??= referenceBodies(this.bodies);
       const ref = !body && references?.get(person.id);
-      const outfit = this.wardrobes.get(key);
+      const outfit = wardrobeAt(this.wardrobes.get(key), currentFloor);
       const label = [person.id, person.canonical, ...names.filter(n => n !== person.canonical)].join(' ');
       const detail = [
         person.gender, body && body.source + ' ' + describe(body, LOOK),
@@ -357,11 +657,9 @@ export class V3StoryStore {
     const identities = new Map(this.identities);
     const reserved = new Set(identityUpdates.map(u => trim(u.id)));
     const remap = new Map<string, string>();
-    const updates = identityUpdates.map(update => {
-      const id = register(identities, update, reserved);
-      if (update.id) remap.set(update.id, id);
-      return { update, id };
-    });
+    const updates = identityUpdates.map(update => ({
+      update, id: register(identities, update, reserved, identityUpdates, remap),
+    }));
     const resolve = (ref: string) => remap.get(ref) ?? findIdentity(identities, ref)?.id ?? ref;
 
     const name = trim(world.name);
@@ -417,7 +715,7 @@ export class V3StoryStore {
       if (plan && timeline && timeline !== plan.event.timeline) continue;
       const persist = plan ? plan.event.timeline === 'present' :
         !update.eventId && !mentions.length && hasPresent && (timeline === 'present' || (!timeline && allPresent));
-      if (persist) register(this.identities, { ...update, id }, reserved);
+      if (persist) writeIdentity(this.identities, id, update);
       if (!update.body || (update.body.timeline && timeline !== update.body.timeline)) continue;
       if (plan) addLook(plan, id, update.body);
       else if (persist) {
@@ -443,6 +741,7 @@ export class V3StoryStore {
       // 单事件临时增量，非现实分支取镜后直接丢弃。
       const bodies = new Map<string, BodyRecord>();
       const outfits = new Map<string, WardrobeRecord>();
+      const eyewearOff = new Set<string>();
       for (const [ref, patch] of Object.entries(event.bodyPatch ?? {})) addLook(plan, resolve(ref), patch);
       for (const [id, patches] of looks) {
         const key = id + '@' + worldId;
@@ -450,7 +749,13 @@ export class V3StoryStore {
       }
       for (const [ref, patch] of Object.entries(event.wardrobePatch ?? {})) {
         const key = resolve(ref) + '@' + worldId;
-        outfits.set(key, mergeWardrobe(outfits.get(key) ?? this.wardrobes.get(key), patch, floor));
+        const old = outfits.get(key) ?? this.wardrobes.get(key);
+        // mergeWardrobe 会丢弃否定词。仅给本事件的镜头保留摘镜信号，不写入跨楼状态。
+        if (!patch.clearState && !patch.clearSlots?.includes('state') && patch.mode !== 'undress_all'
+          && patch.state?.flatMap(visualFragments).some(isAbsentEyewear)) eyewearOff.add(key);
+        const outfit = mergeWardrobe(old, patch, floor);
+        // 缺档表示未知，首次仅有占位的补丁不能被投影成已脱衣。
+        if (old || patch.mode === 'undress_all' || hasOutfitDetails(outfit)) outfits.set(key, outfit);
       }
       for (const index of indices) {
         const shot = shots[index];
@@ -460,7 +765,8 @@ export class V3StoryStore {
           return {
             id, canonical: person?.canonical ?? id, gender: person?.gender ?? 'other',
             body: bodies.get(key) ?? this.bodies.get(key) ?? null,
-            wardrobe: outfits.get(key) ?? this.wardrobes.get(key) ?? null,
+            wardrobe: outfits.get(key) ?? wardrobeAt(this.wardrobes.get(key), floor) ?? null,
+            ...(eyewearOff.has(key) && { eyewearOff: true }),
           };
         });
         shotSnapshots[index] = structuredClone({
@@ -483,6 +789,7 @@ export class V3StoryStore {
       for (const key of SCENE) if (trim(sceneEnd[key])) scene[key] = trim(sceneEnd[key]);
       this.lastScene = scene;
     }
+    this.currentFloor = floor;
     return { worldId: this.lastScene.worldId, shotSnapshots, bodyUpdates, resolveRef: resolve };
   }
 }
@@ -504,7 +811,9 @@ function validSnapshot(s: unknown): s is V3StoryStoreSnapshot {
     validRows(s.identities, (p, id) => p.id === id && fields(p, ['canonical', 'notes']) && strings(p.aliases) &&
       (p.gender === 'girl' || p.gender === 'boy' || p.gender === 'other')) &&
     validRows(s.bodies, b => fields(b, LOOK) && (b.source === 'explicit' || b.source === 'inferred')) &&
-    validRows(s.wardrobes, w => fields(w, SLOTS) && index(w.updatedAt) && strings(w.state));
+    validRows(s.wardrobes, w => fields(w, SLOTS) && index(w.updatedAt) && strings(w.state)
+      && (w.stateUpdatedAt === undefined || index(w.stateUpdatedAt))
+      && (w.lastClothed === undefined || (object(w.lastClothed) && Object.values(w.lastClothed).every(v => typeof v === 'string'))));
 }
 
 type FloorMessage = Pick<STMessage, 'extra' | 'swipe_id'>;
@@ -535,5 +844,5 @@ export function findV3StateBeforeFloor(chat: readonly FloorMessage[], floor: num
 
 export function readV3StoreBeforeFloor(chat: readonly FloorMessage[], floor: number): V3StoryStore {
   const state = findV3StateBeforeFloor(chat, floor);
-  return state ? V3StoryStore.fromSnapshot(state.snapshot) : new V3StoryStore();
+  return state ? V3StoryStore.fromSnapshot(state.snapshot, floor) : new V3StoryStore();
 }

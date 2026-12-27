@@ -352,6 +352,231 @@ function isGroupShot(baseTags: string[]) {
   return girls + boys >= 3;
 }
 
+function contactVerb(word: string) {
+  if (word === 'held') return 'hold';
+  if (/^bit(?:e|es|ing|ten)?$/.test(word)) return 'bite';
+  return word.match(/^(pinch|touch|pull|hold|kiss|press|scratch)(?:s|es|ed|ing)?$/)?.[1]
+    ?? word.match(/^(grab|rub)(?:s|bed|bing)?$/)?.[1]
+    ?? word.match(/^(pat)(?:s|ted|ting)?$/)?.[1]
+    ?? word.match(/^(tickl|squeez|strok)(?:e[sd]?|ing)$/)?.[1];
+}
+
+// 只归一明确的接触动作，保留方向、对象、左右等限定词以及首个原始标签。
+function contactKey(tag: string) {
+  const match = tokenKey(tag).match(/^(source|target)#(.+)$/);
+  if (!match) return;
+  const [, role, action] = match;
+  const words = action.replace(/\b(?:the|his|her|their|another['’]s) /g, '').split(' ');
+  const first = contactVerb(words[0]);
+  const last = contactVerb(words[words.length - 1]);
+  if (words.length < 2 || (!first && !last)) return role + '#' + action;
+  const object = first ? words.slice(1) : words.slice(0, -1);
+  if (first === 'bite' && object[0] === 'on') object.shift();
+  return role + '#' + (first || last) + ' ' + object.join(' ');
+}
+
+function pruneRedundantActions(chars: { tags: string[] }[]) {
+  for (const [i, ch] of chars.entries()) {
+    const seen = new Set<string>();
+    // 两侧的被动词可能先于主动词出现。只在同一方向、同一部位有主动词时去掉倒写的咬痕动作。
+    const bites = new Set(ch.tags.filter(tag => /^(?:source|target)#bit(?:e|es|ing)? /.test(tokenKey(tag))).map(contactKey));
+    ch.tags = ch.tags.filter(tag => {
+      const key = contactKey(tag);
+      if (!key) return true;
+      if (/^(?:source|target)#bitten on /.test(tokenKey(tag))
+        && (bites.has(key) || bites.has(key.replace(/\bforearm$/, 'arm')))) return false;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    const keys = ch.tags.map(tokenKey);
+    const hug = /^source#hug(?: from behind)?$/;
+    if (!keys.some(key => hug.test(key))) continue;
+    const both = keys.some(key => /^(?:source#)?both hands /.test(key));
+    const left = keys.some(key => /^(?:source#)?left hand /.test(key));
+    const right = keys.some(key => /^(?:source#)?right hand /.test(key));
+    const waist = keys.some(key => /^source#arms? around (?:(?:another['’]s|her|his|their|the) )?waist$/.test(key));
+    if (!(both || (left && right) || (waist && (left || right)))) continue;
+    ch.tags = ch.tags.filter(tag => !hug.test(tokenKey(tag)));
+    // 多人帧无法确定被抱的是谁，不能跨角色猜测。
+    if (chars.length === 2) {
+      const partner = chars[1 - i];
+      partner.tags = partner.tags.filter(tag => !/^target#hug(?: from behind)?$/.test(tokenKey(tag)));
+    }
+  }
+}
+
+// 正面 POV 的拍肩配对容易在目标背后补出第二个人。只移除关系标签，保留前景手部动作。
+function prunePovShoulderPairs(chars: { tags: string[] }[]) {
+  const observers = chars.filter(ch => ch.tags.some(tag => tokenKey(tag) === 'head out of frame'));
+  if (!observers.length) return;
+  const removed = new Set<string>();
+  const key = (tag: string) => tokenKey(tag).replace('’', "'");
+  for (const ch of chars) {
+    if (observers.includes(ch)) continue;
+    const tags = ch.tags.map(key);
+    if (!tags.some(t => /\b(?:facing viewer|looking (?:straight |up )?at viewer)\b/.test(t))
+      || tags.some(t => /\b(?:from behind|back turned|looking back)\b/.test(t))) continue;
+    ch.tags = ch.tags.filter(tag => {
+      const target = key(tag);
+      if (!/^target#(?:hand on another's shoulder|shoulder pat)$/.test(target)) return true;
+      removed.add(target);
+      return false;
+    });
+  }
+  for (const target of removed) {
+    // 多人帧可能还有同动作的其他目标。
+    if (chars.some(ch => ch.tags.some(tag => key(tag) === target))) continue;
+    const source = target.replace(/^target#/, 'source#');
+    for (const ch of observers) ch.tags = ch.tags.filter(tag => key(tag) !== source);
+  }
+}
+
+export function isSingleHand(tags: string[], nl = '') {
+  const text = [...tags, nl].map(tokenKey).join(', ');
+  return /\b(?:(?:single|one) (?:male )?hand|(?:right|left) hand|single arm)\b/.test(text)
+    && !/\b(?:both|two) (?:hands?|arms?)\b/.test(text)
+    && !(/\bleft hand\b/.test(text) && /\bright hand\b/.test(text));
+}
+
+const markedObserver = (tags: string[]) =>
+  tags.some(t => /^(?:head out of frame|pov crotch|pov penis|pov hands?|pov arms?)$/.test(tokenKey(t)));
+const isPartialObserverBlock = (tags: string[]) => markedObserver(tags)
+  || tags.some(t => /(?:forearms?|hands?|arms?)\s+reaching|neck visible at lower edge/i.test(t));
+const OUT_OF_FRAME_CUE = /\b(?:out of frame|implied)\b/;
+
+// 画外部位不能作为入镜或手数的证据。保留观察者标记，NL 只取可见分句参与判断，不改原文。
+export function observerCues(tags: string[], nl = '') {
+  const clauses = tokenKey(nl).split(/[,;.!?]|\b(?:but|while)\b|(?<=\b(?:out of frame|implied|visible)) and /);
+  const visibleNl = clauses.filter(clause => !OUT_OF_FRAME_CUE.test(clause));
+  const visible = tags.filter(tag => {
+    const key = tokenKey(tag);
+    return key === 'head out of frame' || !OUT_OF_FRAME_CUE.test(key);
+  });
+  return { tags: visible, nl: visibleNl.join(', '), hidden: visible.length !== tags.length || visibleNl.length !== clauses.length };
+}
+
+// first aid cotton swab、medicine bottle、voice recorder、open textbook、badminton racket、bamboo fishing rod 等按中心名词归并。
+const PROP = /\b(?:thermos(?: cup)?|milk tea cup|(?:(?:crystal|glass|clear) )?(?:cocktail|wine|beer|champagne|drinking|water) (?:glass|cup|flute)|glass (?:of (?:water|wine|liquor|juice|milk)|cup)|cup|mug|spoon|fork|chopsticks|bowl|smartphone|phone|cellphone|key|backpack|handbag|purse|umbrella|knife|bottle|wet wipe|towel|screwdriver|chocolate bar|candy bar|book|notebook|envelope|document folder|(?:paper )?document|folder|paperwork|letter|flower crown|cotton swab|recorder|flashlight|plush (?:cat|toy)|textbook|racket|fishing rod|comb|hairbrush|helmet|ticket|(?:(?:iron|metal|steel) )?pipe|bat|banana|vinyl record(?: sleeve)?|record sleeve|foam (?:kick )?pad|kick pad|dagger|(?:wild )?berries|(?:wireless )?earbuds?)\b/g;
+const propKey = (name: string) => name.replace(/^glass of (\w+)$/, '$1 glass')
+  .replace(/^(?:crystal|glass|clear) /, '').replace(/^(?:cocktail|drinking) (?:glass|cup|flute)$/, 'cup')
+  .replace(/^(wine|beer|champagne|water) (?:cup|flute)$/, '$1 glass')
+  .replace(/^thermos cup$/, 'thermos').replace(/^(?:smart|cell)phone$/, 'phone')
+  .replace(/^paper document$/, 'document').replace(/^document folder$/, 'folder')
+  .replace(/^(?:vinyl )?record sleeve$/, 'vinyl record').replace(/^(?:iron|metal|steel) pipe$/, 'pipe')
+  .replace(/^foam (?:kick )?pad$/, 'kick pad').replace(/^(?:wireless )?earbuds?$/, 'earbud').replace(/^wild berries$/, 'berries');
+const PROP_ACTION = /^(?:source|target)#|\b(?:holding|passing|handing|pushing|catching|giving|receiving|carrying|grabbing|gripping|wielding|offering|throwing|flinging|tossing)\b/;
+const PROP_CONTEXT = /\b(?:inside|on|in|at|under|beside|behind|near|with|from|of|background|scattered|floor|ground|carrying|wearing|opening|reaching|grabbing|pouring)\b/;
+const HOLDING_BAG = /\bholding (?:(?:a|the|her|his) )?(?:handbag|purse|bag)\b/;
+const BAG_STRAP = /\b(?:handbag|purse|bag) strap\b/;
+
+function pruneRepeatedProps(base: string[], chars: { tags: string[] }[]) {
+  const mentioned = new Set<string>();
+  const handled = new Set<string>();
+  for (const ch of chars) {
+    if (ch.tags.map(tokenKey).some(key => HOLDING_BAG.test(key) && !BAG_STRAP.test(key))) {
+      ch.tags = ch.tags.filter(tag => !BAG_STRAP.test(tokenKey(tag)));
+    }
+    // 同一个角色反复描述物件仍只计一次。动作必须和对应物件在同一标签中。
+    const local = new Set<string>();
+    for (const tag of ch.tags) {
+      const key = tokenKey(tag);
+      for (const name of key.match(PROP) ?? []) {
+        const prop = propKey(name);
+        if (mentioned.has(prop) || PROP_ACTION.test(key)) handled.add(prop);
+        local.add(prop);
+      }
+    }
+    for (const prop of local) mentioned.add(prop);
+  }
+  if (!handled.size) return base;
+  return base.filter(tag => {
+    const key = tokenKey(tag);
+    if (key.split(' ').length > 4 || PROP_ACTION.test(key)) return true;
+    const names = key.match(PROP);
+    if (names?.length !== 1 || !key.endsWith(names[0])) return true;
+    // glass of water 中的 of 是道具名的一部分，只有外围介词才表示环境。
+    return PROP_CONTEXT.test(key.slice(0, -names[0].length)) || !handled.has(propKey(names[0]));
+  });
+}
+
+const DISPLACED_UNDERWEAR = /\b(?:panties (?:pulled down|down|around|aside|to the side|on one leg)|underwear (?:pulled down|aside))\b/;
+const REMOVING_UNDERWEAR = /\b(?:pulling down|taking off|removing|slipping off|lowering) (?:[\w-]+ ){0,2}(?:panties|underwear|thong|briefs)\b/;
+const INTACT_UNDERWEAR = /^(?!.*\b(?:no|without)\b)(?:[\w-]+ ){0,3}(?:panties|briefs|thong|lingerie bottoms?)$/;
+const LOWER_CONTACT = /^(?:vaginal(?: penetration)?|missionary|doggystyle|cowgirl position|mating press|sex from behind|reverse cowgirl|suspended congress|(?:source|target)#(?:sex|vaginal)|mutual#sex)$/;
+const CLOTHED_CONTACT = /\b(?:clothed sex|dry humping|through clothes|over clothes|grinding|frottage|thighjob|intercrural)\b/;
+const STRADDLING = /\b(?:cowgirl position|straddling|sitting on lap|on top)\b/;
+const BARE_HAND_ON_CHEST = /^(?:(?:one|both|left|right) )?hands? (?:(?:pressed|pressing|bracing|resting)(?: weakly)? )?(?:on|against) chest$/;
+const PASSIVE_CONTACT = /\b(?:shirt hem|edge of shirt grabbed|hem grabbed|collar grabbed)\b/;
+const OBSERVER_ACTION = /\b(?:hands?|arms?|forearms?|fingers?|thumbs?|palms?|fists?|wrists?|holding|grabbing|gripping|touching|reaching|stroking|patting|pulling|pushing|lifting)\b/;
+const REAR_CONTACT = /^(?:grabbing another['’]s ass|(?:hands on|holding|squeezing) another['’]s buttocks)$/;
+
+const isMaleTag = (tag: string) => /^(?:boy|old man|mature male|man)$/.test(tokenKey(tag));
+
+export function bothEyesCovered(tag: string): boolean {
+  const key = tokenKey(tag).replace(/-/g, ' ');
+  return !/\b(?:eyepatch|eye patch|one eye|single eye|left eye|right eye)\b/.test(key)
+    && /\b(?:blindfolded|blindfold|eyes covered|eyes bandaged|(?:gauze|bandage[ds]?|cloth|ribbon|strip|wrap) (?:(?:wrapped|tied|bound) )?over (?:both )?eyes)\b/.test(key);
+}
+
+const SPLIT_PANEL = /\b(?:cutaway|split[- ]?(?:screen|view|panels?)|comic panels?|multiple views?)\b/;
+const CAMERA_ANGLE = /^(?:pov|from (?:slightly )?(?:side|above|below|behind|front)|(?:high|low|dutch) angle|straight[- ]on|profile|(?:front|rear|back|three[- ]quarter(?: side| front| rear)?) view|over[- ]the[- ]shoulder|eye[- ]level)$/;
+
+const CHEST_OBSTRUCTIONS = [
+  /\b(?:covered nipples|pasties|covering (?:own |her )?(?:breasts?|chest|nipples))\b/,
+  /\b(?:arms?|hands?) (?:across|over|covering|shielding|hiding) (?:own |her )?(?:breasts?|chest)\b/,
+  /\bhands? on own (?:breasts?|chest)\b/,
+  /\b(?:holding|clutching|hugging|pressing|pulling|wrapping|clinging) .{0,36} (?:to|up to|over|against|across) (?:her |own )?(?:breasts?|chest|body)\b/,
+  /\b(?:wrapped|covered) (?:in|by|with) (?:(?:a|the) )?(?:[\w-]+ ){0,2}(?:blanket|duvet|sheet|bedsheet|towel|bath towel|quilt)\b/,
+  /\b(?:holding|clutching) (?:(?:a|the) )?(?:[\w-]+ ){0,2}(?:blanket|duvet|(?:bath )?towel)\b(?! (?:over|on|around) (?:her |own )?(?:shoulders?|head|waist)\b)/,
+  /\b(?:cloth|clothes|clothing|shirt|towel|blanket|sheet|bedsheet|pillow|garment|hoodie|jacket) (?:over|covering|hiding) (?:her |own )?(?:breasts?|chest)\b/,
+  /\b(?:(?:chest|breasts?) covered|under (?:a |the )?blanket|covered by (?:a |the )?blanket|from behind|lying on stomach|back turned)\b/,
+];
+
+function obstructsChest(value: string) {
+  const text = tokenKey(value).replace(/-/g, ' ');
+  return CHEST_OBSTRUCTIONS.some(re => re.test(text));
+}
+
+// 手持织物只禁止自动补词。明确包住身体或遮到胸口时才改写裸身标签。
+const BLANKET_CHEST_COVER = /\b(?:wrapped (?:in|with|by) (?:[\w-]+ ){0,3}(?:blanket|duvet|towel)|(?:blanket|duvet|towel) (?:[\w-]+ ){0,3}(?:to|over|against|across|covering|hiding|around) (?:her |own |the )?(?:breasts?|chest|body)|(?:breasts?|chest|body) covered (?:in|by|with) (?:[\w-]+ ){0,3}(?:blanket|duvet|towel))\b/;
+const ACTIVE_EXPOSURE = /\b(?:sex|vaginal|anal|pussy|crotch|missionary|cowgirl|doggystyle|fellatio|cunnilingus|spread legs|breasts? out|exposed breasts?|nipple slip)\b/;
+const CHEST_INNER = /\b(?:bra|bralette|bustier|bikini top|swimsuit)\b/;
+const DISPLACED_TOP = /\b(?:(?:bra|bralette|bustier|bikini top|swimsuit) (?:pulled|pushed|lifted|down|aside|off|removed|unfastened)|(?:unfastened|open|no|without) (?:bra|bralette|bustier|bikini top|swimsuit))\b/;
+const CHEST_EXPOSED = /\b(?:breasts? out|exposed breasts?|nipple slip|areola|nipples|open (?:shirt|blouse|jacket) showing bare)\b/;
+
+function hasIntactChestGarment(text: string) {
+  if (CHEST_EXPOSED.test(text) || DISPLACED_TOP.test(text)) return false;
+  // 上衣敞开、掀起或错误的 topless 标签不代表内层也移开了。
+  if (CHEST_INNER.test(text)) return true;
+  return /\b(?:camisole|tank top|blouse|shirt|sweater|hoodie|t-?shirt)\b/.test(text)
+    && !/\b(?:topless|shirt lifted|blouse lifted|pulled up (?:shirt|blouse|top))\b/.test(text);
+}
+
+function reconcileChestTags(tags: string[], nl: string, base: string[], activeExposure: boolean) {
+  const text = [...tags, nl].map(tokenKey).join(', ');
+  const bare = (t: string) => /^(?:nude|topless)$/.test(tokenKey(t));
+  const covered = BLANKET_CHEST_COVER.test(text.replace(/-/g, ' '));
+  if (covered && !activeExposure) {
+    const shoulders = tags.some(t => tokenKey(t) === 'bare shoulders');
+    tags = tags.flatMap(tag => {
+      const key = tokenKey(tag);
+      if (key === 'nipples' || (shoulders && key === 'nude')) return [];
+      return [key === 'nude' ? 'bare shoulders' : tag];
+    });
+  }
+  if (hasIntactChestGarment(text)) {
+    return CHEST_INNER.test(text) ? tags.filter(t => !bare(t)) : tags;
+  }
+  // F10_4 只给正面、无遮胸的角色自动补词。
+  if (!covered && tags.some(bare) && !tags.some(t => tokenKey(t) === 'nipples')
+    && !base.some(t => /^(?:from behind|back|pussy focus|crotch focus)$/i.test(t))
+    && !tags.some(obstructsChest) && !obstructsChest(nl)) {
+    return [...tags, 'nipples'];
+  }
+  return tags;
+}
+
 export function lintAndFixFrame(
   rawBaseTag: string,
   rawBaseNl: string,
@@ -369,12 +594,15 @@ export function lintAndFixFrame(
     }
     return inCombat ? value : value.replace(bloodOnBed, 'tiny faint red spot');
   };
-  const splitTags = (s: string) => s.split(',').map(t => cleanVisualText(t.trim())).filter(Boolean);
+  const splitTags = (s: string) => s.split(',').map(t =>
+    cleanVisualText(t.trim()).replace(/^(source|target)#hairpat$/i, '$1#headpat')).filter(Boolean);
   const dedup = (arr: string[]) => {
     const seen = new Set<string>();
     const out: string[] = [];
     for (const item of arr) {
-      const key = item.toLowerCase();
+      const normalized = tokenKey(item);
+      const key = /^(?:ear blush|bare shoulders|puffy eyes|teary eyes|flushed eye corners)$/.test(normalized)
+        ? normalized : item.toLowerCase();
       if (!seen.has(key)) {
         seen.add(key);
         out.push(item);
@@ -383,39 +611,83 @@ export function lintAndFixFrame(
     return out;
   };
 
-  let baseTags = splitTags(rawBaseTag).flatMap(t => {
+  const base = splitTags(rawBaseTag);
+  let baseTags = base.flatMap(t => {
+    if (SPLIT_PANEL.test(tokenKey(t))) return [];
     if (/^side view$/i.test(t)) return ['from side'];
     // 防 NAI 4.5 画风退化成平涂简笔画：空洞的 soft ambient indoor lighting 升级为有明暗层次的室内光
     if (/^soft ambient indoor lighting$/i.test(t)) return ['warm indoor lighting', 'soft shadows', 'detailed background'];
     return [t];
   });
+  if (base.some(t => /\bcutaway\b/.test(tokenKey(t))) && !baseTags.some(t => CAMERA_ANGLE.test(tokenKey(t)))) {
+    baseTags.push('from side');
+  }
   let baseNl = cleanVisualText(rawBaseNl)
     // NAI 4.5/V5 中整句包裹双引号会被解析为「画面内要画出来的文字」，普通叙事句严禁整句套引号！
     .replace(/^["“]([^"”]+)["”]$/g, '$1')
+    .replace(/\b(?:a\s+)?(?:side\s+)?cutaway\s+(?:view|composition|shot)\s+splits?\s+(?:the\s+)?([^:.,]+)/gi,
+      'A continuous low side view across $1')
+    .replace(/\b(?:(?:side\s+)?cutaway\s+(?:view|composition|shot)|split[- ]?screen)\b/gi, 'continuous side view')
     .trim();
   let size: Orientation = rawSize;
 
-  const chars = rawCharacters.map(ch => ({
-    ...ch,
-    nl: cleanVisualText(ch.nl),
-    tags: splitTags(ch.tag).map(t => {
+  const chars = rawCharacters.map(ch => {
+    const nl = cleanVisualText(ch.nl);
+    const tags = splitTags(ch.tag).map(t => {
       if (/^1girl$/i.test(t)) return 'girl';
       if (/^1boy$/i.test(t)) return 'boy';
+      const key = tokenKey(t);
+      if (/^(?:(?:bright|deep|flushed|very) )?red ears$/.test(key)) {
+        return t.replace(/(?:\w+[\s_]+)?red[\s_]+ears/i, 'ear blush');
+      }
+      // 只改眼眶泛红的描述，独立的 red eyes 仍是瞳色。
+      if (/^(?:red puffy|puffy red) eyes$/.test(key)) return t.replace(/[\w\s]+eyes/i, 'puffy eyes');
+      if (/^(?:(?:teary|wet) red(?:dened)?|red(?:dened)? (?:teary|wet)) eyes$/.test(key)) {
+        return t.replace(/[\w\s]+eyes/i, 'teary eyes');
+      }
+      if (/^(?:reddened|(?:slightly|faintly|mildly|lightly) red(?:dened)?) eyes$/.test(key)) {
+        return t.replace(/[\w\s]+eyes/i, 'flushed eye corners');
+      }
       return t;
-    }),
-  }));
+    });
+    const observer = isPartialObserverBlock(tags) ? observerCues(tags, nl) : undefined;
+    return { ...ch, nl, tags: observer?.tags ?? tags, observer };
+  });
+
+  // 多女单男时 double 指协作。只有实际改写过动作才补负约束。
+  if (baseTags.some(t => /^[2-9]\d*girls$/i.test(t)) && baseTags.some(t => /^1boy$/i.test(t))
+    && !baseTags.some(t => /^(?:[2-9]|[1-9]\d+|multiple )boys$/.test(tokenKey(t)))) {
+    let rewritten = false;
+    const cooperative = (tag: string) => {
+      if (!/^(?:(?:source|target|mutual)#)?double (?:oral|fellatio|blowjob)$/.test(tokenKey(tag))) return tag;
+      rewritten = true;
+      return tag.replace(/double[\s_]+(?:oral|fellatio|blowjob)/i, 'cooperative fellatio');
+    };
+    baseTags = baseTags.map(cooperative);
+    for (const ch of chars) ch.tags = ch.tags.map(cooperative);
+    if (rewritten && !baseTags.some(t => /^-1::(?:multiple|2) ?penises::$/i.test(t))) baseTags.push('-1::multiple penises::');
+  }
+
+  // 在动作配对和道具去重之前判定整帧语境。通话时遮住的是手机底部，保留真实演出和采访设备。
+  const context = [baseNl, ...baseTags, ...chars.flatMap(ch => ch.tags)].join(', ').replace(/_/g, ' ');
+  const frameText = [context, ...chars.map(ch => ch.nl ?? '')].map(tokenKey).join(', ');
+  const activeExposure = ACTIVE_EXPOSURE.test(frameText);
+  const microphone = /\bmicrophone\b/i;
+  if (microphone.test(context) && /\b(?:smartphone|cellphone|phone|mobile phone)\b/i.test(context)
+    && !/\b(?:singing|singer|karaoke|ktv|stage|concert|interview|podcast|studio|broadcast|announcer)\b/i.test(context)) {
+    const keep = (tag: string) => !microphone.test(tokenKey(tag));
+    baseTags = baseTags.filter(keep);
+    for (const ch of chars) {
+      ch.tags = ch.tags.map(tag => keep(tag) ? tag : tag.replace(/_/g, ' ')
+        .replace(/\b(?:hand\s+)?covering\s+(?:the\s+)?microphone\b/gi, 'hand covering phone bottom')).filter(keep);
+    }
+  }
 
   if (chars.length >= 3 || isGroupShot(baseTags)) {
     const keep = (t: string) => !/^(?:foreground (?:blur|blurred|blurry|out of focus)|(?:blurred|blurry|out of focus) foreground)$/.test(tokenKey(t));
     baseTags = baseTags.filter(keep);
     for (const ch of chars) ch.tags = ch.tags.filter(keep);
   }
-
-  const isPartialObserverBlock = (tags: string[]) =>
-    tags.some(t =>
-      /^(head out of frame|pov crotch|pov penis|pov hands|pov hand)$/i.test(t)
-      || /(?:forearms?|hands?|arms?)\s+reaching|neck visible at lower edge/i.test(t),
-    );
 
   const hasMulti = (baseTags.some(t => /^([2-9]\d*(?:girls|boys)|1boy|[2-9]\d*boys)$/i.test(t))
     && baseTags.some(t => /^([1-9]\d*girls?)$/i.test(t)))
@@ -470,7 +742,7 @@ export function lintAndFixFrame(
         .replace(/\bFirst-person\s+close-up\b/gi, 'Three-quarter close-up');
     }
     for (const ch of chars) {
-      if (ch.tags.some(t => /^boy$/i.test(t)) && isPartialObserverBlock(ch.tags)) {
+      if (ch.tags.some(isMaleTag) && isPartialObserverBlock(ch.tags)) {
         ch.tags = ch.tags.filter(t => !/^(?:head out of frame|pov hands|pov hand)$/i.test(t));
         if (!ch.tags.some(t => /^(?:profile|three-quarter view)$/i.test(t))) {
           ch.tags.push('profile');
@@ -481,7 +753,7 @@ export function lintAndFixFrame(
 
   const fullCharCount = chars.filter(ch => !isPartialObserverBlock(ch.tags)).length;
   const hasMaleHeadVisible = chars.some(ch => {
-    const isMale = ch.tags.some(t => /^boy$/i.test(t));
+    const isMale = ch.tags.some(isMaleTag);
     return isMale && ch.tags.some(t => /^(back of head|profile)$/i.test(t));
   });
   const observerOnScreen =
@@ -504,22 +776,54 @@ export function lintAndFixFrame(
 
   // 3. 保留 POV 时移除冲突外部视角词,并清理局部男块的全身/头部泄漏词
   const stillPov = baseTags.some(t => /^pov$/i.test(t));
+  const singleHandObservers = new Set<typeof chars[number]>();
+  const maleObservers = chars.filter(ch => ch.tags.some(isMaleTag) && isPartialObserverBlock(ch.tags));
+  // 画外描述和被对方抓住衣角都不能证明观察者伸手。另一角色的动作不参与判断。
+  const passiveOnly = maleObservers.length > 0 && maleObservers.every(ch => {
+    const text = [...ch.tags, ch.observer?.nl ?? ch.nl ?? ''].map(tokenKey).join(', ');
+    if (OBSERVER_ACTION.test(text)) return false;
+    return ch.observer?.hidden || (stillPov && PASSIVE_CONTACT.test(text) && !/\b(?:penis|crotch)\b/.test(text));
+  });
   if (stillPov) {
     const conflictExtRe = /^(three-quarter(?: side| front)? view|from side|over-the-shoulder)$/i;
     baseTags = baseTags.filter(t => !conflictExtRe.test(t));
     const footFocus = baseTags.some(t => tokenKey(t) === 'foot focus') && !baseTags.some(t => tokenKey(t) === 'pov crotch');
     const shot = footFocus ? 'medium shot' : 'cowboy shot';
     baseTags = baseTags.map(t => tokenKey(t) === 'full body' ? shot : t);
+    // 在自动配对前判断手数。有明确的观察者时，对方伸手不算观察者的动作。
+    const marked = chars.filter(ch => markedObserver(ch.tags));
+    const observers = marked.length ? marked : chars.filter(ch => isPartialObserverBlock(ch.tags));
+    for (const ch of observers) if (isSingleHand(ch.tags, ch.observer?.nl ?? ch.nl)) singleHandObservers.add(ch);
+
+    // 正面 POV 骑乘时以后腰两侧为锚点，背面构图和完整角色保留原动作。
+    const cowgirl = (tag: string) => tokenKey(tag) === 'cowgirl position';
+    const rearView = /\b(?:reverse cowgirl|from behind|back turned|facing away)\b/;
+    if ((baseTags.some(cowgirl) || chars.some(ch => ch.tags.some(cowgirl)))
+      && !rearView.test(tokenKey(context)) && !chars.some(ch => rearView.test(tokenKey(ch.nl ?? '')))) {
+      for (const ch of maleObservers) {
+        ch.tags = dedup(ch.tags.map(tag => REAR_CONTACT.test(tokenKey(tag)) ? "hands on another's hips" : tag));
+      }
+    }
   }
 
+  if (singleHandObservers.size || passiveOnly) baseTags = baseTags.filter(tag => tokenKey(tag) !== 'pov hands');
+
   // 4. 单女/无男主块时严禁出现 pov crotch / pov penis
-  const hasMaleBlock = chars.some(ch => ch.tags.some(t => /^boy$/i.test(t)));
+  const hasMaleBlock = chars.some(ch => ch.tags.some(isMaleTag));
   if (!hasMaleBlock || baseTags.some(t => /^solo$/i.test(t))) {
     baseTags = baseTags.filter(t => !/^(pov crotch|pov penis)$/i.test(t));
   }
 
   // 5. 1M1F NSFW 自动补 hetero
   const hasFemaleBlock = chars.some(ch => ch.tags.some(t => /^girl$/i.test(t)));
+  // 只补跨坐者手部动作缺失的归属，明确的自触、遮挡和已有归属均不匹配。
+  if (chars.length >= 2 && hasFemaleBlock && hasMaleBlock && !base.some(t => tokenKey(t) === 'solo')) {
+    const onTop = baseTags.some(t => STRADDLING.test(tokenKey(t)));
+    for (const ch of chars) {
+      if (!ch.tags.some(t => /^girl$/i.test(t)) || (!onTop && !ch.tags.some(t => STRADDLING.test(tokenKey(t))))) continue;
+      ch.tags = ch.tags.map(t => BARE_HAND_ON_CHEST.test(tokenKey(t)) ? t.replace(/chest/i, "another's chest") : t);
+    }
+  }
   const nsfwAnchorRe = /^(sex|vaginal|anal|missionary|doggystyle|cowgirl position|fellatio|handjob|footjob|paizuri|cunnilingus|foot licking|breast sucking|breast grab|squirting|thighjob|fingering)$/i;
   const isNsfwScene = baseTags.some(t => nsfwAnchorRe.test(t))
     || chars.some(ch => ch.tags.some(t => /^(?:source|target)#(?:sex|vaginal|anal|fellatio|handjob|footjob|paizuri|cunnilingus|foot licking|breast sucking|breast grab|thighjob)$/i.test(t)));
@@ -556,6 +860,10 @@ export function lintAndFixFrame(
     syncPair(a, b);
     syncPair(b, a);
   }
+  // 配对完成后再去重，否则另一方的孤立标签会把已删动作补回来。
+  pruneRedundantActions(chars);
+  if (stillPov) prunePovShoulderPairs(chars);
+  baseTags = pruneRepeatedProps(baseTags, chars);
 
   // 7. 高危几何兜底(基于 159 张 NAI V4.5 社区高赞作品 + 实图验证):
   //    (a) piggyback 冠军配方：portrait + cowboy shot + three-quarter view + piggyback, carrying, -1::full body::
@@ -579,7 +887,7 @@ export function lintAndFixFrame(
     const verbosePiggyHandRe = /^(?:arms behind back|hands cupping another's buttocks|hands under another's thighs|cradling another's knees from underneath|carrying another on back|carrying another piggyback|riding on another's back)$/i;
     for (const ch of chars) {
       ch.tags = ch.tags.filter(t => !verbosePiggyHandRe.test(t));
-      if (ch.tags.some(t => /^boy$/i.test(t))) {
+      if (ch.tags.some(isMaleTag)) {
         if (!ch.tags.some(t => /^source#piggyback$/i.test(t))) ch.tags.push('source#piggyback');
       } else if (ch.tags.some(t => /^girl$/i.test(t))) {
         ch.tags = ch.tags.filter(t => !/^piggyback$/i.test(t));
@@ -604,7 +912,7 @@ export function lintAndFixFrame(
     baseTags = baseTags.filter(t => !/^(?:from above|from front|high angle)$/i.test(t));
     if (!baseTags.some(t => /^from side$/i.test(t))) baseTags.push('from side');
     for (const ch of chars) {
-      if (ch.tags.some(t => /^boy$/i.test(t))) {
+      if (ch.tags.some(isMaleTag)) {
         ch.tags = ch.tags.filter(t => !/^(?:tongue out|back of head)$/i.test(t));
       }
     }
@@ -625,22 +933,30 @@ export function lintAndFixFrame(
     || chars.some(ch => ch.tags.some(t => /^(?:source|target)#foot licking$/i.test(t)));
   if (isFootLicking && !stillPov) {
     size = 'landscape';
+    const setting = tokenKey([...baseTags, baseNl].join(', '));
+    const offBed = /\b(?:bathtub|bathroom|shower|tub|sofa|couch|chair|bench|car|floor|outdoors)\b/.test(setting)
+      && !/\b(?:bed|bedroom|bedsheets|pillow)\b/.test(setting);
+    const target = /^target#foot licking$/i;
+    const hasTarget = chars.some(ch => ch.tags.some(t => target.test(t)));
     // 单帧单重几何：foot licking 严禁与 sex/vaginal 叠放（NAI 4.5 会导致肢体扭曲与多余器官）
     baseTags = baseTags.filter(t => !/^(sex|vaginal|missionary|doggystyle)$/i.test(t));
     for (const ch of chars) {
+      // 有明确配对时不向旁观者补动作。保留目标的双腿姿态，避免先删掉 both legs raised 再误套模板。
+      const isTarget = ch.tags.some(t => hasTarget ? target.test(t) : /^girl$/i.test(t));
       ch.tags = ch.tags
-        .filter(t => !/^(legs on another's shoulders|legs up|both legs raised|sex|vaginal|(?:source|target)#(?:sex|vaginal))$/i.test(t))
+        .filter(t => !/^(legs on another's shoulders|sex|vaginal|(?:source|target)#(?:sex|vaginal))$/i.test(t)
+          && (isTarget || !/^(legs up|both legs raised)$/i.test(t)))
         .map(t => (/^sucking toes$/i.test(t) ? 'licking another\'s toes' : t));
-      // 锁定单腿连续伸出 + 另一条腿平放床上，杜绝双腿凌空纠缠产生“凭空多出一只断脚”
       // 注意 2girls 百合舔脚场景（F22#5）：绝不给跪着舔脚的主动方（source#foot licking / kneeling）塞伸腿词，并主动清掉已误带的伸腿词！
       const isFootLicker = ch.tags.some(t => /^(?:source#foot licking|kneeling|licking another's toes)$/i.test(t));
       if (isFootLicker) {
         ch.tags = ch.tags.filter(t => !/^(?:one leg extended forward|other leg flat on bed)$/i.test(t));
-      } else if (ch.tags.some(t => /^girl$/i.test(t))) {
-        if (!ch.tags.some(t => /one leg extended|one leg raised/i.test(t))) {
+      } else if (isTarget) {
+        if (ch.tags.some(t => /\b(?:legs (?:pressed together|together|lifted|up)|both legs|kneeling|standing)\b/.test(tokenKey(t)))) continue;
+        if (!ch.tags.some(t => /\b(?:(?:one|left|right) )?leg (?:extended|raised|lifted)\b/.test(tokenKey(t)))) {
           ch.tags.push('one leg extended forward');
         }
-        if (!ch.tags.some(t => /other leg flat/i.test(t))) {
+        if (!offBed && !ch.tags.some(t => /other leg flat/i.test(t))) {
           ch.tags.push('other leg flat on bed');
         }
       }
@@ -665,7 +981,7 @@ export function lintAndFixFrame(
   if (isStandingFromBehindSide) {
     for (const ch of chars) {
       if (
-        ch.tags.some(t => /^boy$/i.test(t))
+        ch.tags.some(isMaleTag)
         && ch.tags.some(t => /^profile$/i.test(t))
         && ch.tags.some(t => /^standing behind another$/i.test(t))
       ) {
@@ -685,7 +1001,7 @@ export function lintAndFixFrame(
     if (hasBreastGrabTarget) {
       ch.tags = ch.tags.filter(t => !/^target#grabbing another's breasts?$/i.test(t));
     }
-    const isBehindGropeMale = ch.tags.some(t => /^boy$/i.test(t))
+    const isBehindGropeMale = ch.tags.some(isMaleTag)
       && ch.tags.some(t => /^(?:standing behind another|behind another)$/i.test(t))
       && ch.tags.some(t => /^(?:source#breast grab|hands on another's breasts?|hands on another's chest)$/i.test(t));
     if (isBehindGropeMale) {
@@ -693,7 +1009,7 @@ export function lintAndFixFrame(
     }
     if (
       isPovCowgirl
-      && ch.tags.some(t => /^boy$/i.test(t))
+      && ch.tags.some(isMaleTag)
       && ch.tags.some(t => /^hands on another's breasts?$/i.test(t))
     ) {
       ch.tags = ch.tags.filter(t => !/^pov hands$/i.test(t));
@@ -718,7 +1034,7 @@ export function lintAndFixFrame(
       if (ch.tags.some(t => /^girl$/i.test(t))) {
         ch.tags = ch.tags.map(t => (/^twintails$/i.test(t) ? 'high twintails' : t));
       }
-      if (ch.tags.some(t => /^boy$/i.test(t))
+      if (ch.tags.some(isMaleTag)
         && ch.tags.some(t => /right (?:arm|hand) reaching/i.test(t))
         && !ch.tags.some(t => /left (?:arm|hand)/i.test(t))) {
         ch.tags = ch.tags.flatMap(t => {
@@ -734,13 +1050,17 @@ export function lintAndFixFrame(
   const isUpperBody = baseTags.some(t => /^upper body$/i.test(t));
   const isCowboy = baseTags.some(t => /^cowboy shot$/i.test(t));
   const isMediumShot = baseTags.some(t => /^medium shot$/i.test(t));
-  const isFellatio = baseTags.some(t => /^fellatio$/i.test(t));
+  const isFellatio = baseTags.some(t => /^(?:fellatio|oral|licking penis|imminent oral)$/.test(tokenKey(t)))
+    || chars.some(ch => ch.tags.some(t => /^(?:(?:source|target)#)?(?:fellatio|oral|performing oral|licking penis|imminent oral)$/.test(tokenKey(t))));
+  const isHighAnglePovOral = stillPov && isFellatio && baseTags.some(t => /^(?:from above|high angle|pov crotch)$/i.test(t));
+  const directContact = !CLOTHED_CONTACT.test(frameText)
+    && (baseTags.some(t => LOWER_CONTACT.test(tokenKey(t))) || chars.some(ch => ch.tags.some(t => LOWER_CONTACT.test(tokenKey(t)))));
   const hasLowerFocus = baseTags.some(t => /^(foot focus|lower body|full body|pov crotch|pussy focus|crotch focus)$/i.test(t));
 
   const lowerBodyActRe = /^(missionary|doggystyle|sex|vaginal|anal|(?:source|target)#(?:sex|vaginal|anal))$/i;
   const offFrameFootRe = /^(curled toes|barefoot|no shoes|toes)$/i;
   const offFrameShoeRe = /(?:ankle strap heels|high heels|low heels|heels|loafers|sneakers|running shoes?|shoes|boots)$/i;
-  const gazeRe = /^looking\s+(?:at|away|down|up|back|to the side|over shoulder)/i;
+  const gazeRe = /^looking (?:at|away|down|up|back|to|over|left|right|forward|past|towards?)\b/;
   const povMaleLeakRe = /^(standing|sitting|sitting on bed|sitting on bathtub edge|sitting on chair|short\s+\w+\s+hair|layered hair|forehead|profile|back of head)$/i;
 
   if (isUpperBody && !hasLowerFocus && !isFellatio) {
@@ -748,24 +1068,41 @@ export function lintAndFixFrame(
   }
 
   const closed = (t: string) => /^(?:closed eyes|eyes closed|eyes shut|shut eyes|eyes tightly closed|tightly closed eyes)$/.test(tokenKey(t));
-  const soloClosed = !hasMulti && chars.length <= 1 && baseTags.some(closed);
-  if (soloClosed || (!hasMulti && chars.length === 1 && chars[0].tags.some(closed))) {
-    baseTags = baseTags.filter(t => !isColorTrait(tokenKey(t), 'eyes'));
+  const keepWithoutIris = (t: string) => {
+    const key = tokenKey(t);
+    return !isColorTrait(key, 'eyes') && key !== 'dark eyes' && !gazeRe.test(key);
+  };
+  const solo = !hasMulti && chars.length <= 1;
+  const soloClosed = solo && baseTags.some(closed);
+  const soloCovered = solo && baseTags.some(bothEyesCovered);
+  if (solo && (soloClosed || soloCovered || chars[0]?.tags.some(t => closed(t) || bothEyesCovered(t)))) {
+    baseTags = baseTags.filter(keepWithoutIris);
   }
   const fixedChars: ImageCharacterPrompt[] = chars.map(ch => {
     let cTags = ch.tags.map(t => (/^(messy hands|oily hands)$/i.test(t) ? 'hands raised' : t));
-    const isMale = cTags.some(t => /^boy$/i.test(t));
+    const isMale = cTags.some(isMaleTag);
+    if (cTags.some(t => /^(?:old man|mature male)$/.test(tokenKey(t)))) {
+      cTags = cTags.filter(t => tokenKey(t) !== 'boy');
+    }
+    if (cTags.some(t => DISPLACED_UNDERWEAR.test(tokenKey(t)))) {
+      cTags = cTags.filter(t => !/^(?:exposed )?panties$/.test(tokenKey(t)));
+    } else if (directContact && cTags.some(t => /^girl$/i.test(t)) && !DISPLACED_UNDERWEAR.test(tokenKey(ch.nl ?? ''))
+      && ![...cTags, ch.nl ?? ''].some(t => REMOVING_UNDERWEAR.test(tokenKey(t)))) {
+      cTags = cTags.filter(t => !INTACT_UNDERWEAR.test(tokenKey(t)));
+    }
     const hasClosedEyes = soloClosed || cTags.some(closed);
-    if (hasClosedEyes) {
-      cTags = cTags.filter(t => !isColorTrait(tokenKey(t), 'eyes') && !gazeRe.test(tokenKey(t)) && !/^ahegao$/i.test(t));
+    if (hasClosedEyes || soloCovered || cTags.some(bothEyesCovered)) {
+      cTags = cTags.filter(t => keepWithoutIris(t) && !(hasClosedEyes && /^ahegao$/i.test(t)));
     }
     if (stillPov && isMale && isPartialObserverBlock(cTags)) {
       cTags = cTags.filter(t => !povMaleLeakRe.test(t));
-      if (!cTags.some(t => /^head out of frame$/i.test(t))) {
-        const boyIdx = cTags.findIndex(t => /^boy$/i.test(t));
-        cTags.splice(boyIdx >= 0 ? boyIdx + 1 : 0, 0, 'head out of frame');
+      if (!cTags.some(t => tokenKey(t) === 'head out of frame')) {
+        const maleIdx = cTags.findIndex(isMaleTag);
+        cTags.splice(maleIdx >= 0 ? maleIdx + 1 : 0, 0, 'head out of frame');
       }
     }
+    // 保留观察者标记到补完 head out of frame，避免再次清洗时丢失 POV。
+    if (singleHandObservers.has(ch)) cTags = cTags.filter(tag => tokenKey(tag) !== 'pov hands');
     // 非 POV 外部视角下，全身/半身入镜角色严禁混入 POV 画外伸手词（防画面底角凭空长出多余鬼手）
     if (!stillPov) {
       cTags = cTags.filter(t => !/^(?:both hands|single (?:left|right) hand|(?:left|right) (?:hand|arm)|forearms?)\s+reaching from (?:bottom|lower)/i.test(t));
@@ -789,21 +1126,11 @@ export function lintAndFixFrame(
       cTags = cTags.filter(t => !/^(?:spread legs|m legs|legs spread)$/i.test(t));
     }
     // POV 俯拍口交防头顶长“悬浮黑屁股”（F5_1 实图验证）：俯拍跪姿口交时画外裤子/长裙词会被模型硬塞进女角脑后上方
-    const isHighAnglePovOral = stillPov
-      && baseTags.some(t => /^(?:from above|high angle|pov crotch)$/i.test(t))
-      && (isFellatio || baseTags.some(t => /^(?:oral|licking penis|imminent oral)$/i.test(t)));
     if (isHighAnglePovOral && !isMale && !isPartialObserverBlock(cTags)) {
       const offFrameOralBottomRe = /^(?:unbuttoned pants|pants down|(?:\w+\s+){0,3}(?:pants|trousers|jeans|shorts|slacks|leggings|long skirt|pleated skirt|knee-length skirt|pencil skirt|miniskirt))$/i;
       cTags = cTags.filter(t => !offFrameOralBottomRe.test(t));
     }
-    // 小胸/平胸全裸 + 液体防 NAI 4.5 乳头贴纸/胶带幻觉（F10_4 实图验证）：无遮胸且非背影时显式补 nipples
-    const isUnobstructedNudeFront = !isMale
-      && cTags.some(t => /^(?:nude|topless)$/i.test(t))
-      && !baseTags.some(t => /^(?:from behind|back|pussy focus|crotch focus)$/i.test(t))
-      && !cTags.some(t => /^(?:covered nipples|pasties|arm covering breasts|hands on own breasts|from behind|lying on stomach)$/i.test(t));
-    if (isUnobstructedNudeFront && !cTags.some(t => /^nipples$/i.test(t))) {
-      cTags.push('nipples');
-    }
+    if (!isMale) cTags = reconcileChestTags(cTags, ch.nl ?? '', baseTags, activeExposure);
     let cleanedNl = ch.nl
       ? ch.nl.replace(/\b(messy|oily|greasy)\s+hands\b/gi, 'raised hands')
       : ch.nl;

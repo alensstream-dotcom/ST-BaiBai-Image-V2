@@ -476,7 +476,760 @@ describe('comic plan parsing', () => {
   });
 });
 
+describe('Wave 8 单帧清洗', () => {
+  const person = (tag: string, nl = '') => ({ name: '甲', tag, nl });
+  const fix = (base: string, ...actors: string[]) => lintAndFixFrame(base, '', actors.map(tag => person(tag)), 'portrait');
+  const observer = 'boy, head out of frame';
+  const hands = 'pov, pov hands';
+  const group = '2girls, 1boy';
+
+  it.each(['pov hands out of frame', 'knees resting out of frame', '1.2::HANDS_IMPLIED::', 'lower edge implied'])(
+    'W8-3 局部观察者先去掉 %s，再判定双手', cue => {
+      const frame = fix(hands, 'girl, hands out of frame', observer + ', ' + cue);
+      expect(frame.tag).toBe('pov');
+      expect(frame.characters.map(ch => ch.tag)).toEqual(['girl, hands out of frame', observer]);
+      expect(lintAndFixFrame(frame.tag, frame.nl, frame.characters, frame.size)).toEqual(frame);
+    },
+  );
+  it('W8-3 画外或暗示的双手不抵消单手或被动接触，仍尊重其它可见动作', () => {
+    const single = fix(hands, 'girl', observer + ', pov hands, right hand raised, both hands implied');
+    expect(single.tag).toBe('pov');
+    expect(single.characters[1].tag).toBe(observer + ', right hand raised');
+    expect(fix(hands, observer + ', collar grabbed, arms out of frame').tag).toBe('pov');
+    expect(fix('pov hands', observer + ', pov hands out of frame').tag).toBe('');
+    expect(fix(hands, observer + ', pov hands out of frame, pov crotch').tag).toBe('pov');
+    expect(fix(hands, observer + ', legs out of frame, both hands visible').tag).toBe(hands);
+    expect(fix(hands, observer + ', hands implied', observer + ', both hands raised').tag).toBe(hands);
+    expect(fix(hands, observer).tag).toBe(hands);
+    expect(fix('portrait', 'girl, hands implied').characters[0].tag).toBe('girl, hands implied');
+  });
+
+  it.each(['double oral', 'DOUBLE FELLATIO', 'double_blowjob'])('W8-4 多女单男统一 %s 和关系前缀，只补一次约束', cue => {
+    const frame = fix(group + ', ' + cue, 'girl, source#' + cue, 'girl, mutual#' + cue, 'boy, target#' + cue);
+    expect(frame.tag).toBe(group + ', cooperative fellatio, -1::multiple penises::');
+    expect(frame.characters.map(ch => ch.tag)).toEqual([
+      'girl, source#cooperative fellatio', 'girl, mutual#cooperative fellatio', 'boy, target#cooperative fellatio',
+    ]);
+    expect(lintAndFixFrame(frame.tag, frame.nl, frame.characters, frame.size)).toEqual(frame);
+  });
+  it('W8-4 仅角色命中也触发，保留权重、已有负约束和不相关长词', () => {
+    const base = '3girls, 1boy, double oral scene';
+    for (const negative of ['-1::multiple penises::', '-1::2penises::', '-1::2 PENISES::']) {
+      const frame = fix(base + ', ' + negative, 'girl, 1.2::double oral::');
+      expect(frame.tag).toBe(base + ', ' + negative);
+      expect(frame.characters[0].tag).toBe('girl, 1.2::cooperative fellatio::');
+    }
+    expect(fix(base, 'girl, double oral').tag).toBe(base + ', -1::multiple penises::');
+    expect(fix(base, 'girl, cooperative fellatio').tag).toBe(base);
+  });
+  it.each(['1girl, 1boy', '2girls', '2girls, 2boys', '3girls, 4boys', group + ', 2boys', group + ', 10boys'])(
+    'W8-4 人数 %s 不改动作或增加约束', counts => {
+      const frame = fix(counts + ', double oral', 'girl, source#double blowjob');
+      expect(frame.tag).toBe(counts + ', double oral');
+      expect(frame.characters[0].tag).toBe('girl, source#double blowjob');
+    },
+  );
+
+  it.each(['source#fellatio', 'target#oral', '1.2::PERFORMING_ORAL::', 'source#licking penis', 'imminent oral'])(
+    'W8-5 仅角色的 %s 也保护上下文并裁掉俯拍画外下装', cue => {
+      const frame = fix('pov, high angle, upper body, vaginal', 'girl, blue jeans, source#sex, ' + cue, observer + ', gray trousers');
+      expect(frame.tag).toContain('vaginal');
+      expect(frame.characters[0].tag).toBe('girl, source#sex, ' + cue);
+      expect(frame.characters[1].tag).toContain('gray trousers');
+      expect(frame.characters[1].tag).toContain('target#sex');
+    },
+  );
+  it('W8-5 Base 同义词和另一角色都能触发，角度或动作不符时不裁下装', () => {
+    const girl = 'girl, black pleated skirt';
+    for (const cue of ['fellatio', 'oral', 'licking penis', 'imminent oral']) {
+      const frame = fix('pov, from above, upper body, sex, ' + cue, girl);
+      expect(frame.tag).toContain('sex');
+      expect(frame.characters[0].tag).toBe('girl');
+    }
+    expect(fix('pov, high angle', girl, observer + ', performing oral').characters[0].tag).toBe('girl');
+    expect(fix('pov, upper body', girl + ', oral').characters[0].tag).toBe(girl + ', oral');
+    expect(fix('high angle', girl + ', oral').characters[0].tag).toBe(girl + ', oral');
+    const frame = fix('pov, high angle, upper body, sex', girl + ', oral fixation, target#sex');
+    expect(frame.tag).not.toContain('sex');
+    expect(frame.characters[0].tag).toBe(girl + ', oral fixation');
+  });
+
+  it.each(['vaginal', 'vaginal penetration', 'missionary', 'doggystyle', 'cowgirl position', 'mating press', 'sex from behind',
+    'reverse cowgirl', 'suspended congress', 'source#sex', 'target#sex', 'mutual#sex', 'source#vaginal', 'target#vaginal'])(
+    'W8-6 %s 仅清理女性未移位的完整下身内衣', cue => {
+      const girl = 'girl, panties, white lace panties, briefs, black thong, lingerie bottom, silk lingerie bottoms, 1.1::LOW_RISE_RED_BRIEFS::';
+      const keep = 'no panties, without panties, wearing no panties, 1.2::WITHOUT_PANTIES::, white bra, black stockings, skirt, panties visible';
+      const frame = fix(cue, girl + ', ' + keep, 'boy, white briefs', 'blue briefs');
+      expect(frame.characters.map(ch => ch.tag)).toEqual(['girl, ' + keep, 'boy, white briefs', 'blue briefs']);
+      expect(fix('', 'girl, white panties, ' + cue).characters[0].tag).toBe('girl, ' + cue);
+    },
+  );
+  it.each(['clothed sex', 'dry humping', 'through clothes', 'over clothes', 'grinding', 'frottage', 'thighjob', 'intercrural'])(
+    'W8-6 %s 在任意角色或场景叙述中保护穿着', cue => {
+      const tag = 'girl, red panties';
+      expect(fix('missionary', tag, 'boy, ' + cue).characters[0].tag).toBe(tag);
+      expect(lintAndFixFrame('missionary', cue, [person(tag)], 'portrait').characters[0].tag).toBe(tag);
+      expect(lintAndFixFrame('missionary', '', [person(tag), person('boy', cue)], 'portrait').characters[0].tag).toBe(tag);
+    },
+  );
+  it.each(['panties aside', 'panties pulled down', 'panties around ankles', 'pulling down white lace panties',
+    'taking off underwear', 'removing silk thong', 'slipping off briefs', 'lowering panties'])(
+    'W8-6 %s 只保护本人的描述', cue => {
+      const tag = 'girl, black lace panties, ' + cue;
+      expect(fix('missionary', tag, 'girl, white panties').characters.map(ch => ch.tag)).toEqual([tag, 'girl']);
+    },
+  );
+  it('W8-6 仅有泛称、近似词或非接触动作时不删内衣', () => {
+    const tag = 'girl, white panties, thong';
+    expect(fix('sex, straddling, fellatio, vaginal focus', tag).characters[0].tag).toBe(tag);
+  });
+  it('W8-6 本人的叙述可明确内衣移位或脱下，其他角色仍独立清理', () => {
+    const tag = 'girl, white panties';
+    const frame = lintAndFixFrame('missionary', '', [
+      person(tag, 'Her panties aside.'), person(tag, 'Removing white panties.'), person(tag),
+    ], 'portrait');
+    expect(frame.characters.map(ch => ch.tag)).toEqual([tag, tag, 'girl']);
+  });
+
+  it.each(['hands on chest', 'one hand on chest', 'both hands on chest', 'hands pressed on chest', 'hands bracing on chest',
+    'hands resting on chest', 'hands resting weakly on chest', 'hand pressed against chest', 'hands pressing on chest'])(
+    'W8-7 跨坐时为女方的 %s 补齐归属', action => {
+      const frame = fix('1girl, 1boy, cowgirl position', 'girl, ' + action, 'man, ' + action);
+      expect(frame.characters.map(ch => ch.tag)).toEqual(['girl, ' + action.replace('chest', "another's chest"), 'man, ' + action]);
+      expect(lintAndFixFrame(frame.tag, frame.nl, frame.characters, frame.size)).toEqual(frame);
+    },
+  );
+  it.each(['straddling', 'sitting on lap', 'on top'])('W8-7 角色的 %s 只影响本人，不改已有归属', pose => {
+    const other = 'girl, hands on chest';
+    const keep = "hands on own chest, hand on her chest, hand on his chest, one hand on another's chest, hand on viewer's chest, self hug, hands covering chest, hand clutching chest";
+    const frame = fix(group, other + ', ' + pose + ', ' + keep, 'mature male', other);
+    expect(frame.characters.map(ch => ch.tag)).toEqual(["girl, hands on another's chest, " + pose + ', ' + keep, 'mature male', other]);
+  });
+  it('W8-7 独照、无男方、无姿势和仅男方跨坐时不推断', () => {
+    const tag = 'girl, hands on chest';
+    for (const frame of [fix('solo, straddling', tag), fix('1girl, 1boy, solo, on top', tag, 'boy'),
+      fix('straddling', tag, 'girl'), fix('1girl, 1boy', tag, 'boy, on top'), fix('on top', tag)]) {
+      expect(frame.characters[0].tag).toBe(tag);
+    }
+  });
+
+  it.each([
+    ['red puffy eyes', 'puffy eyes'], ['puffy red eyes', 'puffy eyes'], ['teary red eyes', 'teary eyes'],
+    ['red teary eyes', 'teary eyes'], ['reddened eyes', 'flushed eye corners'], ['lightly reddened eyes', 'flushed eye corners'],
+    ['faintly red eyes', 'flushed eye corners'], ['mildly_red_eyes', 'flushed eye corners'],
+  ])('W8-8 %s 只改角色标签且不重复补词', (cue, expected) => {
+    const frame = lintAndFixFrame(cue, '', [person('girl, ' + cue + ', ' + expected + ', red eyes', cue)], 'portrait');
+    expect(frame.tag).toBe(cue);
+    expect(frame.characters[0]).toMatchObject({ tag: 'girl, ' + expected + ', red eyes', nl: cue });
+  });
+  it('W8-8 保留首词权重、真实瞳色及非独立描述', () => {
+    const keep = 'red eyes, deep red eyes, 1.2::RED_EYES::, red eyes shining';
+    const tag = 'boy, 1.1::SLIGHTLY_RED_EYES::, reddened eyes, 1.2::teary red eyes::, teary eyes, ' + keep;
+    expect(fix('', tag).characters[0].tag).toBe('boy, 1.1::flushed eye corners::, 1.2::teary eyes::, ' + keep);
+  });
+  it.each(['reddened wet eyes', 'wet reddened eyes', 'reddened teary eyes', 'teary reddened eyes', 'red wet eyes', 'wet_red_eyes'])(
+    'W9-6 F138_4 将 %s 改为泪眼，保留权重与真实红瞳', cue => {
+      const tag = 'girl, 1.2::' + cue + '::, red eyes';
+      expect(fix('', tag).characters[0].tag).toBe('girl, 1.2::teary eyes::, red eyes');
+    },
+  );
+
+  it.each([
+    ['flying white paper document', 'throwing white paper document'], ['paper document', 'flinging document'],
+    ['document', 'tossing paper document'], ['document folder', 'holding folder'], ['folder', 'holding document folder'],
+    ['document folder', 'holding document folder'], ['paperwork', 'throwing paperwork'], ['white letter', 'flinging letter'],
+  ])('W8-9 移除 %s 的副本，保留 %s', (base, action) => {
+    const frame = fix(base + ', desk', 'girl, ' + action);
+    expect(frame.tag).toBe('desk');
+    expect(frame.characters[0].tag).toBe('girl, ' + action);
+  });
+  it('W8-9 文件夹和文件是不同物件，保留环境、动作及无动作单次提及', () => {
+    const base = 'document, letter, folder on desk, near folder, throwing folder, letter opener';
+    expect(fix(base, 'girl, holding document folder, letter').tag).toBe(base);
+    expect(fix('folder, document folder', 'girl, holding paper document').tag).toBe('folder, document folder');
+  });
+
+  it.each(['arm', 'forearm'])('W8-10 被动 %s 先出现或只写在对方时，配对后仍优先保留主动咬臂', part => {
+    const active = "biting another's arm", passive = 'bitten on ' + part;
+    for (const first of ['girl, source#' + active, 'girl, source#' + passive + ', source#' + active]) {
+      const frame = fix('1girl, 1boy', first, 'boy, target#' + passive + ', target#' + active);
+      expect(frame.characters.map(ch => ch.tag)).toEqual(['girl, source#' + active, 'boy, target#' + active]);
+      expect(lintAndFixFrame(frame.tag, frame.nl, frame.characters, frame.size)).toEqual(frame);
+    }
+  });
+  it('W8-10 同方向词形去重，不误删独立被动动作、其它部位或相反方向', () => {
+    const tag = 'girl, source#biting left arm, source#bitten on right arm, source#bitten on neck, target#bitten on left arm';
+    expect(fix('', tag + ', source#bite left arm, source#bites left arm, source#left arm bitten, source#bit left arm')
+      .characters[0].tag).toBe(tag);
+    expect(fix('', 'boy, source#bitten on forearm').characters[0].tag).toBe('boy, source#bitten on forearm');
+  });
+});
+
+describe('Wave 7 实图回归', () => {
+  const person = (tag: string, nl = '') => ({ name: '甲', tag, nl });
+  const single = (tag: string, nl = '', base = '1girl', baseNl = '') =>
+    lintAndFixFrame(base, baseNl, [person(tag, nl)], 'portrait');
+
+  it.each(['red ears', 'bright red ears', 'deep RED EARS', 'flushed_red_ears', 'very   red ears'])(
+    'W7-1 F91/F103 独立的 %s 合并为 ear blush，不改耳环或长描述', ears => {
+      const { characters } = single('girl, ' + ears + ', red earrings, ear blush, red ears under hair');
+      expect(characters[0].tag).toBe('girl, ear blush, red earrings, red ears under hair');
+    },
+  );
+  it('W7-1 保留首次权重，按规范键去重，不改 Base 或 NL', () => {
+    const image = single('girl, 1.3::DEEP_RED_EARS::, ear blush, very red ears', 'Red ears.', '1girl, red ears');
+    expect(image.characters[0]).toMatchObject({ tag: 'girl, 1.3::ear blush::', nl: 'Red ears.' });
+    expect(image.tag).toBe('1girl, red ears');
+  });
+
+  it.each(['blindfold', 'blindfolded', 'eyes covered', 'eyes bandaged', 'gauze wrapped over eyes',
+    '1.1::BANDAGES_OVER_BOTH_EYES::', 'cloth tied over both eyes', 'ribbon bound over eyes', 'strip over eyes',
+    'wrap over eyes', 'bandage-over-eyes'])('W7-3 F89 %s 只清除被遮角色的瞳色与视线', cover => {
+    const visible = 'girl, blue eyes, looking at viewer';
+    const frame = lintAndFixFrame('2girls, green eyes', '', [
+      person('girl, dark eyes, 1.3::sky_blue_eyes::, looking to the side, looking away, facing viewer, head tilted, ' + cover),
+      person(visible),
+    ], 'portrait');
+    expect(frame.tag).toBe('2girls, green eyes');
+    expect(frame.characters.map(c => c.tag)).toEqual(['girl, facing viewer, head tilted, ' + cover, visible]);
+  });
+  it.each(['eyepatch', 'eye patch', 'one eye covered', 'covering one eye', 'single eye blindfold',
+    'blindfold over left eye', 'right eye covered', 'eyepatch over eyes'])('W7-3 %s 保留可见眼', cue => {
+    const tag = 'girl, dark brown eyes, looking up, ' + cue;
+    expect(single(tag).characters[0].tag).toBe(tag);
+  });
+  it('W7-3 单人镜双向清理 Base 与角色，旧式纯 Base 也生效', () => {
+    const base = '1girl, dark eyes, looking at viewer, facing viewer';
+    const tag = 'girl, blue eyes, looking back, head tilted';
+    const fromBase = single(tag, '', base + ', blindfolded');
+    expect(fromBase.tag).toBe('1girl, facing viewer, blindfolded');
+    expect(fromBase.characters[0].tag).toBe('girl, head tilted');
+    expect(single(tag + ', blindfold', '', base).tag).toBe('1girl, facing viewer');
+    expect(lintAndFixFrame(base + ', eyes bandaged', '', [], 'portrait').tag).toBe('1girl, facing viewer, eyes bandaged');
+  });
+
+  it.each([
+    ['glass cocktail cup', 'glass cup'], ['cocktail cup', 'cocktail glass'], ['cocktail glass', 'glass cocktail cup'],
+    ['wine glass', 'crystal wine glass'], ['crystal wine glass', 'glass of wine'], ['water glass', 'glass of water'],
+    ['glass of water', 'clear water glass'], ['clear champagne flute', 'champagne glass'],
+    ['beer glass', 'glass beer cup'], ['drinking glass', 'glass cup'], ['glass of juice', 'glass of juice'],
+    ['glass of liquor', 'glass of liquor'], ['glass of milk', 'glass of milk'],
+    ['silver spoon', 'spoon'], ['fork', 'silver fork'], ['chopsticks', 'wooden chopsticks'], ['ceramic bowl', 'bowl'],
+  ])('W7-4 F92 Base 的 %s 与手持 %s 归并，保留其它道具', (base, held) => {
+    const tag = 'girl, holding ' + held;
+    const frame = single(tag, '', '1girl, ' + base + ', umbrella');
+    expect(frame.tag).toBe('1girl, umbrella');
+    expect(frame.characters[0].tag).toBe(tag);
+  });
+  it('W7-4 保留环境、动作、多个物件及不同饮品，单人无动作时不去重', () => {
+    const base = '1girl, glass of water on table, pouring water glass, beside water glass, wine glass, spoon and bowl';
+    expect(single('girl, holding glass of water, holding bowl, holding spoon', '', base).tag).toBe(base);
+    expect(single('girl, glass cup', '', '1girl, glass cocktail cup').tag).toBe('1girl, glass cocktail cup');
+  });
+
+  it.each(['white lace bra exposed', 'open shirt, white bra', 'bralette', 'black bustier', 'swimsuit',
+    'striped bikini top', 'shirt lifted, white bra', '1.2::WHITE_LACE_BRA::'])(
+    'W7-5 F93 完整的 %s 优先于冲突的裸身标签，保留露肩', garment => {
+      for (const bare of ['nude', 'topless']) {
+        const tag = 'girl, ' + bare + ', bare shoulders';
+        expect(single(tag + ', ' + garment).characters[0].tag).toBe('girl, bare shoulders, ' + garment);
+        expect(single(tag, 'She wears a ' + garment + '.').characters[0].tag).toBe('girl, bare shoulders');
+      }
+    },
+  );
+  it.each(['camisole', 'tank top', 'blouse', 'shirt', 'sweater', 'hoodie', 't-shirt', 'tshirt', 'holding blanket',
+    'clutching a thick white duvet', 'holding a bath towel', 'covered with a patterned quilt', 'wrapped in a white sheet',
+    'clinging to pillow against chest', 'pulling fabric up to her chest'])('W7-5 %s 阻止自动补词', cue => {
+    expect(single('girl, nude, ' + cue).characters[0].tag).toBe('girl, nude, ' + cue);
+    expect(single('girl, nude', cue).characters[0].tag).toBe('girl, nude');
+  });
+  it.each(['bra pulled down', 'bra pushed aside', 'bra lifted', 'bra removed', 'bra unfastened', 'unfastened bra',
+    'open bra', 'bra off', 'no bra', 'shirt lifted', 'blouse lifted', 'pulled up shirt', 'open shirt showing bare chest',
+    'bra, breasts out', 'bra, exposed breasts', 'bra, nipple slip', 'bra, areola'])(
+    'W7-5 %s 不算完整遮挡', cue => {
+      const tag = 'girl, nude, ' + cue;
+      expect(single(tag).characters[0].tag).toBe(tag + ', nipples');
+    },
+  );
+  it('W7-5 主动指定的暴露优先于内衣，且不重复补权重词', () => {
+    const tag = 'girl, nude, white bra, 1.2::nipples::';
+    expect(single(tag).characters[0].tag).toBe(tag);
+    expect(single('girl, nude, swimsuit', 'Her breasts out.').characters[0].tag).toContain('nude');
+  });
+  it.each(['covered by blanket up to chest', 'clutching blanket to chest', 'clutching blanket tightly over body',
+    'wrapped in a thick white duvet', 'wrapped in bath towel', 'chest covered with a blanket',
+    'pulling the duvet up to her chest', '1.2::HOLDING_TOWEL_ACROSS_OWN_CHEST::'])(
+    'W7-5 F94/F102 %s 遮胸时只保留一次露肩，独立处理角色和 NL', cover => {
+      const frame = lintAndFixFrame('2girls', '', [
+        person('girl, 1.2::nude::, nipples, ' + cover), person('girl, nude'),
+      ], 'portrait');
+      expect(frame.characters.map(c => c.tag)).toEqual(['girl, bare shoulders, ' + cover, 'girl, nude, nipples']);
+      expect(single('girl, nude, 1.1::bare_shoulders::, nipples', 'She is ' + cover + '.').characters[0].tag)
+        .toBe('girl, 1.1::bare_shoulders::');
+    },
+  );
+  it.each(['sex', 'vaginal', 'anal', 'pussy', 'crotch focus', 'missionary', 'cowgirl position', 'doggystyle',
+    'fellatio', 'cunnilingus', 'spread legs', 'breasts out', 'exposed breasts', 'nipple slip'])(
+    'W7-5 明确的 %s 保留裸身与手写标签，仍不自动追加', cue => {
+      const tag = 'girl, nude, clutching blanket to chest';
+      expect(single(tag, '', '1girl, ' + cue).characters[0].tag).toBe(tag);
+      expect(single(tag + ', nipples', '', '1girl', cue).characters[0].tag).toBe(tag + ', nipples');
+    },
+  );
+  it('W7-5 全帧检查另一角色的明确动作，男性不降级', () => {
+    const tag = 'girl, nude, nipples, covered by blanket up to chest';
+    const image = lintAndFixFrame('1girl, 1boy', '', [person(tag), person('boy', 'Spread legs.')], 'portrait');
+    expect(image.characters[0].tag).toBe(tag);
+    expect(single('man, nude, wrapped in towel', '', '1boy').characters[0].tag).toBe('man, nude, wrapped in towel');
+  });
+
+  it.each(['old man', 'mature male', 'man', 'boy'])('W7-8 %s 沿用男性视角、可见头部、配对和遮挡规则', male => {
+    const maleTag = male + ', nude, forearms reaching, standing';
+    const base = '1girl, 1boy, pov, pov crotch, sex';
+    const pov = lintAndFixFrame(base, '', [person('girl'), person(maleTag)], 'portrait');
+    expect(pov.tag).toContain('hetero, pov, pov crotch');
+    expect(pov.characters[1].tag).toBe(male + ', head out of frame, nude, forearms reaching');
+    const head = lintAndFixFrame('1boy, pov', '', [person(male + ', profile')], 'portrait');
+    expect(head.tag).toBe('1boy');
+    const carry = lintAndFixFrame('1girl, 1boy, piggyback', '', [person('girl'), person(male)], 'portrait');
+    expect(carry.characters[1].tag).toContain('source#piggyback');
+  });
+  it('W7-8 F97_4 将剖面描述改为连续侧视，保留桌面描述和后续句子', () => {
+    const image = single('girl', '', '1girl, cutaway view showing beneath wooden table, dining room',
+      'A side cutaway composition splits the dining table plane: two diners sit across from each other. Warm light.');
+    expect(image.tag).toBe('1girl, dining room, from side');
+    expect(image.nl).toBe('A continuous low side view across dining table plane: two diners sit across from each other. Warm light.');
+    expect(lintAndFixFrame(image.tag, image.nl, image.characters, image.size)).toEqual(image);
+  });
+  it.each(['cutaway', 'cutaway shot', 'split-screen', 'split screen', 'splitview', 'split-panel', 'comic panel',
+    'comic panels', 'multiple views', '1.2::SPLIT_VIEW::'])('W7-8 清除 %s，保留其他角度和普通物件', cue => {
+    const image = single('girl', '', '1girl, ' + cue + ', from above, wooden panel, window screen',
+      'A cutaway view shows the floor. A split-screen shows two hands.');
+    expect(image.tag).toBe('1girl, from above, wooden panel, window screen');
+    expect(image.nl).toBe('A continuous side view shows the floor. A continuous side view shows two hands.');
+  });
+});
+
+describe('W5-4 遮挡与服装位置按人清洗', () => {
+  const person = (tag: string, nl = '') => ({ name: '甲', tag, nl });
+  it.each([
+    'covered nipples', 'pasties', 'covering own breasts', 'covering her chest', 'covering nipples',
+    'arm across her chest', 'hands over breasts', 'arms shielding own chest', 'hand hiding breast',
+    'hands on own chest', 'clutching a folded shirt against her chest', 'holding a towel over her breasts',
+    'hugging a pillow across own chest', 'pressing the fabric against her chest', 'pulling a sheet over her chest',
+    'wrapping a jacket across her breasts', 'clothes over her chest', 'towel covering breasts', 'bedsheet hiding chest',
+    'hoodie over chest', 'breasts covered', 'under blanket', 'covered by blanket', 'from behind',
+    'lying on stomach', 'back turned', '1.2::ARMS_OVER_HER_CHEST::',
+  ])('角色标签或 NL 包含 %s 均阻止自动补词，另一角色不受影响', cue => {
+    for (const inNl of [true, false]) {
+      const tag = inNl ? 'girl, nude' : 'girl, nude, ' + cue;
+      const nl = inNl ? 'She is ' + cue.toUpperCase().replaceAll(' ', '_') + '.' : '';
+      const result = lintAndFixFrame('2girls', '', [person(tag, nl), person('girl, topless')], 'portrait');
+      // W7-5 明确用浴巾遮胸时还要消除冲突的裸身标签。
+      const expected = cue.includes('towel') ? tag.replace('nude', 'bare shoulders') : tag;
+      expect(result.characters.map(c => c.tag)).toEqual([expected, 'girl, topless, nipples']);
+    }
+  });
+  it('不主动删除明确写出的标签，手持物远离胸前时不判作遮挡', () => {
+    const frame = lintAndFixFrame('2girls', '', [
+      person('girl, nude, nipples, back turned'), person('girl, nude', 'Holding a towel over her shoulders.'),
+    ], 'portrait');
+    expect(frame.characters.map(c => c.tag)).toEqual(['girl, nude, nipples, back turned', 'girl, nude, nipples']);
+  });
+  it.each(['panties pulled down', 'panties down', 'panties around thighs', 'panties aside', 'panties to the side',
+    'underwear pulled down', 'underwear aside', 'panties on one leg', '1.2::PANTIES_AROUND_ANKLES::'])(
+    '%s 只消除同一人的静态重复标签', displaced => {
+      const frame = lintAndFixFrame('2girls', '', [
+        person('girl, exposed_panties, 1.1::panties::, ' + displaced + ', skirt'),
+        person('girl, exposed panties, panties'),
+      ], 'portrait');
+      expect(frame.characters.map(c => c.tag)).toEqual(['girl, ' + displaced + ', skirt', 'girl, exposed panties, panties']);
+    },
+  );
+});
+
+describe('W5-5 半闭眼不触发闭眼清洗', () => {
+  it.each(['half-closed eyes', 'half closed eyes', 'partially closed eyes', 'semi-closed eyes', '1.2::half_closed_eyes::'])(
+    'Base 和角色保留 %s 的瞳色和视线', cue => {
+      const base = '1girl, dark brown eyes, ' + cue;
+      const tag = 'girl, dark brown eyes, looking at viewer, ' + cue;
+      const result = lintAndFixFrame(base, '', [{ name: '甲', tag, nl: '' }], 'portrait');
+      expect(result.tag).toBe(base);
+      expect(result.characters[0].tag).toBe(tag);
+    },
+  );
+});
+
+describe('W3-4 单腿模板与已有环境、姿势', () => {
+  const frame = (place: string, pose = 'lying on back', nl = '') => lintAndFixFrame(
+    '2girls, foot licking, ' + place, nl, [
+      { name: '甲', tag: 'girl, ' + pose, nl: '' },
+      { name: '乙', tag: 'girl, kneeling, source#foot licking', nl: '' },
+    ], 'portrait',
+  );
+  it.each(['bathtub', 'bathroom', 'shower', 'tub', 'sofa', 'couch', 'chair', 'bench', 'car', 'wooden_floor', 'outdoors'])(
+    '%s 无床时只补单腿前伸，配对仍生效', place => {
+      const result = frame(place);
+      expect(result.size).toBe('landscape');
+      expect(result.characters[0].tag).toContain('target#foot licking, one leg extended forward');
+      expect(result.characters[0].tag).not.toContain('other leg flat on bed');
+      expect(result.characters[1].tag).toBe('girl, kneeling, source#foot licking');
+    },
+  );
+  it('仅 Base NL 出现非床铺环境也会阻止补床，其他单腿描述不被覆盖', () => {
+    const target = frame('indoors', 'one leg raised', 'A white BATHTUB.').characters[0];
+    expect(target.tag).toBe('girl, one leg raised, target#foot licking');
+  });
+  it.each(['leg extended toward right', 'left leg raised', 'right leg lifted', 'leg lifted slightly', '1.2::ONE_LEG_EXTENDED::'])(
+    'W5-4 保留 %s，不再重复注入前伸姿势', pose => {
+      expect(frame('chair', pose).characters[0].tag).toBe('girl, ' + pose + ', target#foot licking');
+    },
+  );
+  it.each(['bed', 'bedroom', 'bedsheets', 'pillow', ''])('床铺语境或未知环境 %s 仍使用标准模板', place => {
+    const result = frame(place ? 'chair' : 'carpet', 'sitting', place);
+    expect(result.characters[0].tag).toContain('one leg extended forward, other leg flat on bed');
+  });
+  it.each(['legs together', 'legs pressed together', 'legs lifted together', 'both legs raised', 'both legs bent',
+    'kneeling', 'standing', 'standing on the left', 'legs_pressed_together'])(
+    '保留目标已有的 %s，不叠加单腿模板', pose => {
+      const target = frame('bedroom', pose).characters[0];
+      expect(target.tag).toBe('girl, ' + pose + ', target#foot licking');
+    },
+  );
+  it('多人镜只给明确的目标补动作，不改变旁观者', () => {
+    const result = lintAndFixFrame('3girls, foot licking, bed', '', [
+      { name: '甲', tag: 'girl, sitting', nl: '' },
+      { name: '乙', tag: 'girl, target#foot licking', nl: '' },
+      { name: '丙', tag: 'girl, source#foot licking', nl: '' },
+    ], 'portrait');
+    expect(result.characters[0].tag).toBe('girl, sitting');
+    expect(result.characters[1].tag).toContain('one leg extended forward, other leg flat on bed');
+    expect(result.characters[2].tag).toBe('girl, source#foot licking');
+  });
+});
+
+describe('W3-6 电话话筒与独立麦克风', () => {
+  const frame = (base: string, nl: string, first: string, second = 'boy') => lintAndFixFrame(base, nl, [
+    { name: '甲', tag: first, nl: 'She speaks.' }, { name: '乙', tag: second, nl: '' },
+  ], 'portrait');
+  it.each(['smartphone', 'cellphone', 'phone', 'mobile phone'])('%s 场景改写遮挡动作，清掉其他话筒标签', phone => {
+    const result = frame(phone + ', microphone, wireless microphone, indoors', '',
+      'girl, hand covering microphone, covering the microphone, microphone stand, smiling', 'boy, holding a microphone');
+    expect(result.tag).toBe(phone + ', indoors');
+    expect(result.characters.map(c => c.tag)).toEqual(['girl, hand covering phone bottom, smiling', 'boy']);
+    expect(result.characters[0].nl).toBe('She speaks.');
+  });
+  it('仅 Base NL 出现手机也生效，保留权重、左右限定及原 NL', () => {
+    const nl = 'She answers a PHONE.';
+    const result = frame('desk_microphone', nl, 'girl, 1.2::left_hand_covering_the_microphone::, microphone');
+    expect(result.tag).toBe('');
+    expect(result.nl).toBe(nl);
+    expect(result.characters[0].tag).toBe('girl, 1.2::left hand covering phone bottom::');
+  });
+  it('其他角色持手机时也清理全帧，交互在改写后配对', () => {
+    const result = frame('microphone, night', '', 'girl, source#covering microphone', 'boy, holding smartphone');
+    expect(result.tag).toBe('night');
+    expect(result.characters.map(c => c.tag)).toEqual([
+      'girl, source#hand covering phone bottom', 'boy, holding smartphone, target#hand covering phone bottom',
+    ]);
+  });
+  it.each(['singing', 'singer', 'karaoke', 'ktv', 'stage', 'concert', 'interview', 'podcast', 'studio', 'broadcast', 'announcer'])(
+    '%s 语境保留真实麦克风', word => {
+      const first = 'girl, hand covering microphone';
+      const base = 'cellphone, microphone';
+      for (const result of [frame(base + ', ' + word, '', first), frame(base, 'A ' + word + '.', first),
+        frame(base, '', first, 'boy, ' + word)]) {
+        expect(result.tag).toContain('microphone');
+        expect(result.characters[0].tag).toBe(first);
+      }
+    },
+  );
+  it('没有手机或仅有相似词时不改写', () => {
+    const result = frame('microphone, headphones', '', 'girl, hand covering microphone');
+    expect(result.tag).toBe('microphone, headphones');
+    expect(result.characters[0].tag).toBe('girl, hand covering microphone');
+  });
+});
+
+describe('W2-8/9 POV 手数与道具归属', () => {
+  const person = (tag: string, name = '甲', nl = '') => ({ name, tag, nl });
+  const fix = (base: string, ...actors: string[]) => lintAndFixFrame(
+    base, '', actors.map((tag, i) => person(tag, String(i))), 'portrait',
+  );
+
+  it.each(['one hand raised', 'single male hand', 'right hand holding key', 'left_hand', 'single arm'])(
+    '观察者 %s 单手动作同时清理 Base 和观察者复数，不动对方', action => {
+      const frame = fix('1girl, 1boy, pov, POV hands', 'girl, left hand, both hands raised',
+        'boy, head out of frame, pov_hands, ' + action);
+      expect(frame.tag).toBe('1girl, 1boy, pov');
+      expect(frame.characters.map(c => c.tag)).toEqual([
+        'girl, left hand, both hands raised', 'boy, head out of frame, ' + action,
+      ]);
+    },
+  );
+  it('单手信息可以只在 NL 中，双手信息同样有效，第三人称不处理', () => {
+    const base = 'pov, pov hands';
+    const tag = 'boy, head out of frame, pov hands';
+    const fixNl = (nl: string) => lintAndFixFrame(base, '', [person(tag, '甲', nl)], 'portrait');
+    expect(fixNl('One male hand enters.').tag).toBe('pov');
+    for (const nl of ['Both hands, right hand visible.', 'Two hands, left hand open.', 'Left hand and right hand.', 'Both arms and one hand.']) {
+      expect(fixNl(nl)).toMatchObject({ tag: base, characters: [{ tag }] });
+    }
+    expect(fix('side view', tag + ', right hand open').characters[0].tag).toContain('pov hands');
+  });
+  it('pov hands 是唯一识别标记时，降级后重复清洗仍能认出观察者', () => {
+    const frame = fix('1girl, 1boy, pov, pov hands', 'girl', 'boy, pov hands, right hand holding mug');
+    expect(frame.tag).toBe('1girl, 1boy, pov');
+    expect(frame.characters[1].tag).toBe('boy, head out of frame, right hand holding mug');
+    expect(lintAndFixFrame(frame.tag, frame.nl, frame.characters, frame.size)).toEqual(frame);
+  });
+
+  it.each([
+    ['thermos cup', 'holding thermos cup', 'passing thermos cup'],
+    ['large hiking backpack', 'pushing backpack', 'catching backpack'],
+    ['open black backpack', 'backpack', 'black backpack'],
+    ['small metal key', 'offering key', 'key in palm'],
+  ])('双人传递 %s 仅移除 Base 孤立副本，角色原词和其他道具不动', (prop, a, b) => {
+    const frame = fix('1girl, 1boy, ' + prop + ', umbrella, rain', 'girl, ' + a, 'boy, ' + b);
+    expect(frame.tag).toBe('1girl, 1boy, umbrella, rain');
+    expect(frame.characters.map(c => c.tag)).toEqual(['girl, ' + a, 'boy, ' + b]);
+    expect(lintAndFixFrame(frame.tag, frame.nl, frame.characters, frame.size)).toEqual(frame);
+  });
+
+  it.each(['thermos cup', 'thermos', 'cup', 'mug', 'smartphone', 'phone', 'cellphone', 'key', 'metal key',
+    'backpack', 'hiking backpack', 'handbag', 'purse', 'umbrella', 'knife', 'utility knife', 'bottle', 'water bottle',
+    'wet wipe', 'towel', 'screwdriver', 'chocolate bar', 'candy bar', 'book', 'notebook', 'envelope', 'flower crown'])(
+    '单角色手持 %s 时清除独立物件，保留原动作', prop => {
+      const frame = fix('1girl, 1.2::' + prop.replaceAll(' ', '_') + '::, rain', 'girl, holding ' + prop);
+      expect(frame.tag).toBe('1girl, rain');
+      expect(frame.characters[0].tag).toBe('girl, holding ' + prop);
+    },
+  );
+  it.each(['passing', 'handing', 'pushing', 'catching', 'giving', 'receiving', 'source#offer', 'target#offer'])(
+    '%s 提到同一物件时移除 Base，不能把手持动作归给另一物件', action => {
+      expect(fix('phone, book, key', 'girl, ' + action + ' smartphone, book, red book').tag).toBe('book, key');
+    },
+  );
+  it('不误删地面、背景、包内物、复合场景、长描述、相似词以及只有单人静态提及的物件', () => {
+    const context = ['office desk with audio equipment in background', 'black pantyhose inside open backpack',
+      'socks inside backpack', 'backpack on floor', 'on ground backpack', 'backpack in background',
+      'scattered backpack', 'desk with backpack', 'very large open black backpack', 'backpack strap',
+      'key light', 'cupboard', 'notebook', 'book', 'opening backpack', 'girl wearing backpack'];
+    const frame = fix(context.join(', '), 'girl, holding backpack, holding key, holding cup, book, red book');
+    expect(frame.tag).toBe(context.join(', '));
+  });
+  it.each(['handbag', 'purse', 'bag'])('手持 %s 与带子同时出现时只删同槽冗余，单独握带不删', bag => {
+    const strap = 'right hand holding ' + bag + ' strap';
+    const frame = fix('1girl, 1boy', 'girl, ' + strap + ', holding ' + bag + ', shoulder strap', 'boy, ' + strap);
+    expect(frame.characters.map(c => c.tag)).toEqual(['girl, holding ' + bag + ', shoulder strap', 'boy, ' + strap]);
+  });
+});
+
+describe('W6-5 POV 朝向、被动衣物接触与动作规范化', () => {
+  const person = (tag: string, nl = '') => ({ name: '甲', tag, nl });
+  const fix = (base: string, ...actors: string[]) => lintAndFixFrame(base, '', actors.map(tag => person(tag)), 'portrait');
+  const observer = 'boy, head out of frame';
+  const grab = "grabbing another's ass", hips = "hands on another's hips";
+  const base = '1girl, 1boy, pov, cowgirl position';
+
+  it.each([grab, "hands on another's buttocks", "holding another's buttocks", "squeezing another's buttocks"])(
+    'F73_3 正面骑乘把观察者的 %s 归到髋部，去重且不改另一人', contact => {
+      const other = 'girl, ' + contact;
+      const frame = fix(base, other, [observer, contact, hips].join(', '));
+      expect(frame.characters.map(ch => ch.tag)).toEqual([other, observer + ', ' + hips]);
+      expect(lintAndFixFrame(frame.tag, frame.nl, frame.characters, frame.size)).toEqual(frame);
+    },
+  );
+  it('角色槽也能提供骑乘标签，完整男性角色与非 POV 保持原动作', () => {
+    const partial = observer + ', ' + grab;
+    expect(fix('pov', 'girl, 1.2::COWGIRL_POSITION::', partial).characters[1].tag).toBe(observer + ', ' + hips);
+    expect(fix('cowgirl position', 'girl', partial).characters[1].tag).toBe(partial);
+    expect(fix('pov', 'girl', partial).characters[1].tag).toBe(partial);
+    expect(fix(base, 'boy, ' + grab).characters[0].tag).toBe('boy, ' + grab);
+  });
+  it.each(['reverse cowgirl', 'from behind', 'back_turned', 'facing away'])('背面线索 %s 出现在任意槽时保留原动作', cue => {
+    const partial = observer + ', ' + grab;
+    expect(fix(base + ', ' + cue, 'girl', partial).characters[1].tag).toBe(partial);
+    expect(fix(base, 'girl, ' + cue, partial).characters[1].tag).toBe(partial);
+    expect(lintAndFixFrame(base, '', [person('girl', cue), person(partial)], 'portrait').characters[1].tag).toBe(partial);
+  });
+  it('F68_1 在动作配对之前将 hairpat 规范为 headpat，保留非关系词并去重', () => {
+    const pair = fix('1girl, 1boy', 'girl, target#HAIRPAT, target#headpat, hairpat', 'boy, source#hairpat');
+    expect(pair.characters.map(ch => ch.tag)).toEqual(['girl, target#headpat, hairpat', 'boy, source#headpat']);
+    expect(fix('pov', 'girl, target#hairpat', observer).characters[1].tag).toBe(observer + ', source#headpat');
+    expect(fix('pov', 'girl', observer + ', source#hairpat').characters[0].tag).toBe('girl, target#headpat');
+  });
+
+  const hands = 'pov, 1.2::POV_HANDS::';
+  it.each(['shirt hem', 'edge of shirt grabbed', 'hem_grabbed', 'collar grabbed'])(
+    'F86_3 被动接触 %s 去掉 Base 中多余的双手，保留另一人的主动动作', contact => {
+      const target = observer + ', ' + contact;
+      const source = 'girl, grabbing shirt hem, both hands';
+      const frame = fix(hands, source, target);
+      expect(frame.tag).toBe('pov');
+      expect(frame.characters.map(ch => ch.tag)).toEqual([source, target]);
+    },
+  );
+  it('必须有男性观察者，且每个观察者都只有被动接触', () => {
+    const passive = observer + ', shirt hem';
+    expect(fix(hands, 'girl, shirt hem').tag).toBe(hands);
+    expect(fix(hands, 'girl', observer).tag).toBe(hands);
+    expect(fix(hands, 'girl', passive, observer + ', collar grabbed').tag).toBe('pov');
+    expect(fix(hands, 'girl', passive, observer + ', arm visible').tag).toBe(hands);
+    expect(fix('pov hands', 'girl', passive).tag).toBe('pov hands');
+    expect(lintAndFixFrame(hands, '', [person(passive, 'Both hands reach forward.')], 'portrait').tag).toBe(hands);
+    for (const cue of ['hand', 'hands', 'arm', 'arms', 'forearm', 'finger', 'thumb', 'palm', 'fist', 'wrist', 'holding',
+      'grabbing', 'gripping', 'touching', 'reaching', 'stroking', 'patting', 'pulling', 'pushing', 'lifting', 'penis',
+      'crotch', 'pov crotch', 'pov hands']) {
+      expect(fix(hands, 'girl', passive + ', ' + cue).tag, cue).toBe(hands);
+    }
+  });
+});
+
+describe('W6-5 F83/F85/F87 道具去重', () => {
+  it.each([
+    ['foam kick pad', 'kick pad'], ['foam pad', 'foam kick pad'], ['kick pad', 'foam pad'], ['dagger', 'dagger'],
+    ['wild berries', 'berries'], ['berries', 'wild berries'], ['wireless earbuds', 'earbud'], ['earbuds', 'wireless earbud'],
+    ['wireless earbud', 'earbuds'], ['milk tea cup', 'milk tea cup'],
+  ])('去掉 Base 的 %s 副本，保留 %s 的动作、背景和其他物品', (base, held) => {
+    const props = '1.2::' + base.replaceAll(' ', '_') + '::';
+    const context = '1girl, ' + base + ' on table, cup, knife';
+    const person = { name: '甲', tag: 'girl, holding ' + held, nl: '' };
+    const frame = lintAndFixFrame(context + ', ' + props, '', [person], 'portrait');
+    expect(frame.tag).toBe(context);
+    expect(frame.characters).toEqual([person]);
+    const mention = { ...person, tag: 'girl, ' + held };
+    expect(lintAndFixFrame(props, '', [mention], 'portrait').tag).toBe(props);
+    expect(lintAndFixFrame(props, '', [mention, { ...person, tag: 'boy, ' + base }], 'portrait').tag).toBe('');
+  });
+});
+
+describe('W5-4 道具别名归一化', () => {
+  it.each([
+    ['comb', 'comb'], ['hairbrush', 'hairbrush'], ['helmet', 'helmet'], ['ticket', 'ticket'],
+    ['iron pipe', 'pipe'], ['pipe', 'steel pipe'], ['steel pipe', 'metal pipe'], ['metal pipe', 'iron pipe'],
+    ['baseball bat', 'bat'], ['banana', 'banana'], ['vinyl record sleeve', 'record sleeve'],
+    ['record sleeve', 'vinyl record'], ['vinyl record', 'vinyl record sleeve'],
+  ])('Base 的 %s 与手持的 %s 去重，保留背景实物和未被拿起的物品', (base, held) => {
+    const tag = 'boy, holding ' + held;
+    const setting = '1boy, ' + base + ' on table, book';
+    const frame = lintAndFixFrame(setting + ', 1.2::' + base.replaceAll(' ', '_') + '::', '',
+      [{ name: '甲', tag, nl: '' }], 'portrait');
+    expect(frame.tag).toBe(setting);
+    expect(frame.characters[0].tag).toBe(tag);
+    expect(lintAndFixFrame(base, '', [{ name: '甲', tag: 'boy, ' + held, nl: '' }], 'portrait').tag).toBe(base);
+  });
+});
+
+describe('W4-4 手持道具去重与正面 POV 拍肩', () => {
+  const person = (tag: string) => ({ name: '', tag, nl: '' });
+  const fix = (base: string, ...actors: string[]) => lintAndFixFrame(base, '', actors.map(person), 'portrait');
+  it.each([
+    ['cotton swab', 'first aid cotton swab'], ['first aid cotton swab', 'cotton swab'],
+    ['medicine bottle', 'medicine bottle'], ['voice recorder', 'recorder'], ['recorder', 'voice recorder'],
+    ['flashlight', 'flashlight'], ['plush cat', 'plush cat'], ['plush toy', 'plush toy'],
+    ['textbook', 'open textbook'], ['open textbook', 'textbook'], ['badminton racket', 'racket'],
+    ['racket', 'badminton racket'], ['fishing rod', 'bamboo fishing rod'], ['bamboo fishing rod', 'fishing rod'],
+  ])('Base 的 %s 与角色手持的 %s 只保留角色动作，保留背景物件', (base, held) => {
+    const action = 'girl, holding ' + held;
+    const frame = fix('1girl, 1boy, 1.2::' + base.replaceAll(' ', '_') + '::, ' + base + ' on table', action, 'boy');
+    expect(frame.tag).toBe('1girl, 1boy, ' + base + ' on table');
+    expect(frame.characters[0].tag).toBe(action);
+    expect(fix(base, 'girl, ' + held).tag).toBe(base);
+  });
+
+  const pat = "hand on another's shoulder";
+  const observer = 'boy, head out of frame, one hand reaching forward, patting shoulder';
+  it.each(['facing viewer', 'looking at viewer', 'looking straight at viewer', 'looking_up_at_viewer'])(
+    'F49_6 %s 时清除双向拍肩标签，单侧补齐后也清除，其他配对不动', facing => {
+      for (const action of [pat, 'shoulder pat']) {
+        const target = 'girl, ' + facing + ', target#holding hands';
+        const source = observer + ', source#holding hands';
+        for (const [a, b] of [['', ', target#' + action], [', source#' + action, ''], [', source#' + action, ', target#' + action]]) {
+          const frame = fix('1girl, 1boy, pov', source + a, target + b);
+          expect(frame.characters.map(ch => ch.tag)).toEqual([source, target]);
+          expect(lintAndFixFrame(frame.tag, frame.nl, frame.characters, frame.size)).toEqual(frame);
+        }
+      }
+    },
+  );
+  it.each(['from behind', 'back turned', 'looking back'])('POV 目标含 %s 时不移除拍肩配对', back => {
+    const tags = ['girl, ' + back + ', looking at viewer, target#' + pat, observer + ', source#' + pat];
+    expect(fix('1girl, 1boy, pov', ...tags).characters.map(c => c.tag)).toEqual(tags);
+  });
+  it('F49_4 第三人称、无明确观察者或目标方向不明时保持拍肩配对', () => {
+    for (const [base, source, target] of [
+      ['1girl, 1boy, from side', 'boy, standing beside another', 'girl, facing viewer'],
+      ['1girl, 1boy', observer, 'girl, facing viewer'],
+      ['1girl, 1boy, pov', 'boy, pov hand', 'girl, facing viewer'],
+      ['1girl, 1boy, pov', observer, 'girl, looking down'],
+    ]) {
+      const frame = fix(base, target + ', target#' + pat, source + ', source#' + pat);
+      expect(frame.characters[0].tag).toBe(target + ', target#' + pat);
+      expect(frame.characters[1].tag).toContain('source#' + pat);
+    }
+  });
+  it('多人 POV 只移除正面目标的配对，背面角色仍有目标时保留观察者来源', () => {
+    const frame = lintAndFixFrame('2girls, 1boy, pov', 'First-person view.', [
+      person('girl, facing viewer, target#shoulder pat, target#' + pat),
+      person('girl, back turned, target#shoulder pat'),
+      person(observer + ', source#shoulder pat, source#' + pat),
+    ], 'portrait');
+    expect(frame.characters.map(c => c.tag)).toEqual([
+      'girl, facing viewer', 'girl, back turned, target#shoulder pat', observer + ', source#shoulder pat',
+    ]);
+  });
+});
+
 describe('lintAndFixFrame deterministic post-processing', () => {
+  it.each([
+    ['hug from behind', 'source#arm around waist, right hand under skirt'],
+    ['hug from behind', 'left hand groping clothed breast, right hand under skirt'],
+    ['hug', 'left_hand_on_shoulder, source#arm around waist'],
+    ['hug', 'left hand on shoulder, right hand holding bag'],
+    ['hug', 'both hands holding bag'],
+  ])('F08 两手动作覆盖 %s 时同步去掉另一侧的拥抱且不被补回 (%s)', (hug, actions) => {
+    const frame = lintAndFixFrame('1girl, 1boy', '', [
+      { name: '甲', tag: 'girl, target#' + hug, nl: '' },
+      { name: '乙', tag: 'boy, source#' + hug + ', ' + actions, nl: '' },
+    ], 'portrait');
+    expect(frame.characters.map(c => c.tag)).toEqual([
+      actions.includes('arm around waist') ? 'girl, target#arm around waist' : 'girl', 'boy, ' + actions,
+    ]);
+    expect(lintAndFixFrame(frame.tag, frame.nl, frame.characters, frame.size)).toEqual(frame);
+  });
+
+  it('拥抱只有一只手、同侧手重复或另一角色双手忙时不误删，仍自动配对', () => {
+    const frame = lintAndFixFrame('1girl, 1boy', '', [
+      { name: '甲', tag: 'girl, left hand raised, right hand holding bag', nl: '' },
+      { name: '乙', tag: 'boy, source#hug from behind, left hand on shoulder, left hand raised', nl: '' },
+    ], 'portrait');
+    expect(frame.characters[0].tag).toContain('target#hug from behind');
+    expect(frame.characters[1].tag).toContain('source#hug from behind');
+  });
+
+  it('F11 同方向同对象主动和被动重复动作保留首词，双人配对不重新引入重复', () => {
+    const frame = lintAndFixFrame('1girl, 1boy', '', [
+      { name: '甲', tag: 'girl, source#pinching ear, source#ear pinched, source#pinching cheek', nl: '' },
+      { name: '乙', tag: 'boy, target#ear pinched, target#pinching ear', nl: '' },
+    ], 'portrait');
+    expect(frame.characters.map(c => c.tag)).toEqual([
+      'girl, source#pinching ear, source#pinching cheek', 'boy, target#ear pinched, target#pinching cheek',
+    ]);
+  });
+
+  it('同词干去重区分方向、动作及左右部位，多人不串删拥抱', () => {
+    const frame = lintAndFixFrame('3girls', '', [
+      { name: '甲', tag: 'source#grabbing wrist, source#wrist grabbed, target#grabbing wrist, source#touching wrist', nl: '' },
+      { name: '乙', tag: 'target#hug, source#pinching left ear, source#pinching right ear', nl: '' },
+      { name: '丙', tag: 'source#hug, left hand raised, right hand holding bag', nl: '' },
+    ], 'portrait');
+    expect(frame.characters.map(c => c.tag)).toEqual([
+      'source#grabbing wrist, target#grabbing wrist, source#touching wrist',
+      'target#hug, source#pinching left ear, source#pinching right ear', 'left hand raised, right hand holding bag',
+    ]);
+  });
+
   it('removes Chinese lettering from Base and characters but preserves props, names and unrelated Chinese', () => {
     const frame = lintAndFixFrame(
       '1girl, golden pennant banner, bold gold Chinese text 见义勇为, chinese text, Chinese dress, 校园',

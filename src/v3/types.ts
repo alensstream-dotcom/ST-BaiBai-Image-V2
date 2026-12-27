@@ -49,6 +49,10 @@ export interface WardrobeRecord {
   accessory: string;
   state: string[];
   updatedAt: number;
+  /** 仅换衣而沿用临时状态时，保留原状态楼号。旧快照默认使用 updatedAt。 */
+  stateUpdatedAt?: number;
+  /** 仅供本地公共场景投影，不属于当前衣槽或模型上下文。 */
+  lastClothed?: Partial<Record<'outer' | 'dress' | 'top' | 'bottom' | 'legwear' | 'footwear', string>>;
 }
 
 export interface SceneRecord {
@@ -137,6 +141,8 @@ export interface ShotCharacterSnapshot {
   gender: GenderKind;
   body: BodyRecord | null;
   wardrobe: WardrobeRecord | null;
+  /** 仅在当前事件取镜时使用，不写入档案或模型请求。 */
+  eyewearOff?: boolean;
 }
 
 export interface ShotSnapshot {

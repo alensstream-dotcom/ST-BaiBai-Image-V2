@@ -43,13 +43,13 @@ describe('本地组装 Base、锚点及画幅', () => {
     expect(compose({ characters: [...characters] }).tag).toBe(expected + ', upper body, rain');
   });
 
-  it('保留已有景别和人数，清除第三人称 POV、中文与重复项，应用最终清洗', () => {
+  it('保留已有景别并补全单人标签，清除第三人称 POV、中文与重复项，应用最终清洗', () => {
     const image = compose({}, {
       scene: ['1girl, close-up', 'pov', 'POV hands', 'pov_crotch', '走廊', 'rain', 'RAIN', 'side view'],
       nl: 'She turns.', negative: ['blur', 'blur', '中文', 'text'],
     });
     expect(image).toMatchObject({
-      position: 'P3', sourceLine: 9, tag: '1girl, close-up, rain, from side', nl: 'She turns.',
+      position: 'P3', sourceLine: 9, tag: '1girl, solo, close-up, rain, from side', nl: 'She turns.',
       negative: 'blur, text', size: 'portrait',
     });
   });
@@ -64,18 +64,475 @@ describe('本地组装 Base、锚点及画幅', () => {
   });
 });
 
+describe('W9 只按本帧场景和本人动作投影衣橱', () => {
+  const daily = mergeWardrobe(undefined, { top: 'black t-shirt', bottom: 'dark gray trousers' }, 134);
+  const empty = mergeWardrobe(daily, { mode: 'undress_all' }, 135);
+  const project = (state: string[], scene: string, ...motion: string[]) => compose({
+    shotSize: 'full body', characters: [{ ...boy, body: null, wardrobe: { ...daily, state } }],
+  }, { scene: [scene], actors: [actor('C02', ...motion)] }).characters[0].tag;
+
+  it('W9-1 完整衣槽仍清理旧露出状态，保留污损且不再露出内衣', () => {
+    const state = [
+      'lowered trousers, exposed penis, muddy', 'torn crotch black pantyhose', 'semen-stained black pantyhose feet',
+      '1.2::PANTS_DOWN::', 'cum on shirt', 'cumstained', 'exposed breasts', 'erection', 'unzipped jeans', 'open fly',
+      'dusty, bruised, torn shirt',
+    ];
+    const wardrobe = { ...daily, innerwear: 'black briefs', state };
+    const characters = [{ ...boy, body: null, wardrobe }, girl];
+    const before = structuredClone(wardrobe);
+    for (const place of ['mountain trail', 'living room']) {
+      const actors = [actor('C02', 'walking'), actor('C01', 'undressing')];
+      const frame = compose({ shotSize: 'full body', characters }, { scene: [place], actors });
+      expect(frame.characters[0].tag).toBe('boy, black t-shirt, dark gray trousers, muddy, dusty, bruised, torn shirt, walking');
+    }
+    expect(wardrobe).toEqual(before);
+  });
+
+  it('W9-1 本人明确露出或脱衣、私密及未知场景仍保留状态', () => {
+    const state = ['lowered trousers', 'torn crotch black pantyhose'];
+    for (const cue of ['open fly', 'nude', 'bottomless', 'bare chest', 'unbuttoning shirt']) {
+      expect(project(state, 'hallway', cue), cue).toContain(state.join(', '));
+    }
+    for (const place of ['hallway, bedroom', 'sofa, nsfw', 'mist']) {
+      expect(project(state, place), place).toContain(state.join(', '));
+    }
+    expect(compose({ characters: [{ ...boy, wardrobe: { ...empty, state } }] },
+      { scene: ['forest'] }).characters[0].tag).not.toMatch(/lowered|torn crotch/);
+  });
+
+  it('W9-2 绕过存档清洗的旧快照也只输出可见的妊娠特征', () => {
+    const visible = 'pregnant belly, visibly pregnant, heavily pregnant, large pregnant belly, baby bump';
+    const state = ['1.2::PREGNANT::, early pregnancy, possibly_pregnant, ' + visible];
+    const characters = [{ ...girl, body: null, wardrobe: { ...daily, state } }];
+    expect(compose({ characters }).characters[0].tag).toBe('girl, black t-shirt, ' + visible);
+  });
+
+  it.each(['unfinished building', 'unfinished steel-frame high-rise apartment', 'unfinished bare room', 'unfinished floor',
+    'unfinished high-rise', 'concrete apartment', 'concrete room', 'concrete building', 'concrete floor', 'concrete wall',
+    'construction_site', 'abandoned building', 'warehouse', 'factory', 'basement', 'garage', 'parking garage',
+    'rooftop edge', 'building edge', 'exterior red-brick wall'])('W9-3 %s 空衣槽和睡衣都恢复常服', place => {
+    const rescuer = { ...girl, body: null, wardrobe: { ...empty, top: 'oversized pajama shirt' } };
+    const characters = [{ ...boy, body: null, wardrobe: empty }, rescuer];
+    const frame = compose({ characters }, { scene: [place], actors: [actor('C01', 'kicking steel door')] });
+    expect(frame.characters.map(c => c.tag)).toEqual(['boy, black t-shirt', 'girl, black t-shirt, kicking steel door']);
+  });
+
+  it('W9-4 自由动作只清理本人的旧束缚，不影响同帧其他人或明确束缚的动作', () => {
+    const restraints = 'bound wrists, bound ankles, tied back to back, bound with rope, handcuffed, wrists tied, arms tied, tied up';
+    const state = [restraints, '1.2::TIED_BACK-TO-BACK::, bruised'];
+    const wardrobe = { ...daily, state };
+    const characters = [{ ...boy, wardrobe }, { ...girl, wardrobe }];
+    const frame = compose({ characters, shotSize: 'full body' }, { actors: [actor('C02', 'hugging girl tightly')] });
+    expect(frame.characters[0].tag).toContain('dark gray trousers, bruised, hugging girl tightly');
+    expect(frame.characters[1].tag).toContain(restraints);
+    for (const cue of ['both hands clutching his chest', 'right hand shoving', 'holding hands', 'dangling', 'reaching out',
+      'both arms wrapped around another', 'running', 'opening door', '1.2::STANDING_UP::']) {
+      expect(project(state, 'warehouse', cue), cue).toBe('boy, black t-shirt, dark gray trousers, bruised, ' + cue);
+    }
+    for (const cue of ['bound wrists', 'arms bound behind back', 'hands tied', 'sawing rope', 'wearing handcuffs']) {
+      expect(project(state, 'warehouse', 'walking', cue), cue).toContain(restraints);
+    }
+    expect(project(state, 'warehouse', 'standing')).toContain(restraints);
+  });
+
+  it('W9-5 同帧另一人明示裸身或主衣槽全空才给缺档者补常服，并按景别裁切', () => {
+    const visitor = { ...boy, body: null, wardrobe: null };
+    const guest = { ...girl, body: null, wardrobe: null };
+    for (const cue of ['nude', 'bare', 'topless', 'shirtless']) {
+      const frame = compose({ characters: [guest, visitor], shotSize: 'full body' },
+        { scene: ['entryway'], actors: [actor('C01', cue), actor('C02', 'walking in')] });
+      expect(frame.characters[0].tag).not.toContain('casual');
+      expect(frame.characters[1].tag).toBe('boy, casual shirt, dark trousers, walking in');
+    }
+    for (const wardrobe of [empty, { ...daily, state: ['hair down, 1.2::SHIRTLESS::'] }]) {
+      const characters = [guest, { ...boy, wardrobe }];
+      expect(compose({ characters, shotSize: 'full body' }, { scene: ['hallway'] }).characters[0].tag)
+        .toBe('girl, casual top, dark skirt');
+      expect(compose({ characters }, { scene: ['hallway'] }).characters[0].tag).toBe('girl, casual top');
+    }
+    expect(guest.wardrobe).toBeNull();
+    expect(visitor.wardrobe).toBeNull();
+  });
+
+  it('W9-5 不干涉警局常规推断、本人穿脱衣物、私密场景或画外观察者', () => {
+    const chief = { ...boy, body: null, wardrobe: null };
+    const scene = ['police station office'];
+    for (const partner of [girl, { ...girl, wardrobe: null }]) {
+      expect(compose({ characters: [chief, partner] }, { scene, actors: [actor('C01', 'bare feet')] })
+        .characters[0].tag).toBe('boy');
+    }
+    const characters = [chief, { ...girl, wardrobe: empty }];
+    for (const cue of ['blue police uniform', 'wearing a suit', 'pajamas', 'shirtless', 'bare chest', 'taking off jacket', 'undressing']) {
+      expect(compose({ characters }, { scene, actors: [actor('C02', cue)] }).characters[0].tag, cue).toBe('boy, ' + cue);
+    }
+    for (const place of ['bedroom, sofa', 'office, nsfw', 'indoors']) {
+      expect(compose({ characters }, { scene: [place] }).characters[0].tag).toBe('boy');
+    }
+    const pov = [{ ...girl, body: null, wardrobe: null }, { ...boy, wardrobe: empty }];
+    expect(compose({ characters: pov, camera: 'pov' }, { scene }).characters.map(c => c.tag)).toEqual(['girl']);
+  });
+});
+
+describe('W8-1/2 场景和穿衣状态只修正本帧衣橱', () => {
+  const empty = mergeWardrobe(boy.wardrobe!, { mode: 'undress_all' }, 2);
+  const dressed = 'boy, green shirt, black pants, white shoes';
+  const project = (wardrobe: typeof empty, scene: string, ...motion: string[]) => compose({
+    characters: [{ ...boy, body: null, wardrobe }], shotSize: 'full body',
+  }, { scene: [scene], actors: [actor('C02', ...motion)] }).characters[0].tag;
+
+  it.each(['rooftop', 'interrogation room', 'service_counter', 'stairwell', 'bleachers', 'waiting room', 'balcony', 'porch'])(
+    'W8-1 %s 按公共场景处理，优先于同帧的沙发', place => {
+      expect(project(empty, place)).toBe(dressed);
+      expect(project({ ...empty, top: 'silk pajamas' }, place + ', sofa')).toBe(dressed);
+      expect(project(empty, place + ', bedroom')).toBe('boy, nude');
+    },
+  );
+  it.each(['living room', 'dining room', 'kitchen', 'study', 'foyer', 'entryway', 'sofa', 'couch', 'coffee table', 'dining_table'])(
+    'W8-1 %s 恢复空槽、内衣或泳装，允许在家穿睡衣', place => {
+      for (const item of [{}, { innerwear: 'boxers' }, { bottom: 'swim trunks' }, { dress: 'swimsuit' }]) {
+        expect(project({ ...empty, ...item }, place)).toBe(dressed);
+      }
+      expect(project({ ...empty, top: 'silk pajamas' }, place)).toBe('boy, silk pajamas');
+      expect(project({ ...empty, outer: 'bathrobe' }, place)).toBe('boy, bathrobe');
+    },
+  );
+  it('W8-1 角色动作也能定位，旧半脱状态按本人清理，不写回旧档', () => {
+    const wardrobe = { ...empty, lastClothed: undefined, state: ['half-undressed jacket, hair down'] };
+    const characters = [{ ...girl, body: null, wardrobe }, { ...boy, body: null, wardrobe }];
+    const actors = [actor('C02', 'sitting on sofa', 'undressing')];
+    const frame = compose({ characters, shotSize: 'full body' }, { actors });
+    expect(frame.characters.map(ch => ch.tag)).toEqual([
+      'girl, casual top, dark skirt, hair down', 'boy, nude, half-undressed jacket, hair down, sitting on sofa, undressing',
+    ]);
+    expect(project({ ...wardrobe, top: 'blue shirt' }, 'foyer')).toBe('boy, blue shirt, hair down');
+    expect(wardrobe.state).toEqual(['half-undressed jacket, hair down']);
+  });
+  it('W8-1 私密场景、水边、洞穴、明确露肤或脱衣时不恢复', () => {
+    for (const cue of ['bedroom', 'bathroom', 'bed', 'sex', 'nsfw', 'pool', 'cave', 'shirtless', 'nude', 'undressing']) {
+      expect(project(empty, 'sofa, ' + cue), cue).toBe('boy, nude');
+    }
+    for (const cue of ['bottomless', 'bare chest', 'briefs', 'underwear', 'undressing', 'taking off shirt', 'swim trunks']) {
+      expect(project(empty, 'kitchen', cue), cue).not.toContain('green shirt');
+    }
+    expect(project(empty, 'sofa', 'lying on bed')).toBe('boy, nude, lying on bed');
+  });
+  it('W8-1 旧档把睡衣记在内衣槽或残留衣物状态时仍尊重本帧穿着', () => {
+    expect(project({ ...empty, innerwear: 'blue pajamas' }, 'kitchen')).toBe('boy, blue pajamas');
+    const stale = { ...empty, state: ['wrinkled shirt'] };
+    expect(project(stale, 'living room', 'bottomless')).not.toContain('green shirt');
+    expect(project(stale, 'living room', 'briefs')).not.toContain('green shirt');
+  });
+  it.each(['unzipped pants', 'unzipped trousers', 'unzipped jeans', 'unzipped shorts', 'unzipped slacks', 'unzipped fly',
+    'open fly', 'unbuttoned shirt', 'disheveled blouse', 'rumpled jacket', 'wrinkled coat', 'torn uniform', 'tattered dress',
+    'stained skirt', 'wet pants', 'muddy trousers', 'dusty sweater', 'wet top', 'unbuttoned collar', 'loosened collar',
+    'loosened tie', '1.2::LOOSENED_NECKTIE::'])('W8-2 %s 恢复常服且保留状态原词', tag => {
+    const wardrobe = { ...empty, state: ['nude, ' + tag] };
+    expect(project(wardrobe, 'mist')).toBe(dressed + ', ' + tag);
+    expect(project(wardrobe, 'mist', 'shirtless')).not.toContain('green shirt');
+    expect(wardrobe.state).toEqual(['nude, ' + tag]);
+  });
+  it('W8-2 非衣物、未指定衣物或衣槽已有外衣时不替换', () => {
+    for (const tag of ['wet hair', 'torn paper', 'unzipped bag', 'dirty collar', 'loosened grip', 'unbuttoned']) {
+      expect(project({ ...empty, state: [tag] }, 'mist')).toBe('boy, nude, ' + tag);
+    }
+    expect(project({ ...empty, top: 'blue shirt', state: ['unbuttoned shirt'] }, 'mist')).toBe('boy, blue shirt, unbuttoned shirt');
+  });
+});
+
+describe('W8-3 POV 画外描述不算入镜', () => {
+  const wardrobe = mergeWardrobe(undefined, { mode: 'undress_all' }, 1);
+  const pov = { camera: 'pov' as const, characters: [girl, { ...boy, wardrobe }] };
+  const project = (motion: string, nl = '') => compose(pov, {
+    scene: ['pov hands'], actors: [{ ref: 'C02', motion: ['head out of frame', motion], nl }],
+  });
+  it.each(['pov hands out of frame', 'knees resting out of frame', '1.2::ARMS_IMPLIED::', 'lower edge implied',
+    'source#holding hands out of frame'])('%s 不保留空壳观察者或双手', motion => {
+    expect(project(motion).tag).toBe('1girl, solo, pov, upper body');
+    expect(project(motion).characters).toHaveLength(1);
+  });
+  it.each(['His POV hands out of frame.', 'Hands are out of frame.', 'Knees resting out of frame.',
+    'Only his arms are implied.', 'Implied hands at the lower edge.'])('NL 的 %s 不能单独保留观察者', nl => {
+    expect(project('', nl).characters).toHaveLength(1);
+  });
+  it.each(['shoulder', 'shoulders'])('仅 %s 入镜时补躯干覆盖，不因画外手臂补袖子或双手', part => {
+    const visible = part + ' visible at bottom edge';
+    const frame = project(visible + ', pov hands out of frame', 'His hands are implied.');
+    expect(frame.tag).not.toContain('pov hands');
+    expect(frame.characters[1].tag).toBe('boy, head out of frame, ' + visible + ', nude');
+  });
+  it('混合描述仍按可见手数和部位投影，保留原 NL 和非观察者动作', () => {
+    const nl = 'Both hands out of frame, but his right hand is visible.';
+    const frame = project('knees resting out of frame', nl);
+    expect(frame.characters[1]).toMatchObject({ tag: 'boy, head out of frame, bare arms', nl });
+    expect(frame.tag).not.toContain('pov hands');
+    expect(project('pov hands, lower edge implied').tag).toContain('pov hands');
+    expect(project('', 'His hands are out of frame and his shoulders are visible.').characters[1].tag)
+      .toBe('boy, head out of frame, nude');
+    expect(project('', 'His arms and hands are out of frame.').characters).toHaveLength(1);
+    expect(compose({}, { actors: [actor('C01', 'hands out of frame')] }).characters[0].tag).toContain('hands out of frame');
+  });
+});
+
+describe('W7-2/3 旧外貌与本帧双眼可见性', () => {
+  it('直接投影旧快照也剔除同貌、亲属和临时伤痕，保留复合发型', () => {
+    const body = { ...girl.body!, body: 'identical twin sister, tall, soot smudges on face, twin braids',
+      extra: 'subtle resemblance to Liu Yifei, freckles, resembles Wu Yifan, twintails, minor scrapes on arms' };
+    const { tag } = compose({ characters: [{ ...girl, body, wardrobe: null }] }).characters[0];
+    expect(tag).toBe('girl, sky blue hair, long hair, gold eyes, tall, twin braids, freckles, twintails');
+    expect(body.body).toContain('identical twin sister');
+  });
+  it.each(['gauze wrapped over eyes', 'blindfolded', '1.3::BANDAGES_OVER_BOTH_EYES::', 'eyes bandaged'])(
+    'F89 %s 来自动作或衣橱时均跳过整段眼部档案', cover => {
+      const body = { ...girl.body!, eyes: 'dark eyes, sparkling pupils' };
+      for (const inState of [true, false]) {
+        const wardrobe = { ...outfit, state: inState ? [cover] : [] };
+        const actors = [actor('C01', inState ? '' : cover, 'looking at viewer', 'head tilted')];
+        const { tag } = compose({ characters: [{ ...girl, body, wardrobe }] }, { actors }).characters[0];
+        expect(tag).toContain(cover);
+        expect(tag).toContain('head tilted');
+        expect(tag).not.toMatch(/dark eyes|sparkling pupils|looking at/);
+      }
+    },
+  );
+  it('单眼包扎仍投影另一只眼的颜色和视线', () => {
+    const { tag } = compose({}, { actors: [actor('C01', 'bandage over left eye', 'looking to the side')] }).characters[0];
+    expect(tag).toContain('gold eyes');
+    expect(tag).toContain('looking to the side');
+  });
+});
+
+describe('W7-5/6 当前镜头与衣橱的冲突', () => {
+  it('F93_3 楼末已脱衣，过渡帧仍穿着完整内衣', () => {
+    const wardrobe = mergeWardrobe(undefined, { mode: 'undress_all' }, 93);
+    const actors = [actor('C01', 'dress slipping off shoulders', 'white lace bra exposed')];
+    const image = compose({ characters: [{ ...girl, wardrobe }] }, { actors });
+    expect(image.characters[0].tag).toContain('bare shoulders, dress slipping off shoulders, white lace bra exposed');
+    expect(image.characters[0].tag).not.toMatch(/nude|nipples|topless/);
+  });
+  it.each(['unconscious', 'sleeping', 'asleep', 'passed out', '1.2::FAINTED::'])(
+    'F94_6 清醒动作只覆盖本人的旧 %s，保留本帧明确的睡眠状态', stale => {
+      const wardrobe = { ...outfit, state: [stale + ', hair down'] };
+      const characters = [{ ...girl, wardrobe }, { ...boy, wardrobe }];
+      const project = (...motion: string[]) => compose({ characters }, { actors: [actor('C01', ...motion)] }).characters;
+      const [awake, other] = project('sitting on bed', 'guarded expression', 'looking to the side');
+      expect(awake.tag).not.toContain(stale);
+      expect(awake.tag).toContain('hair down');
+      expect(other.tag).toContain(stale);
+      expect(project('sitting', 'asleep')[0].tag).toContain(stale);
+      expect(project('lying down')[0].tag).toContain(stale);
+      expect(wardrobe.state).toEqual([stale + ', hair down']);
+    },
+  );
+  it.each(['standing', 'speaking', 'glaring', 'wide eyes', 'looking at C02', 'smiling', 'clutching blanket to chest',
+    'pointing', '1.2::WAVING::'])('%s 单独出现即可推翻旧昏迷状态', motion => {
+    const characters = [{ ...girl, wardrobe: { ...outfit, state: ['unconscious'] } }];
+    expect(compose({ characters }, { actors: [actor('C01', motion)] }).characters[0].tag).not.toContain('unconscious');
+  });
+  it.each([true, false])('F95 公共场景滤除半脱状态，既有常服 %s', clothed => {
+    const state = ['half-undressed jacket, hair down', 'half_undressed'];
+    const wardrobe = { ...(clothed ? outfit : mergeWardrobe(undefined, { mode: 'undress_all' }, 95)), state };
+    const frame = (place: string, motion: string) => compose({ characters: [{ ...girl, wardrobe }] },
+      { scene: [place], actors: [actor('C01', motion)] }).characters[0].tag;
+    const street = frame('campus', 'walking');
+    expect(street).not.toMatch(/half[-_ ]undressed/);
+    expect(street).toContain('hair down');
+    expect(frame('campus', 'undressing')).toContain('half-undressed jacket');
+    expect(frame('bedroom', 'sitting')).toContain('half-undressed jacket');
+    expect(wardrobe.state).toEqual(state);
+  });
+});
+
+describe('W7-7 F96 动作和叙述按本帧站位指认人物', () => {
+  const left = { ...girl, id: 'C04' }, center = { ...girl, id: 'C20', canonical: '林女士' };
+  const right = { ...boy, id: 'C03' };
+  const characters = [right, center, left];
+  it('由原始站位解析多处引用和重映射 ID，排序后手部动作仍指向左侧', () => {
+    const actors = [
+      { ...actor('C20', 'sitting in center', 'leaning toward C04', "one hand gently patting C04's hand", 'looking at C03'),
+        nl: 'She leans toward C04 and pats C77’s hand. C03 watches.' },
+      actor('C77', '1.2::ON_LEFT::', 'speaking with C20'), actor('C03', 'seated on the right', 'patting_C77'),
+    ];
+    const result = compose({ characters }, { actors, nl: 'C20 sits with C04 and C03. Rain falls.' },
+      { resolveRef: ref => ref === 'C77' ? 'C04' : ref });
+    expect(result.characters.map(c => c.name)).toEqual([left.canonical, center.canonical, right.canonical]);
+    expect(result.characters[0].tag).toContain('speaking with girl in center');
+    expect(result.characters[1].tag).toContain("leaning toward girl on left, one hand gently patting girl on left's hand, looking at boy on right");
+    expect(result.characters[1].nl).toBe("She leans toward girl on left and pats girl on left's hand. boy on right watches.");
+    expect(result.characters[2].tag).toContain('patting girl on left');
+    expect(result.nl).toBe('girl in center sits with girl on left and boy on right. Rain falls.');
+    expect(JSON.stringify(result)).not.toMatch(/\bC\d+/);
+  });
+  it('双人镜替换任意介词和两种所有格，整条 ID 与未解析世界引用仍丢弃', () => {
+    const actors = [{ ...actor('C01', "chest pressed against C02's back", 'both arms wrapped around C02’s waist',
+      'looking down at C02', 'laughing with C02', 'C02', '1.2::C02::', 'standing with C02 in W2'),
+      nl: 'She rests against C02. C02. In W2.' }];
+    const result = compose({ characters: [girl, boy] }, { actors, nl: "She touches C02's sleeve." });
+    expect(result.characters[0].tag).toContain("chest pressed against another's back, both arms wrapped around another's waist, looking down at another, laughing with another");
+    expect(result.characters[0].tag.split(', ')).not.toContain('another');
+    expect(result.characters[0].tag).not.toMatch(/standing|C02|W2/);
+    expect(result.characters[0].nl).toBe('She rests against another.');
+    expect(result.nl).toBe("She touches another's sleeve.");
+  });
+  it('本楼重映射与旧 ID 都在场时，动作和角色绑定使用同一个解析结果', () => {
+    const actors = [actor('C03', 'on left'), actor(right.canonical, 'on right'), actor('C20', 'in center', 'looking at C03')];
+    const result = compose({ characters }, { actors, nl: 'She waves at C03.' },
+      { resolveRef: ref => ref === 'C03' ? 'C04' : ref });
+    expect(result.characters[0].name).toBe(left.canonical);
+    expect(result.characters[1].tag).toContain('looking at girl on left');
+    expect(result.nl).toBe('She waves at girl on left.');
+  });
+  it('未知、重复站位或性别不明时不伪造方向', () => {
+    const actors = [actor('C04', 'on left'), actor('C03', 'on left'),
+      actor('C20', 'looking at C03', 'touching C04’s hand', 'with C99', 'talking to C20')];
+    const result = compose({ characters }, { actors });
+    expect(result.characters[1].tag).toContain("looking at another, touching another's hand, with another, talking to another");
+    const unknown = compose({ characters: [right, center, { ...left, gender: 'other' }] },
+      { actors: [actor('C04', 'on left'), actor('C20', 'reaching toward C04')] });
+    expect(unknown.characters[1].tag).toContain('reaching toward another');
+  });
+});
+
+describe('W7-8 F97 男性年龄与人数分开投影', () => {
+  it.each([
+    ['body', 'lean weathered elderly build', 'old man'], ['hair', 'short gray hair, grandpa', 'old man'],
+    ['eyes', 'sharp aged dark eyes', 'old man'], ['extra', 'wrinkled skin', 'old man'],
+    ['body', 'middle-aged man', 'mature male'], ['extra', 'middle aged', 'mature male'],
+    ['body', 'middle-aged, wrinkled face', 'old man'], ['body', 'muscular', 'boy'],
+  ])('%s 含 %s 时以 %s 开头，不修改 Base 人数', (key, cue, lead) => {
+    const person = { ...boy, body: { ...boy.body!, [key]: cue } };
+    const image = compose({ characters: [person, { ...boy, id: 'C03' }] });
+    expect(image.tag).toBe('2boys, upper body, rain');
+    expect(image.characters[0].tag.split(', ')[0]).toBe(lead);
+    expect(image.characters[1].tag).toMatch(/^boy, /);
+  });
+  it('年长 POV 男性仍按男性局部块处理，女性不改前缀', () => {
+    const body = { ...boy.body!, body: 'elderly' };
+    const characters = [{ ...girl, body }, { ...boy, body }];
+    const image = compose({ characters, camera: 'pov' }, { actors: [actor('C02', 'pov hands')] });
+    expect(image.tag).toContain('1girl, 1boy');
+    expect(image.characters[0].tag).toMatch(/^girl, /);
+    expect(image.characters[1].tag).toMatch(/^old man, head out of frame, pov hands/);
+  });
+  it('动作复述的男性人数或性别标签不能抵消年龄锚点', () => {
+    const body = { ...boy.body!, body: 'middle-aged' };
+    const image = compose({ characters: [{ ...boy, body }] }, { actors: [actor('C02', 'boy', '1boy', 'waving')] });
+    expect(image.tag).toContain('1boy, solo');
+    expect(image.characters[0].tag).toMatch(/^mature male, /);
+    expect(image.characters[0].tag).not.toContain('boy');
+  });
+});
+
+describe('W3-2 泛人数与性别锚点', () => {
+  it.each(['2people', '2 people', 'multiple people', 'multiple_others', '1.2::2others::'])(
+    '双人镜移除 %s 并补全性别和关系', count => {
+      const image = compose({ characters: [boy, girl] }, { scene: [count, 'rain'] });
+      expect(image.tag).toBe('1girl, 1boy, hetero, girl focus, upper body, rain');
+    },
+  );
+  it('三人镜以可见人数替换泛人数和模糊性别人数', () => {
+    const characters = [boy, girl, { ...girl, id: 'C03', canonical: '小红' }];
+    expect(compose({ characters }, { scene: ['3people, rain'] }).tag).toBe('2girls, 1boy, upper body, rain');
+    expect(compose({ characters }, { scene: ['3people, multiple girls, rain'] }).tag).toBe('2girls, 1boy, upper body, rain');
+  });
+  it('全为 other 保留泛人数，部分已知时仍输出已知性别', () => {
+    const other = { ...girl, gender: 'other' as const };
+    const scene = ['2people', 'rain'];
+    expect(compose({ characters: [other, { ...boy, gender: 'other' }] }, { scene }).tag).toBe('upper body, 2people, rain');
+    expect(compose({ characters: [other, boy] }, { scene }).tag).toBe('1boy, upper body, rain');
+  });
+});
+
+describe('W5-1 第三人称按实际角色重算人数', () => {
+  const secondBoy = { ...boy, id: 'C03', canonical: '阿明' };
+  it('三人镜修正颠倒的性别数量，同时去除泛人数和 solo', () => {
+    const scene = ['1boy, 2girls, multiple people, solo, rain'];
+    expect(compose({ characters: [girl, boy, secondBoy] }, { scene }).tag).toBe('1girl, 2boys, upper body, rain');
+  });
+  it('双人镜覆盖带权重的人数，按实际组合补关系词', () => {
+    const scene = ['1.2::2_girls::, 2 others, solo, rain'];
+    expect(compose({ characters: [boy, girl] }, { scene }).tag).toBe('1girl, 1boy, hetero, girl focus, upper body, rain');
+    expect(compose({ characters: [boy, secondBoy] }, { scene }).tag).toBe('2boys, upper body, rain');
+  });
+  it('全为 other 的多人镜也删除 solo，但保留泛人数', () => {
+    const characters = [girl, boy].map(person => ({ ...person, gender: 'other' as const }));
+    expect(compose({ characters }, { scene: ['solo, 2people'] }).tag).toBe('upper body, 2people');
+  });
+});
+
+describe('W3-3 多人横向站位', () => {
+  const middle = { ...girl, id: 'C03', canonical: '小红' };
+  const characters = [boy, girl, middle];
+  it.each([
+    ['standing on left', 'sitting in the center', 'seated on the right'],
+    ['kneeling slightly behind another on the left', 'standing center', 'crouching in front on right'],
+    ['lying on back on left', 'in center', 'lying back on the right'],
+    ['foreground center-left', 'kneeling in center', 'foreground center-right'],
+    ['smiling, on the left', 'seated in the center', '1.2::on_right::'],
+    ['sitting on sofa on left', 'standing in center', 'standing near wall on right'],
+  ])('按 %s / %s / %s 排序，动作、姓名和 NL 一起移动', (left, center, right) => {
+    const actors = [
+      { ...actor('C03', center), nl: 'She waits.' }, { ...actor('C02', right), nl: 'He waves.' },
+      { ...actor('C77', left), nl: 'She smiles.' },
+    ];
+    const result = compose({ characters }, { actors });
+    expect(result.characters).toMatchObject([
+      { name: '小青', tag: expect.stringContaining(left), nl: 'She smiles.' },
+      { name: '小红', tag: expect.stringContaining(center), nl: 'She waits.' },
+      { name: '阿林', tag: expect.stringContaining(right), nl: 'He waves.' },
+    ]);
+    expect(characters.map(c => c.canonical)).toEqual(['阿林', '小青', '小红']);
+  });
+  it('未知位置按中间处理，中位与相同站位都保持原相对顺序', () => {
+    const other = { ...boy, id: 'C04', canonical: '阿明' };
+    const actors = [actor('C02', 'on right'), actor('C03', 'in the center'), actor('C04', 'foreground right')];
+    const result = compose({ characters: [...characters, other] }, { actors });
+    expect(result.characters.map(c => c.name)).toEqual(['小青', '小红', '阿林', '阿明']);
+  });
+  it.each(['', 'on the right', 'facing left', 'looking at left', 'left hand', 'left arm', 'left leg',
+    'left foot', 'left cheek', 'on the left cheek', 'standing on left leg', 'foreground left hand'])(
+    '右位加「%s」不足两个不同站位，不改变原顺序', phrase => {
+      const actors = [actor('C02', 'standing on right'), actor('C01', phrase)];
+      expect(compose({ characters }, { actors }).characters.map(c => c.name)).toEqual(['阿林', '小青', '小红']);
+    },
+  );
+  it('POV 即使站位明确也不排序', () => {
+    const actors = [actor('C02', 'pov hands', 'on right'), actor('C01', 'sitting on left')];
+    expect(compose({ characters: [boy, girl], camera: 'pov' }, { actors }).characters.map(c => c.name))
+      .toEqual(['阿林', '小青']);
+  });
+});
+
 describe('角色和动作绑定', () => {
   it('角色按快照顺序，支持 ID 重映射与规范名，未知引用不能占位', () => {
     const image = compose({ characters: [girl, boy] }, {
-      actors: [actor('未知', 'walking'), actor('阿林', 'sitting'), actor('C77', 'waving')],
+      actors: [actor('未知', 'walking'), actor('阿林', 'sitting'), { ...actor('C77', 'waving'), nl: 'She waves.' }],
     });
     expect(image.characters).toMatchObject([
-      { name: '小青', tag: expect.stringContaining('waving'), nl: 'Action C77' },
+      { name: '小青', tag: expect.stringContaining('waving'), nl: 'She waves.' },
       { name: '阿林', tag: expect.stringContaining('sitting'), nl: 'Action 阿林' },
     ]);
     const missing = compose({ characters: [girl, boy] }, { actors: [actor('C02', 'jumping')] });
     expect(missing.characters[0].tag).not.toContain('jumping');
     expect(missing.characters[0].nl).toBe('');
+  });
+
+  it('快照、动态、场景、负面词和 NL 都按片段过滤内部引用和精确占位词', () => {
+    const image = compose({ characters: [{
+      ...girl, body: { ...girl.body!, hair: 'hair like C08', extra: 'None, identical twin features to C08, glasses' },
+      wardrobe: { ...outfit, outer: 'n/a', top: 'same_as_C06', state: ['unknown', 'from W1', 'empty hands'] },
+    }] }, {
+      scene: ['rain, W1, NULL', 'same as c08', 'empty street'], negative: ['nil, W2, blur', 'nothing'],
+      nl: 'Same as C06. Rain falls.',
+      actors: [{ ref: 'C01', motion: ['same as C123, red hair, NA, smiling'], nl: 'She smiles. Identical twin features to C08.' }],
+    });
+    expect(image).toMatchObject({
+      tag: '1girl, solo, upper body, rain, empty street', negative: 'blur', nl: 'Rain falls.',
+      characters: [{ tag: 'girl, gold eyes, tall, glasses, silk dress, silk undershirt, silver necklace, empty hands, red hair, smiling',
+        nl: 'She smiles.' }],
+    });
+    expect(compose({}, { nl: 'none', actors: [actor('C77', 'waving')] })).toMatchObject({
+      nl: '', characters: [{ nl: '', tag: expect.stringContaining('waving') }],
+    });
   });
 
   it('固定外貌优先，动态发色冲突、衣物和状态重复、脏值按词清理', () => {
@@ -124,11 +581,301 @@ describe('角色和动作绑定', () => {
     const other = { ...boy, id: 'C03', canonical: '阿明' };
     const image = compose({ camera: 'pov', characters: [boy, other] }, { actors: [actor('C03', 'pov hands')] });
     expect(image.characters[0].tag).toContain('black hair');
-    expect(image.characters[1].tag).toBe('boy, head out of frame, pov hands');
+    expect(image.characters[1].tag).toBe('boy, head out of frame, pov hands, green sleeves');
     expect(compose({ camera: 'pov', characters: [boy] }).characters[0].tag).toContain('black hair');
     expect(compose({ camera: 'pov', characters: [boy, girl] },
       { actors: [actor('C02', 'sitting on chair')] }).characters[0].tag).toContain('black hair');
   });
+});
+
+describe('W5-3 / W5-5 旧档的痕迹和眼睛投影', () => {
+  it('旧档 body 和 extra 去除临时痕迹，保留永久特征和本帧新增伤势', () => {
+    const body = { ...boy.body!, body: 'fair skin, bite marks, bruised wrist, tattoo', extra: 'stubble, wet skin, band-aid, deep scar' };
+    const { tag } = compose({ characters: [{ ...boy, body }] }, { actors: [actor('C02', 'red mark on cheek')] }).characters[0];
+    expect(tag).toBe('boy, black hair, short hair, brown eyes, fair skin, tattoo, stubble, deep scar, green shirt, red mark on cheek');
+    expect(body.body).toContain('bite marks');
+  });
+  it.each(['half-closed eyes', 'half closed eyes', 'partially closed eyes', 'semi-closed eyes',
+    '1.2::HALF_CLOSED_EYES::', 'sleepy with half-shut eyes'])('%s 不删除档案瞳色', cue => {
+    const person = { ...girl, body: { ...girl.body!, eyes: 'dark brown eyes' } };
+    const { tag } = compose({ characters: [person] }, { actors: [actor('C01', cue)] }).characters[0];
+    expect(tag).toContain('dark brown eyes');
+    expect(tag).toContain(cue);
+  });
+  it.each(['closed eyes', 'eyes closed', 'shut eyes', 'eyes shut', 'smiling with closed eyes'])('%s 仍隐藏瞳色', cue => {
+    expect(compose({}, { actors: [actor('C01', cue)] }).characters[0].tag).not.toContain('gold eyes');
+  });
+});
+
+describe('W4-1 摘镜只作用于当前角色和当前帧', () => {
+  const person = {
+    ...girl, body: { ...girl.body!, extra: 'small thin-rimmed glasses, freckles, no makeup' },
+    wardrobe: { ...outfit, accessory: 'silver necklace, eyeglasses' },
+  };
+  it.each(['no glasses', 'without glasses', 'not wearing thin-framed glasses', 'glasses lost', 'glasses removed',
+    'glasses off', 'took off glasses', 'removed her glasses', 'thin-framed glasses lost in sea',
+    '1.2::SUNGLASSES_MISSING::', 'spectacles broken', 'eyeglasses gone'])('%s 在 motion 和原始 state 清洗前生效', change => {
+    const other = { ...boy, body: { ...boy.body!, extra: 'wearing thin-framed glasses' } };
+    for (const fromState of [false, true]) {
+      const current = fromState ? { ...person, wardrobe: { ...person.wardrobe, state: ['soaked, ' + change] } } : person;
+      const motion = fromState ? 'waving' : 'waving, ' + change;
+      const [a, b] = compose({ characters: [current, other] }, { actors: [actor('C77', motion)] }).characters;
+      expect(a.tag).not.toMatch(/glasses|spectacles/i);
+      expect(a.tag).toContain('freckles, no makeup');
+      expect(a.tag).toContain('silver necklace');
+      expect(a.tag).toContain('waving');
+      expect(b.tag).toContain('wearing thin-framed glasses');
+    }
+    expect(compose({ characters: [person] }).characters[0].tag).toContain('small thin-rimmed glasses');
+  });
+
+  it('直接合成未清洗的 F42/F45 外貌时，剔除否定片段且不把它当成当镜动作', () => {
+    const body = { ...girl.body!, body: 'tall, no glasses, no bra', extra: 'thin-framed glasses lost in sea, no panties, glasses' };
+    const frame = compose({ characters: [{ ...girl, body }] }, { scene: ['beach, no glasses'] });
+    expect(frame.tag).toBe('1girl, solo, upper body, beach');
+    const { tag } = frame.characters[0];
+    expect(tag).toContain('tall, no bra, no panties, glasses');
+    expect(tag).not.toMatch(/no glasses|lost/);
+  });
+});
+
+describe('W2 单帧清洗', () => {
+  it('W2-1/2 绕过 store 的旧档仍清洗，角色当帧表情和合法标准词照常输出', () => {
+    const person = {
+      ...girl, body: { ...girl.body!, body: 'refined delicate face, bright smile', extra: 'cold beauty, flustered' },
+      wardrobe: { ...outfit, accessory: 'silver ring, flower crown lost', state: [
+        'composed, cold, dominant', 'panicked', 'one shoe missing', 'neck bandage free with cut mark', 'no makeup',
+      ] },
+    };
+    const motion = ['without a jacket', 'removed her glasses', 'flower crown lost', 'neck bandage-free with cut mark',
+      'one shoe missing', 'no longer wearing hat', 'no bra', 'no panties', 'one barefoot', 'backless', 'teary eyes', 'shy scared expression'];
+    const { tag } = compose({ characters: [person], shotSize: 'full body' }, { actors: [actor('C01', ...motion)] }).characters[0];
+    expect(tag).toContain('refined delicate face, cold beauty');
+    expect(tag).toContain('silver ring, no makeup, no bra, no panties, one barefoot, backless, teary eyes, shy scared expression');
+    expect(tag).not.toMatch(/smile|flustered|composed|, cold,|dominant|panicked|bandage|cut mark|shoe|crown|glasses|jacket|hat/);
+  });
+
+  it.each([
+    ['long wavy dark brown hair tied in high ponytail', 'hair down', 'long wavy dark brown hair'],
+    ['shoulder-length dark brown hair pinned up with a simple wooden hairpin', 'loose hair', 'shoulder-length dark brown hair'],
+    ['black hair gathered into a bun', 'untied_hair', 'black hair'],
+    ['black hair, high ponytail, wooden hairpin', 'flowing hair', 'black hair'],
+    ['black hair, twintails, braid, hair bun', 'hair spread out', 'black hair'],
+    ['black hair, low ponytail', 'high ponytail', 'black hair'],
+    ['long black hair in a low ponytail', 'hair down', 'long black hair'],
+    ['black hair styled in twintails', 'braided hair', 'black hair'],
+    ['black hair bound in a braid', 'double bun', 'black hair'],
+    ['black hair worn in a side ponytail', 'half updo', 'black hair'],
+    ['long black hair tied in a high ponytail', 'hair untied', 'long black hair'],
+    ['long black hair tied in a high ponytail', 'untied hair', 'long black hair'],
+    ['long black hair tied in a high ponytail', 'hair spread', 'long black hair'],
+    ['long black hair tied in a high ponytail', 'hair spread on pillow', 'long black hair'],
+    ['long black hair tied in a high ponytail', 'messy hair spread', 'long black hair'],
+    ['long black hair tied in a high ponytail', 'loose messy hair', 'long black hair'],
+  ])('W2-6/W3-5 %s 临时改为 %s，保留颜色和长度，不改写下一帧', (hair, change, expected) => {
+    const person = { ...girl, body: { ...girl.body!, hair } };
+    for (const state of [false, true]) {
+      const characters = [{ ...person, wardrobe: { ...outfit, state: state ? [change] : [] } }];
+      const actors = [actor('C01', state ? 'waving' : change)];
+      const tag = compose({ characters }, { actors }).characters[0].tag;
+      expect(tag).toContain('girl, ' + expected + ', gold eyes');
+      expect(tag).toContain(change);
+      expect(person.body.hair).toBe(hair);
+    }
+    expect(compose({ characters: [person] }).characters[0].tag).toContain('girl, ' + hair + ', gold eyes');
+  });
+
+  it('W2-6 同款马尾、已遗失的发簪和别人的临时发型不会清掉固定发型', () => {
+    const hair = 'long brown hair tied in high ponytail';
+    const characters = [{ ...girl, body: { ...girl.body!, hair } }, boy];
+    const actors = [actor('C02', 'hair down'), actor('C01', 'high ponytail', 'hairpin lost')];
+    const result = compose({ characters }, { actors });
+    expect(result.characters[0].tag).toContain(hair);
+    expect(result.characters[0].tag).not.toContain('hairpin');
+  });
+
+  it.each(['upper body', 'portrait', 'close-up', 'extreme close-up'])('W2-7 %s 裁掉画外脚踝，foot focus 例外', shotSize => {
+    const state = ['bare swollen ankle', 'barefoot', 'bare_foot', 'bare feet', 'muddy sneakers', 'boots scuffed',
+      'white stockings', 'dirty socks', 'tights', 'heels', 'single shoe', 'damp hair', 'rolled sleeves'];
+    const characters = [{ ...girl, wardrobe: { ...outfit, state } }];
+    const tag = compose({ characters, shotSize }).characters[0].tag;
+    expect(tag).toContain('damp hair, rolled sleeves');
+    expect(tag).not.toMatch(/bare|ankle|sneaker|boot|stocking|sock|tights|heel|shoe/);
+    expect(compose({ characters, shotSize }, { scene: ['foot focus'] }).characters[0].tag).toContain('bare swollen ankle');
+  });
+
+  it.each([
+    ['full body', 'full body, portrait, landscape, square', 'full body'],
+    ['upper body', 'portrait, landscape', 'upper body'],
+    ['portrait', 'portrait, full body', 'portrait'],
+    ['', 'portrait, landscape, square', 'portrait'],
+    ['', 'medium shot, wide medium shot', 'wide medium shot'],
+    ['medium shot', 'wide medium shot, medium shot', 'medium shot'],
+    ['cowboy shot', 'full body, cowboy shot, upper body', 'cowboy shot'],
+    ['', 'close-up, extreme close-up, portrait', 'extreme close-up'],
+    ['square', 'square, landscape', ''],
+  ])('W2-7 %s 与场景 %s 合成后只保留有效景别', (shotSize, sizes, expected) => {
+    const scene = [sizes, 'landscape painting', 'town square', 'portrait on wall'];
+    const image = compose({ shotSize }, { scene });
+    expect(image.tag).toBe(['1girl, solo', expected, 'landscape painting, town square, portrait on wall'].filter(Boolean).join(', '));
+  });
+
+  it('W2-7 按 Base 最终景别裁切，不允许动态景别或尺寸覆盖', () => {
+    const motion = ['full body, cowboy shot, medium shot, wide medium shot, upper body, lower body',
+      'close-up, extreme close-up, wide shot, long shot, portrait, landscape, square', 'smiling'];
+    const image = compose({ shotSize: 'full body' }, { scene: ['upper body'], actors: [actor('C01', ...motion)] });
+    expect(image.tag).toBe('1girl, solo, upper body');
+    expect(image.characters[0].tag).toContain('smiling');
+    expect(image.characters[0].tag).not.toMatch(/jeans|boots|socks|shot|body|close|portrait|landscape|square/);
+  });
+
+  it('W2-7 动作保留第一选项和惯用语，先换写关系与所有格再过滤剩余 ID', () => {
+    const actors = [actor('C01', 'arms crossed slightly or straight posture, more or less upright',
+      'looking at C01', 'looking at back of C08', "holding C04's hand", 'touching C4’s shoulder',
+      'toward C08', 'next_to_C100', 'gazing at c07', 'facing C1 or W9', 'inside W2', 'C03 waves', 'behind C01 in W3')];
+    const { tag } = compose({}, { actors }).characters[0];
+    expect(tag).toContain('arms crossed slightly, more or less upright, looking at another, looking at back of another');
+    expect(tag).toContain("holding another's hand, touching another's shoulder, toward another, next to another, gazing at another, facing another");
+    expect(tag).toContain('another waves');
+    expect(tag).not.toMatch(/[CW]\d|straight posture|inside|behind/i);
+  });
+});
+
+describe('W2-8 POV 观察者入镜', () => {
+  const pov = { camera: 'pov' as const, characters: [girl, boy] };
+  it.each(['', 'head out of frame', 'head out of frame, pov', 'looking at C01', 'black hair, brown eyes, black pants'])(
+    '纯观看 %s 清除空壳男块和旧人数，只留单人 POV', motion => {
+      const actors = motion ? [actor('C02', motion)] : [];
+      for (const scene of [['rain'], ['1girl, 1boy, hetero, girl focus, pov hands, rain']]) {
+        const result = compose(pov, { scene, actors });
+        expect(result.tag).toBe('1girl, solo, pov, upper body, rain');
+        expect(result.characters.map(c => c.name)).toEqual(['小青']);
+      }
+    },
+  );
+  it('剔除观察者后多人计数也重新计算，第三人称不剔角色', () => {
+    const other = { ...girl, id: 'C03', canonical: '小红' };
+    const shot = { ...pov, characters: [boy, girl, other] };
+    const result = compose(shot, { scene: ['1boy, 2girls, hetero, girl focus'] });
+    expect(result.tag).toBe('2girls, upper body');
+    expect(result.characters.map(c => c.name)).toEqual(['小青', '小红']);
+    expect(compose({ characters: [girl, boy] }).characters).toHaveLength(2);
+  });
+  it.each(['holding chocolate bar', 'placing flower crown', 'massaging foot', 'adjusting collar', 'visible cuff',
+    'wrist', 'hands clasped', 'shirt collar', 'source#offer', 'target#offer', 'mutual#high five'])(
+    '观察者入镜 %s 保留角色、交互和双人人数', motion => {
+      const result = compose(pov, { scene: ['1girl, solo'], actors: [actor('C02', motion)] });
+      expect(result.tag).toBe('1girl, 1boy, hetero, girl focus, pov, upper body');
+      expect(result.characters[1].tag).toContain('boy, head out of frame, ' + motion);
+    },
+  );
+  it('即使关闭 NL，入镜判定仍使用原始观察者描述', () => {
+    const actors = [{ ref: 'C02', motion: ['head out of frame'], nl: 'His shirt collar is visible.' }];
+    expect(compose(pov, { actors }, { nlOn: false }).characters[1]).toMatchObject({ tag: 'boy, head out of frame', nl: '' });
+  });
+  it.each(['single hand', 'one male hand', 'left hand holding chocolate bar', 'right_hand', 'single arm'])(
+    '单手 %s 同步移除两处 pov hands，保留另一角色的手部动作', motion => {
+      const actors = [actor('C01', 'both hands raised'), actor('C02', 'pov_hands', motion, 'without jacket')];
+      const result = compose(pov, { scene: ['pov hands'], actors });
+      expect(result.tag).toBe('1girl, 1boy, hetero, girl focus, pov, upper body');
+      expect(result.characters[0].tag).toContain('both hands raised');
+      expect(result.characters[1].tag).toBe('boy, head out of frame, ' + motion + ', green sleeves');
+    },
+  );
+  it.each(['both hands', 'two hands', 'both arms', 'left hand raised'])('双手 %s 仍保留复数', other => {
+    const actors = [actor('C02', 'pov hands', 'right hand reaching', other)];
+    const result = compose(pov, { scene: ['pov hands'], actors });
+    expect(result.tag).toContain('pov hands');
+    expect(result.characters[1].tag).toContain('pov hands');
+  });
+  it('对方单手伸出不影响观察者的双手', () => {
+    const actors = [actor('C01', 'right hand reaching'), actor('C02', 'pov hands', 'both hands raised')];
+    const result = compose(pov, { scene: ['pov hands'], actors });
+    expect(result.tag).toContain('pov hands');
+    expect(result.characters[1].tag).toContain('pov hands');
+  });
+});
+
+describe('W3-5 POV 观察者姿态', () => {
+  const pov = { camera: 'pov' as const, characters: [girl, boy] };
+  it.each(['seated', 'seated on bed edge', 'sitting on chair', 'standing by window', 'kneeling beside the sofa',
+    'crouching at door', '1.2::SEATED_on_bed-edge::'])('只在观察者上移除 %s，保留肢体与交互', pose => {
+      const actors = [actor('C01', pose), actor('C02', pose, 'pov hands', 'pov thighs', 'pov crotch', 'source#offer', 'target#touch')];
+      const result = compose(pov, { actors });
+      expect(result.characters[0].tag).toContain(pose);
+      expect(result.characters[1].tag).toBe('boy, head out of frame, pov hands, pov thighs, pov crotch, source#offer, target#touch, green sleeves');
+    });
+  it('姿态本身不能让观察者入镜，单手交互仍可见', () => {
+    const observer = (motion: string[]) => compose(pov, { actors: [actor('C02', 'head out of frame', 'seated on chair', ...motion)] });
+    expect(observer([]).characters).toHaveLength(1);
+    expect(observer(['one hand resting on chair']).characters[1].tag).toBe('boy, head out of frame, one hand resting on chair, green sleeves');
+  });
+});
+
+describe('W5-2 局部脱衣', () => {
+  it('状态与动作同义时只保留动作中的原词和权重', () => {
+    const characters = [{ ...girl, wardrobe: { ...outfit, state: ['bottomless'] } }];
+    const actors = [actor('C01', '1.2::lower_body_nude::', 'bare lower body')];
+    const { tag } = compose({ characters, shotSize: 'full body' }, { actors }).characters[0];
+    expect(tag).toContain('1.2::lower_body_nude::');
+    expect(tag).not.toMatch(/bottomless|bare lower body|jeans|undershirt/);
+  });
+  it.each(['bottomless', 'lower body nude', 'nude lower body', 'bare lower body'])('%s 只跳过下装和内衣，动作不能带回旧衣', cue => {
+    for (const source of ['motion', 'state', 'both']) {
+      const wardrobe = { ...outfit, state: source === 'motion' ? [] : [cue] };
+      const characters = [{ ...girl, body: null, wardrobe }];
+      const actors = [actor('C01', 'blue jeans', 'silk undershirt', ...(source === 'state' ? [] : [cue, cue]))];
+      const project = (shotSize: string) => compose({ characters, shotSize }, { actors }).characters[0].tag;
+      expect(project('full body')).toBe('girl, grey coat, silk dress, white shirt, black socks, red boots, silver necklace, ' + cue);
+      expect(project('upper body')).toBe('girl, grey coat, silk dress, white shirt, silver necklace, ' + cue);
+      expect(wardrobe.bottom).toBe('blue jeans');
+    }
+  });
+});
+
+describe('W5-2 POV 只补入镜部位的皮肤或袖子', () => {
+  function observer(wardrobe: ShotCharacterSnapshot['wardrobe'], motion = 'pov hands', nl = '', nlOn = true) {
+    const characters = [girl, { ...boy, wardrobe }];
+    return compose({ camera: 'pov', characters }, { actors: [{ ref: 'C02', motion: [motion], nl }] }, { nlOn }).characters[1];
+  }
+  const empty = mergeWardrobe(undefined, { mode: 'undress_all' }, 1);
+  it('衣橱未知时不猜，只有明确露肤才推断，躯干不入镜不补全身词', () => {
+    expect(observer(null).tag).toBe('boy, head out of frame, pov hands');
+    expect(observer(null, 'bare chest, pov arms').tag).toBe('boy, head out of frame, bare chest, pov arms, nude, bare arms');
+    expect(observer(empty).tag).toBe('boy, head out of frame, pov hands, bare arms');
+    expect(observer(empty, 'pov thighs').tag).toBe('boy, head out of frame, pov thighs, nude');
+    expect(observer(empty, 'hands resting on lap').tag).toBe('boy, head out of frame, hands resting on lap, nude, bare arms');
+    expect(observer(empty, 'hands, bare skin, waist').tag).toBe('boy, head out of frame, hands, bare skin, waist');
+    expect(observer({ ...empty, bottom: 'blue jeans' }, 'pov hands, lap').tag).toBe('boy, head out of frame, pov hands, lap, bare arms');
+    expect(observer({ ...boy.wardrobe!, state: ['shirtless'] }).tag).toBe('boy, head out of frame, pov hands, bare arms');
+  });
+  it.each([
+    ['charcoal gray turtleneck', 'charcoal gray sleeves'], ['black leather jacket', 'black leather sleeves'],
+    ['off-white long-sleeve blouse', 'off-white sleeves'], ['navy_blue_sweater', 'navy blue sleeves'],
+    ['white shirt', 'white sleeves'], ['wool cardigan', 'long sleeves'], ['denim jacket', 'denim sleeves'],
+    ['sleeveless shirt', 'bare arms'], ['red T-shirt', 'bare arms'], ['tank top', 'bare arms'],
+    ['short-sleeve shirt', 'bare arms'], ['blue polo', 'bare arms'], ['grey tee', 'bare arms'],
+  ])('%s 仅输出 %s，不渲染整件衣服或下装', (top, expected) => {
+    const wardrobe = { ...boy.wardrobe!, top };
+    expect(observer(wardrobe, 'right hand reaching, turtleneck, black trousers').tag)
+      .toBe('boy, head out of frame, right hand reaching, ' + expected);
+  });
+  it('外套优先，背心让位给有袖上衣，过滤占位或缺失衣物后可取连衣裙', () => {
+    expect(observer({ ...boy.wardrobe!, outer: 'black coat' }).tag).toContain('black sleeves');
+    expect(observer({ ...boy.wardrobe!, outer: 'sleeveless brown vest' }).tag).toContain('green sleeves');
+    expect(observer({ ...empty, outer: 'without jacket', top: 'casual shirt', dress: 'white robe' }).tag).toContain('white sleeves');
+    expect(observer({ ...empty, top: 'shirtless', bottom: 'black pants' }).tag).toContain('bare arms');
+    expect(observer(boy.wardrobe, 'pov thighs').tag).toBe('boy, head out of frame, pov thighs');
+    expect(observer(boy.wardrobe, 'head out of frame', 'His fingers are visible.', false)).toMatchObject({
+      tag: 'boy, head out of frame, green sleeves', nl: '',
+    });
+  });
+  it.each(['bare arm', 'bare forearms', 'bare skin', 'nude', 'shirtless', 'red sleeves', 'white cuff', 'leather gloves'])(
+    '显式 %s 不叠加新袖子或裸臂', coverage => {
+      const motion = 'pov hands, ' + coverage;
+      expect(observer(boy.wardrobe, motion).tag).toBe('boy, head out of frame, ' + motion);
+    },
+  );
 });
 
 describe('衣橱投影', () => {
@@ -146,11 +893,12 @@ describe('衣橱投影', () => {
   it.each(['medium shot', 'cowboy shot'])('%s 在 foot focus 时保留鞋', shotSize => {
     expect(compose({ shotSize }, { scene: ['foot focus'] }).characters[0].tag).toContain('red boots');
   });
-  it('八槽确实为空才按裸身处理，未知衣橱、仅画外槽、仅泛词都不推断', () => {
+  it('主衣槽确实为空才按裸身处理，未知衣橱、仅画外主衣槽、仅泛词都不推断', () => {
     const empty = mergeWardrobe(undefined, { mode: 'undress_all' }, 2);
     const project = (wardrobe: typeof girl.wardrobe) => compose({ characters: [{ ...girl, wardrobe }] }).characters[0].tag;
     expect(project(empty)).toContain('nude, bare shoulders');
-    for (const outfit of [null, { ...empty, bottom: 'blue skirt' }, { ...empty, top: 'casual top' }]) {
+    for (const outfit of [null, { ...empty, bottom: 'blue skirt' }, { ...empty, top: 'casual top' },
+      { ...empty, outer: 'grey coat' }, { ...empty, dress: 'silk dress' }, { ...empty, innerwear: 'silk bra' }]) {
       expect(project(outfit)).not.toMatch(/nude|bare shoulders|skirt|casual top/);
     }
   });
@@ -164,8 +912,307 @@ describe('衣橱投影', () => {
         expect(tag).toContain(flag === 'topless' ? 'topless' : 'nude');
         expect(tag).toContain('sweating');
         expect(tag.includes('bare shoulders')).toBe(shotSize !== 'full body');
-        expect(tag).not.toMatch(/shirt|coat|dress|boots|全裸|赤裸|naked/);
+        expect(tag).not.toMatch(/shirt|coat|dress|jeans|全裸|赤裸|naked/);
+        expect(tag.includes('black socks, red boots')).toBe(shotSize === 'full body');
+        expect(tag).toContain('silver necklace');
       }
     }
+  });
+});
+
+describe('W5-7 公共场景只在当前帧恢复常服', () => {
+  const empty = mergeWardrobe(undefined, { mode: 'undress_all' }, 1);
+  const wardrobe = mergeWardrobe(boy.wardrobe!, { mode: 'undress_all' }, 2);
+  const visitor = { ...boy, body: null, wardrobe };
+  const partner = { ...girl, wardrobe: { ...outfit, state: ['open shirt', 'unbuttoned', 'exposed panties'] } };
+  const shot = { characters: [visitor, partner], shotSize: 'full body' };
+  it.each([
+    ['archive room', 'hug'], ['school archive room', 'mutual#kiss'], ['archive_room', 'standing behind another'],
+    ['university library', 'foot rub under table'], ['street', 'walking'],
+  ])('%s 的 %s 恢复旧衣，另一人局部露肤不阻止恢复，也不写回衣橱', (place, action) => {
+    const before = structuredClone(shot);
+    const actors = [actor('C02', action), actor('C01', 'skirt lifted', 'exposed panties')];
+    const [a, b] = compose(shot, { scene: [place], actors }).characters;
+    expect(a.tag).toBe('boy, green shirt, black pants, white shoes, ' + action);
+    expect(b.tag).toContain('exposed panties');
+    expect(shot).toEqual(before);
+    expect(compose(shot, { scene: ['bathroom'] }).characters[0].tag).toBe('boy, nude');
+  });
+  it.each(['bedroom', 'bathroom', 'shower', 'bathtub', 'hotel', 'motel', 'bedsheets', 'mattress', 'standing sex',
+    'sex from behind', 'foot licking', 'handjob', 'undressing', 'uncensored', 'nsfw', 'nude', 'naked'])(
+    '同时出现公共地点和 %s 时不恢复', cue => {
+      const frame = compose(shot, { scene: ['archive room', cue] });
+      expect(frame.characters[0].tag).toBe('boy, nude');
+    },
+  );
+  it('从场景、角色动作和 NL 识别地点或明确行为，未命中地点不恢复', () => {
+    const tag = (visual: Partial<SingleVisualShot>) => compose(shot, visual).characters[0].tag;
+    expect(tag({ nl: 'At the BUS station.' })).toContain('green shirt');
+    expect(tag({ actors: [actor('C01', 'inside classroom')] })).toContain('green shirt');
+    expect(tag({ actors: [{ ref: 'C01', motion: [], nl: 'She waits at the cafe.' }] })).toContain('green shirt');
+    expect(tag({ scene: ['office'], actors: [actor('C01', 'target#sex')] })).toBe('boy, nude, source#sex');
+    expect(tag({ scene: ['library'], actors: [{ ref: 'C01', motion: [], nl: 'In a hotel.' }] })).toBe('boy, nude');
+    expect(tag({ scene: ['indoors'] })).toBe('boy, nude');
+  });
+  it.each(['nude', 'naked', 'nude except boots', 'topless', 'shirtless', 'bottomless', 'bare lower body', 'lower body nude'])(
+    'W6-1 本人 motion 明写 %s 时不恢复，仅旧 state 残留时恢复', cue => {
+      const scene = ['library'];
+      const { tag } = compose({ characters: [visitor] }, { scene, actors: [actor('C02', cue)] }).characters[0];
+      expect(tag).not.toMatch(/green shirt|casual shirt|black pants|dark trousers/);
+      expect(tag).toMatch(/nude|topless/);
+      const characters = [{ ...visitor, wardrobe: { ...wardrobe, state: [cue] } }];
+      expect(compose({ characters }, { scene }).characters[0].tag).toBe('boy, green shirt');
+    },
+  );
+  it.each([
+    ['boy', 'boy, casual shirt, dark trousers'], ['girl', 'girl, casual top, dark skirt'], ['other', 'casual shirt, dark trousers'],
+  ] as const)('旧快照没有可用常服时按 %s 使用中性穿着，未知衣橱不补', (gender, expected) => {
+    for (const lastClothed of [undefined, { dress: 'swimsuit' }, { top: 'pajamas' }, { footwear: 'brown shoes' }]) {
+      const characters = [{ ...visitor, gender, wardrobe: { ...empty, lastClothed } }];
+      expect(compose({ characters, shotSize: 'full body' }, { scene: ['campus'] }).characters[0].tag).toBe(expected);
+    }
+    const characters = [{ ...visitor, gender, wardrobe: null }];
+    expect(compose({ characters }, { scene: ['campus'] }).characters[0].tag).toBe(gender === 'other' ? '' : gender);
+  });
+  it('恢复的衣物仍按景别裁切，保留已有外衣，W6-1 仅有内衣时恢复', () => {
+    const frame = (shotSize: string) => compose({ ...shot, shotSize }, { scene: ['library'] }).characters[0].tag;
+    expect(frame('close-up')).toBe('boy, green shirt');
+    expect(frame('upper body')).toBe('boy, green shirt');
+    expect(frame('medium shot')).toBe('boy, green shirt, black pants');
+    for (const [item, expected] of [[{ top: 'navy shirt' }, 'navy shirt'], [{ innerwear: 'boxers' }, 'green shirt']] as const) {
+      const characters = [{ ...visitor, wardrobe: { ...wardrobe, ...item } }];
+      expect(compose({ characters }, { scene: ['library'] }).characters[0].tag).toBe('boy, ' + expected);
+    }
+  });
+  it('POV 恢复后只补袖子，卧室、本人明示或明确行为仍补裸臂', () => {
+    const arms = (place: string, saved = wardrobe, motion = 'pov hands') => {
+      const characters = [{ ...visitor, wardrobe: saved }, partner];
+      return compose({ camera: 'pov', characters }, { scene: [place], actors: [actor('C02', motion)] }).characters[0].tag;
+    };
+    expect(arms('library')).toBe('boy, head out of frame, pov hands, green sleeves');
+    expect(arms('library', empty)).toBe('boy, head out of frame, pov hands, long sleeves');
+    expect(arms('bedroom')).toBe('boy, head out of frame, pov hands, bare arms');
+    expect(arms('archive room, standing sex')).toBe('boy, head out of frame, pov hands, bare arms');
+    expect(arms('library', { ...wardrobe, state: ['shirtless'] })).toBe('boy, head out of frame, pov hands, green sleeves');
+    expect(arms('library', wardrobe, 'pov hands, shirtless')).toBe('boy, head out of frame, pov hands, shirtless');
+  });
+});
+
+describe('W6-1 公共场景常服和衣物状态冲突', () => {
+  const daily = mergeWardrobe(undefined, { top: 'gray hoodie', bottom: 'blue jeans' }, 81);
+  const empty = mergeWardrobe(daily, { mode: 'undress_all' }, 82);
+  const underwear = mergeWardrobe(daily, { mode: 'replace_all', top: 'white lace bra', bottom: 'white cotton panties' }, 82);
+  const project = (wardrobe: typeof daily, scene: string, ...motion: string[]) => compose({
+    shotSize: 'full body', characters: [{ ...girl, body: null, wardrobe }],
+  }, { scene: [scene], actors: [actor('C01', ...motion)] }).characters[0].tag;
+  const dressed = 'girl, gray hoodie, blue jeans';
+  const original = 'girl, white lace bra, white cotton panties';
+
+  it('F83 从卧室到校园只改当镜，旧档内衣不能从历史或当前槽泄漏', () => {
+    const before = structuredClone(underwear);
+    expect(project(underwear, 'sunny university campus', 'walking')).toBe(dressed + ', walking');
+    expect(project(underwear, 'bedroom')).toBe(original);
+    expect(underwear).toEqual(before);
+    const legacy = { ...underwear, innerwear: 'pink bra, silk panties', lastClothed: { top: underwear.top, bottom: underwear.bottom } };
+    expect(project(legacy, 'campus')).toBe('girl, casual top, dark skirt');
+    expect(project({ ...legacy, lastClothed: { dress: 'green sundress' } }, 'campus')).toBe('girl, green sundress');
+  });
+  it('F88 两人离开岩洞遇到救援人员，保留各自衣服破损和泥污', () => {
+    const officer = mergeWardrobe(undefined, { top: 'blue police uniform shirt', bottom: 'navy skirt' }, 86);
+    const a = mergeWardrobe(officer, { mode: 'replace_all', top: 'thin light-colored lace bra',
+      bottom: 'matching thin light-colored panties', state: ['muddy', 'tattered clothes'] }, 88);
+    const b = mergeWardrobe(undefined, { state: ['nude', 'torn clothes', 'muddy', 'broken belt'] }, 88);
+    const characters = [{ ...girl, body: null, wardrobe: a }, { ...boy, body: null, wardrobe: b }];
+    const frame = compose({ characters, shotSize: 'full body' }, { scene: ['misty mountain forest', 'police rescuers'] });
+    expect(frame.characters.map(c => c.tag)).toEqual([
+      'girl, blue police uniform shirt, navy skirt, muddy, tattered clothes',
+      'boy, casual shirt, dark trousers, torn clothes, muddy, broken belt',
+    ]);
+  });
+  it('户外和公共场所都启用，景别、分隔符、权重不影响匹配', () => {
+    for (const place of ['mountain', 'forest', 'cliff', 'cliffside', 'trail', 'clearing', 'woods', 'hillside',
+      'footpath', 'walkway', 'plaza', 'bridge', 'stairway', 'staircase', 'infirmary', 'clinic', 'lobby', 'reception',
+      'meeting_room', 'student union', 'student council', '1.2::OUTDOORS::']) {
+      expect(project(underwear, place), place).toBe(dressed);
+      expect(project(empty, place), place).toBe(dressed);
+    }
+  });
+  it('F82/F87/F88 私密空间、海滩和泳池不因同时命中户外词而恢复', () => {
+    for (const place of ['cave', 'rock hollow', 'rock alcove', 'bedroom', 'bathroom', 'hotel', 'motel', 'bed',
+      'beach', 'seaside', 'ocean', 'sea', 'shore', 'coast', 'pool', 'swimming pool', 'hot spring', 'onsen', 'waterpark', 'bathhouse']) {
+      const scene = 'mountain, outdoors, ' + place;
+      expect(project(underwear, scene), place).toBe(original);
+      expect(project(empty, scene), place).toContain('nude');
+    }
+  });
+  it.each(['torn clothes', 'tattered clothes', 'wet clothes', 'muddy clothes', 'scuffed clothes', 'disheveled clothes',
+    'dusty clothes', '1.2::BROKEN_BELT::'])('地点不明时 %s 仍说明在穿衣，尊重本人明确动作', tag => {
+    for (const current of [empty, underwear]) {
+      const wardrobe = { ...current, state: [tag] };
+      expect(project(wardrobe, 'mist')).toBe(dressed + ', ' + tag);
+      for (const motion of ['nude', 'shirtless', 'bra', 'panties']) {
+        expect(project(wardrobe, 'mist', motion)).not.toContain('gray hoodie');
+      }
+    }
+  });
+  it('泥污本身不代表穿衣，正常衣物和带有内衣描述的外衣不触发恢复', () => {
+    expect(project({ ...underwear, state: ['muddy', 'wet hair'] }, 'mist')).toBe(original + ', muddy, wet hair');
+    for (const item of [{ outer: 'long coat' }, { dress: 'red dress' }, { top: 'white shirt, black bra' },
+      { top: 'black bra under uniform' }, { bottom: 'blue skirt with panties' }, { bottom: 'green shorts' }]) {
+      expect(project({ ...underwear, ...item }, 'campus')).toContain(Object.values(item)[0]);
+    }
+    for (const item of [{ top: 'blue bralette, lace bustier' }, { bottom: 'white thong' },
+      { innerwear: 'black briefs' }, { top: 'lingerie' }, { bottom: 'underwear' }]) {
+      expect(project({ ...empty, ...item }, 'campus')).toBe(dressed);
+    }
+  });
+  it('角色自己的露肤或特殊穿着动作优先，另一人的动作不抵消恢复', () => {
+    for (const cue of ['bra', 'panties', 'lingerie', 'swimsuit', 'bikini', 'pajamas', 'nightdress', 'undressing',
+      'skirt lift', 'skirt lifted', 'exposed panties', 'exposed bra']) {
+      expect(project(underwear, 'campus', cue), cue).toContain(original);
+    }
+    const characters = [{ ...girl, wardrobe: underwear, body: null }, { ...boy, wardrobe: empty, body: null }];
+    for (const cue of ['exposed bra', 'undressing']) {
+      const frame = compose({ characters, shotSize: 'full body' }, { scene: ['campus'], actors: [actor('C01', cue)] });
+      expect(frame.characters.map(c => c.tag)).toEqual([original + ', ' + cue, 'boy, gray hoodie, blue jeans']);
+    }
+  });
+  it.each(['swimsuit', 'bikini', 'one-piece', 'swim trunks', 'swimwear'])('F17/F20 %s 离开泳池与更衣室后恢复', dress => {
+    const special = { ...empty, dress, innerwear: 'old bra' };
+    for (const place of ['hallway', 'supermarket']) expect(project(special, place)).toBe(dressed);
+    for (const place of ['beach', 'pool', 'water', 'locker room']) {
+      expect(project(special, 'school, ' + place)).toBe('girl, ' + dress);
+    }
+    expect(project(special, 'school', 'bikini')).toContain(dress);
+  });
+  it.each(['pajama shirt', 'pajamas', 'pyjamas', 'nightgown', 'nightdress', 'sleepwear', 'bathrobe', 'bath towel'])(
+    'F28 %s 在办公室恢复，在宿舍或家中保留', outer => {
+      const special = { ...empty, outer };
+      expect(project(special, 'office')).toBe(dressed);
+      for (const place of ['bedroom', 'dorm', 'dormitory', 'hotel', 'home', 'bathroom']) {
+        expect(project(special, place + ' hallway')).toBe('girl, ' + outer);
+      }
+    },
+  );
+  it('训练服和运动装不受泳装睡衣规则影响', () => {
+    for (const top of ['athletic t-shirt', 'taekwondo dobok', 'training uniform', 'sportswear']) {
+      for (const place of ['dojo', 'gym', 'school', 'outdoors']) expect(project({ ...empty, top }, place)).toBe('girl, ' + top);
+    }
+  });
+});
+
+describe('W6-2 内衣按上下身遮挡分别投影', () => {
+  const top = 'light cream cotton long-sleeve pajama shirt', bottom = 'light cream cotton pajama pants';
+  const bra = 'thin light-colored lace bra', panties = 'white lace panties';
+  const outfit = mergeWardrobe(undefined, { top, bottom, innerwear: bra + ', ' + panties }, 78);
+  const project = (wardrobe: typeof outfit, ...motion: string[]) => compose({
+    shotSize: 'full body', characters: [{ ...girl, body: null, wardrobe }],
+  }, { scene: ['bedroom'], actors: [actor('C01', ...motion)] }).characters[0].tag;
+  it('F78 睡觉时不输出内衣，脱下睡裤后只露出下身内衣，存档不变', () => {
+    expect(project(outfit, 'sleeping')).toBe('girl, ' + top + ', ' + bottom + ', sleeping');
+    const next = mergeWardrobe(outfit, { bottom: null }, 78);
+    expect(project(next)).toBe('girl, ' + top + ', ' + panties);
+    expect(outfit.innerwear).toBe(bra + ', ' + panties);
+    expect(project({ ...next, bottom: 'black pantyhose' })).toContain(panties);
+    expect(project({ ...outfit, top: '' })).toBe('girl, ' + bottom + ', ' + bra);
+  });
+  it('F65/F72 动作、状态、外衣槽的露出信号彼此独立', () => {
+    for (const cue of ['skirt lifted', 'exposed panties', 'pants down', 'pulling down', 'flashing', 'sheer skirt']) {
+      const tag = project(outfit, cue);
+      expect(tag, cue).toContain(panties);
+      expect(tag, cue).not.toContain(bra);
+    }
+    for (const cue of ['exposed bra', 'open shirt', 'unbuttoned', 'shirt lift', 'slipped off', 'sheer blouse']) {
+      const tag = project({ ...outfit, state: [cue] });
+      expect(tag, cue).toContain(bra);
+      expect(tag, cue).not.toContain(panties);
+    }
+    expect(project({ ...outfit, top: 'open jacket', bottom: 'lifted skirt' })).toContain(bra + ', ' + panties);
+  });
+  it('连衣裙遮挡两件，透明或脱衣时可见，不误删其他内搭', () => {
+    const dress = { ...outfit, dress: 'silk dress', top: '', bottom: '', innerwear: outfit.innerwear + ', silk undershirt' };
+    expect(project(dress)).toBe('girl, silk dress, silk undershirt');
+    for (const cue of ['undressing', 'transparent', 'see-through']) expect(project(dress, cue)).toContain(dress.innerwear);
+    expect(project({ ...dress, dress: '', outer: 'blue coat' })).toBe('girl, blue coat, ' + panties + ', silk undershirt');
+  });
+});
+
+describe('W6-3 F86/F87 旧快照的裸腿与袜装', () => {
+  const skirt = 'blue police uniform skirt';
+  const legacy = { ...mergeWardrobe(undefined, { top: 'navy uniform shirt' }, 86),
+    bottom: skirt + ', black pantyhose', legwear: 'white stockings, thighhighs, gray tights, fishnets' };
+  const project = (motion: string[], state: string[]) => compose({
+    shotSize: 'full body', characters: [{ ...girl, body: null, wardrobe: { ...legacy, state } }],
+  }, { actors: [actor('C01', ...motion)] }).characters[0].tag;
+  it('恢复含有复合下装的旧常服时保留袜装，裸腿只影响本帧', () => {
+    const lastClothed = { top: legacy.top, bottom: legacy.bottom };
+    const wardrobe = { ...mergeWardrobe(undefined, { mode: 'undress_all' }, 87), lastClothed };
+    const characters = [{ ...girl, body: null, wardrobe }];
+    const frame = (...motion: string[]) => compose({ shotSize: 'full body', characters },
+      { scene: ['forest'], actors: [actor('C01', ...motion)] }).characters[0].tag;
+    expect(frame('bare legs')).toBe('girl, navy uniform shirt, ' + skirt + ', bare legs');
+    expect(frame()).toBe('girl, navy uniform shirt, ' + legacy.bottom);
+  });
+  it.each(['bare leg', 'bare legs', 'bare thigh', '1.2::BARE_THIGHS::'])('动作或状态为 %s 时仅移除袜装片段', cue => {
+    const expected = 'girl, navy uniform shirt, ' + skirt + ', ' + cue;
+    expect(project([cue], [])).toBe(expected);
+    expect(project([], [cue, 'barefoot'])).toBe(expected + ', barefoot');
+  });
+  it.each(['pulling down black pantyhose', 'removing sheer silk stockings', 'taking off tights', 'torn black thighhighs',
+    'ripped stockings', 'pantyhose pulled down', 'stockings around knees', 'tights around ankles'])(
+    'F86_4 %s 时保留仍然可见的袜装', cue => {
+      expect(project([cue], ['bare legs'])).toContain(legacy.bottom);
+      expect(project(['bare legs'], [cue])).toContain(legacy.legwear);
+    },
+  );
+});
+
+describe('W3-1 裸身与非主衣槽', () => {
+  const legwear = 'black over-the-knee thighhigh stockings';
+  const wardrobe = mergeWardrobe(undefined, { legwear, footwear: 'red boots', accessory: 'gold earrings' }, 1);
+
+  it.each([
+    ['close-up', false, 'nude, bare shoulders, gold earrings'],
+    ['upper body', true, 'nude, bare shoulders, gold earrings'],
+    ['cowboy shot', false, 'nude, ' + legwear + ', gold earrings'],
+    ['medium shot', false, 'nude, ' + legwear + ', gold earrings'],
+    ['wide medium shot', true, 'nude, ' + legwear + ', red boots, gold earrings'],
+    ['cowboy shot', true, 'nude, ' + legwear + ', red boots, gold earrings'],
+    ['full body', false, 'nude, ' + legwear + ', red boots, gold earrings'],
+    ['', false, 'nude, ' + legwear + ', red boots, gold earrings'],
+  ] as const)('%s 足部焦点 %s 按景别保留配件，动作不能带回画外衣槽', (shotSize, focus, expected) => {
+    const { tag } = compose({ shotSize, characters: [{ ...girl, wardrobe, body: null }] }, {
+      scene: focus ? ['foot focus'] : [], actors: [actor('C01', legwear, 'red boots')],
+    }).characters[0];
+    expect(tag).toBe('girl, ' + expected + ', nipples');
+  });
+
+  it.each(['legwear', 'footwear', 'accessory'] as const)('仅有 %s 也补裸身', slot => {
+    const only = mergeWardrobe(undefined, { [slot]: wardrobe[slot] }, 1);
+    expect(compose({ shotSize: 'full body', characters: [{ ...girl, wardrobe: only }] }).characters[0].tag)
+      .toContain('nude, ' + wardrobe[slot]);
+  });
+
+  it.each([
+    ['nude except black thighhighs', 'nude'], ['Naked only in boots', 'nude'],
+    ['nude_wearing_earrings', 'nude'], ['topless with necklace', 'topless'],
+  ])('状态或动作 %s 只输出标准标签', (phrase, expected) => {
+    for (const fromMotion of [false, true]) {
+      const state = fromMotion ? ['damp hair'] : [phrase, 'damp hair'];
+      const characters = [{ ...girl, body: null, wardrobe: { ...outfit, state } }];
+      const actors = fromMotion ? [actor('C01', phrase)] : [];
+      const { tag } = compose({ characters, shotSize: 'full body' }, { actors }).characters[0];
+      expect(tag).toBe('girl, ' + expected + ', black socks, red boots, silver necklace, damp hair, nipples');
+    }
+  });
+
+  it('局部裸露和衣物颜色保留原义，缺档仍可显式声明裸身', () => {
+    const actors = [actor('C01', 'lower body nude', 'nude colored tights')];
+    const { tag } = compose({}, { actors }).characters[0];
+    expect(tag).toContain('white shirt');
+    expect(tag).toContain('lower body nude, nude colored tights');
+    expect(tag.split(', ')).not.toContain('nude');
+    expect(compose({ characters: [{ ...girl, wardrobe: null }] }, { actors: [actor('C01', 'naked except earrings')] })
+      .characters[0].tag).toContain('nude, bare shoulders');
   });
 });

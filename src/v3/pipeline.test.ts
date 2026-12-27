@@ -142,6 +142,311 @@ describe('单次输出解析和截断恢复', () => {
   });
 });
 
+describe('W5-7 跨楼常服恢复', () => {
+  it('前楼脱衣后只更新另一人的穿着，公共镜头恢复常服，私密镜头和存档仍按真实衣槽处理', async () => {
+    const scenes = ['school archive room', 'archive room, standing sex', 'university library', 'bathroom'];
+    const { params, storeBefore } = fixture({
+      world: { id: 'W1' },
+      events: [{ id: 'e', wardrobePatch: { C03: { top: 'light plaid shirt', state: ['open shirt', 'exposed panties'] } } }],
+      shots: scenes.map((_, i) => ({
+        id: 's' + i, eventId: 'e', pos: 'P1.1', visible: ['C01', 'C03'], shotSize: 'full body',
+        camera: i === 2 ? 'pov' : 'third_person',
+      })),
+      visual: scenes.map((scene, i) => ({
+        shotId: 's' + i, scene: ['2girls', scene], actors: [{ ref: 'C01', motion: i === 2 ? ['pov hands'] : [] }],
+      })),
+    });
+    const clothes = { top: 'charcoal gray turtleneck', bottom: 'black jeans' };
+    storeBefore.applyStage1Delta(63, {
+      world: { id: 'W1' },
+      identityUpdates: [{ id: 'C01', canonical: '林岳', gender: 'boy' }, { id: 'C03', canonical: '小青', gender: 'girl' }],
+      events: [{ id: 'a', wardrobePatch: { C01: clothes } }],
+    });
+    storeBefore.applyStage1Delta(64, { events: [{ id: 'b', wardrobePatch: { C01: { mode: 'undress_all' } } }] });
+    const saved = storeBefore.toSnapshot();
+    const { plan, nextStore } = await runV3SingleCallPipeline({
+      ...params, floor: 65, storeBefore: V3StoryStore.fromSnapshot(saved, 65),
+    });
+    expect(plan.images.map(frame => frame.characters[0].tag)).toEqual([
+      'boy, charcoal gray turtleneck, black jeans', 'boy, nude',
+      'boy, head out of frame, pov hands, charcoal gray sleeves', 'boy, nude',
+    ]);
+    for (const frame of plan.images) expect(frame.tag).toMatch(/^1girl, 1boy,/);
+    expect(nextStore.wardrobes.get('C01@W1')).toMatchObject({ top: '', bottom: '', lastClothed: clothes, updatedAt: 64 });
+    expect(storeBefore.toSnapshot()).toEqual(saved);
+  });
+});
+
+describe('W2 连楼和逐镜回归', () => {
+  beforeEach(() => vi.clearAllMocks());
+  it('同一楼两镜从纯观看切到单手递杯，人数、发型、状态和道具仅按本帧投影', async () => {
+    const hair = 'long wavy dark brown hair tied in high ponytail';
+    const frame = (id: string, eventId: string) => ({
+      id, eventId, pos: 'P1.1', visible: ['C01', 'C08'], camera: 'pov', shotSize: 'upper body',
+    });
+    const { params, callLlm } = fixture({
+      world: { id: 'W1' },
+      identityUpdates: [
+        { id: 'C01', canonical: '陆辰东', gender: 'boy' },
+        { id: 'C08', canonical: '小青', gender: 'girl', body: {
+          source: 'explicit', hair, body: 'refined delicate face, bright smile', extra: 'gentle beauty, shy',
+        } },
+      ],
+      events: [
+        { id: 'a', wardrobePatch: {
+          C08: { top: 'white shirt', bottom: 'black pants', state: ['panicked', 'bare swollen ankle', 'one shoe missing'] },
+          C01: { top: 'blue shirt', state: ['neck bandage free with cut mark'] },
+        } },
+        { id: 'b', wardrobePatch: { C08: { state: ['hair down', 'flower crown lost', 'composed'] } } },
+      ],
+      shots: [frame('s0', 'a'), frame('s1', 'b')],
+      visual: [
+        { shotId: 's1', scene: ['pov hands', 'thermos cup', 'landscape'], actors: [
+          { ref: 'C08', motion: ['holding thermos cup', 'crying'] },
+          { ref: 'C01', motion: ['pov hands', 'right hand passing thermos cup', 'without jacket'] },
+        ] },
+        { shotId: 's0', scene: ['1girl, 1boy, hetero, girl focus, portrait'], actors: [
+          { ref: 'C01', motion: ['head out of frame'] },
+          { ref: 'C08', motion: ['looking at C01', 'arms crossed or hands clasped', 'full body'] },
+        ] },
+      ],
+    });
+    const { plan, nextStore } = await runV3SingleCallPipeline({ ...params, floor: 25 });
+    expect(callLlm).toHaveBeenCalledOnce();
+    expect(plan.images).toMatchObject([
+      { tag: '1girl, solo, pov, upper body', characters: [{
+        name: '小青', tag: 'girl, ' + hair + ', refined delicate face, gentle beauty, white shirt, looking at another, arms crossed',
+      }] },
+      { tag: '1girl, 1boy, hetero, girl focus, pov, upper body', characters: [
+        { name: '陆辰东', tag: 'boy, head out of frame, right hand passing thermos cup, blue sleeves' },
+        { name: '小青', tag: 'girl, long wavy dark brown hair, refined delicate face, gentle beauty, white shirt, hair down, holding thermos cup, crying' },
+      ] },
+    ]);
+    expect(JSON.parse(plan.changes[0].value)).toMatchObject({ hair, body: 'refined delicate face', extra: 'gentle beauty' });
+    expect(nextStore.wardrobes.get('C01@W1')?.state).toEqual([]);
+    expect(nextStore.wardrobes.get('C08@W1')?.state).toEqual(['hair down']);
+    expect(nextStore.bodies.get('C08@W1')?.hair).toBe(hair);
+  });
+
+  it('双阶段从旧档进记忆和第二棒，跨两楼临时状态失效，换回常服后局部内衣不能覆盖外衣', async () => {
+    const { params, storeBefore } = fixture({
+      world: { id: 'W1' },
+      events: [
+        { id: 'a', wardrobePatch: { C03: { mode: 'replace_all', top: 'casual top', bottom: 'pants' } } },
+        { id: 'b', wardrobePatch: { C03: { top: 'white uniform shirt' } } },
+        { id: 'c', wardrobePatch: { C03: { top: 'pink lace bra', state: ['cold', 'unbuttoned collar'] } } },
+      ],
+      shots: [{ id: 's0', eventId: 'a', visible: ['C03'] }, { id: 's1', eventId: 'c', visible: ['C03'] }],
+    }, { images: [image('s0'), image('s1')] });
+    storeBefore.applyStage1Delta(26, {
+      world: { id: 'W1' }, identityUpdates: [{ id: 'C03', canonical: '小青', gender: 'girl', body: { hair: 'black hair' } }],
+      events: [{ id: 'e', wardrobePatch: { C03: { top: 'lounge tee', bottom: 'lounge shorts' } } }],
+    });
+    const legacy = storeBefore.toSnapshot();
+    legacy.bodies[0][1].body = 'fair skin, bright smile';
+    legacy.wardrobes[0][1].state = ['barefoot', 'damp hair', 'one shoe missing', 'composed', 'flower crown lost'];
+    const { nextStore, stats } = await runV3FloorPipeline({ ...params, floor: 28, storeBefore: V3StoryStore.fromSnapshot(legacy, 28) });
+    const memory = vi.mocked(buildStage1Messages).mock.calls[0][0].memoryBlock;
+    expect(memory).toContain('lounge tee');
+    expect(memory).not.toMatch(/barefoot|damp|missing|composed|smile|crown/);
+    const payload = vi.mocked(buildStage2Messages).mock.calls[0][0].snapshots;
+    expect(payload.map(s => s.characters[0])).toMatchObject([
+      { fixedLook: 'black hair, fair skin', currentOutfit: 'casual top, pants', currentState: [] },
+      { fixedLook: 'black hair, fair skin', currentOutfit: 'white uniform shirt, pants, pink lace bra', currentState: ['unbuttoned collar'] },
+    ]);
+    expect(nextStore.wardrobes.get('C03@W1')).toMatchObject({ top: 'white uniform shirt', innerwear: 'pink lace bra' });
+    expect(stats).toMatchObject({ stage1Calls: 1, stage2Calls: 1, missingRetries: 0 });
+  });
+});
+
+describe('W3 连楼和逐镜回归', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('W3-1/5 清空主衣后沿用上楼鞋袜和配饰，景别、复合状态与披发只影响当镜', async () => {
+    const hair = 'long black hair tied in a high ponytail';
+    const { params, storeBefore, callLlm } = fixture({
+      world: { id: 'W1' },
+      events: [
+        { id: 'a', wardrobePatch: { C03: { clearSlots: ['dress', 'innerwear'] } } },
+        { id: 'b', wardrobePatch: { C03: { state: ['nude except black thighhighs', 'hair spread on pillow'] } } },
+        { id: 'c', wardrobePatch: { C03: { clearState: true, dress: 'blue dress' } } },
+      ],
+      shots: [
+        { id: 's0', eventId: 'a', visible: ['C03'], shotSize: 'upper body' },
+        { id: 's1', eventId: 'b', visible: ['C03'], shotSize: 'full body' },
+        { id: 's2', eventId: 'c', visible: ['C03'], shotSize: 'medium shot' },
+      ],
+      visual: ['s1', 's2', 's0'].map(shotId => ({ shotId, scene: ['indoors'], actors: [] })),
+    });
+    storeBefore.applyStage1Delta(29, {
+      world: { id: 'W1' },
+      identityUpdates: [{ id: 'C03', canonical: '小青', gender: 'girl', body: { hair, source: 'explicit' } }],
+      events: [{ id: 'old', wardrobePatch: { C03: {
+        dress: 'white dress', innerwear: 'silk bra', legwear: 'black stockings', footwear: 'red heels', accessory: 'gold earrings',
+      } } }],
+    });
+    const { plan, nextStore } = await runV3SingleCallPipeline({ ...params, floor: 30 });
+    expect(callLlm).toHaveBeenCalledOnce();
+    expect(plan.images.map(f => f.characters[0].tag)).toEqual([
+      'girl, ' + hair + ', nude, bare shoulders, gold earrings, nipples',
+      'girl, long black hair, nude, black stockings, red heels, gold earrings, hair spread on pillow, nipples',
+      'girl, ' + hair + ', blue dress, black stockings, gold earrings',
+    ]);
+    expect(storeBefore.wardrobes.get('C03@W1')?.dress).toBe('white dress');
+    expect(nextStore.wardrobes.get('C03@W1')).toMatchObject({ dress: 'blue dress', footwear: 'red heels', state: [] });
+    expect(nextStore.bodies.get('C03@W1')?.hair).toBe(hair);
+  });
+
+  it('W3-2/3/5/6 三人按左右排，下一镜 POV 保留顺序和前景操作，电话清洗不串镜', async () => {
+    const { params, callLlm } = fixture({
+      identityUpdates: [
+        { id: 'C01', canonical: '林岳', gender: 'boy' }, { id: 'C02', canonical: '安宁', gender: 'girl' },
+        { id: 'C03', canonical: '小青', gender: 'girl' },
+      ],
+      events: [{ id: 'a' }],
+      shots: [
+        { id: 'group', eventId: 'a', visible: ['C01', 'C02', 'C03'], shotSize: 'medium shot' },
+        { id: 'pov', eventId: 'a', visible: ['C01', 'C03'], camera: 'pov', shotSize: 'upper body' },
+      ],
+      visual: [
+        { shotId: 'group', scene: ['3people, microphone, studio'], actors: [
+          { ref: 'C03', motion: ['seated in the center'] }, { ref: 'C01', motion: ['standing on right'] },
+          { ref: 'C02', motion: ['foreground left', 'holding phone'] },
+        ] },
+        { shotId: 'pov', scene: ['2people, microphone'], actors: [
+          { ref: 'C03', motion: ['on left', 'holding cellphone', 'hand covering microphone'] },
+          { ref: 'C01', motion: ['on right', 'pov thighs', 'seated on bed edge', 'one hand waving'] },
+        ] },
+      ],
+    });
+    const { plan } = await runV3SingleCallPipeline(params);
+    expect(callLlm).toHaveBeenCalledOnce();
+    expect(plan.images).toMatchObject([
+      { tag: '2girls, 1boy, medium shot, microphone, studio', characters: [
+        { name: '安宁', tag: 'girl, foreground left, holding phone' },
+        { name: '小青', tag: 'girl, seated in the center' },
+        { name: '林岳', tag: 'boy, standing on right' },
+      ] },
+      { tag: '1girl, 1boy, hetero, girl focus, pov, upper body', characters: [
+        { name: '林岳', tag: 'boy, head out of frame, on right, pov thighs, one hand waving' },
+        { name: '小青', tag: 'girl, on left, holding cellphone, hand covering phone bottom' },
+      ] },
+    ]);
+  });
+
+  it('W3-4/6 双阶段按 Base NL 和当前目标姿势选择兜底，保留画幅与动作配对', async () => {
+    const first = stage1(2);
+    const shot = (shotId: string, nl: string, pose: string) => ({
+      shotId, tag: '2girls, foot licking, microphone', nl, characters: [
+        { name: '小青', tag: 'girl, ' + pose + ', covering the microphone' },
+        { name: '安宁', tag: 'girl, source#foot licking' },
+      ],
+    });
+    const { params, callLlm } = fixture({
+      ...first, identityUpdates: [...first.identityUpdates, { id: 'C04', canonical: '安宁', gender: 'girl' }],
+      shots: first.shots.map(s => ({ ...s, visible: ['C03', 'C04'], size: 'portrait' })),
+    }, { images: [shot('s1', 'A phone in a bedroom.', 'legs pressed together'), shot('s0', 'A phone by a tub.', 'sitting')] });
+    const { plan } = await runV3FloorPipeline(params);
+    expect(callLlm).toHaveBeenCalledTimes(2);
+    expect(plan.images.map(f => [f.tag, f.size, f.characters[0].tag])).toEqual([
+      ['2girls, foot licking', 'landscape', 'girl, sitting, hand covering phone bottom, target#foot licking, one leg extended forward'],
+      ['2girls, foot licking', 'landscape', 'girl, legs pressed together, hand covering phone bottom, target#foot licking'],
+    ]);
+  });
+});
+
+describe('W4 连楼和逐镜回归', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('W4-1 F51 丢镜、仅状态摘镜和仅动作摘镜均不返写眼镜，下一事件恢复', async () => {
+    const ids = ['lost', 'state', 'motion', 'normal'];
+    const { params, callLlm } = fixture({
+      world: { id: 'W1' },
+      identityUpdates: [{ id: 'C03', canonical: '小青', gender: 'girl', body: {
+        source: 'explicit', body: 'tall, no glasses', extra: 'freckles, small thin-rimmed glasses, thin-framed glasses lost in sea',
+      } }],
+      events: [
+        { id: 'lost', wardrobePatch: { C03: { top: 'blue shirt', state: ['soaked', 'glasses lost'] } } },
+        { id: 'state', wardrobePatch: { C03: { state: ['glasses removed'] } } },
+        { id: 'motion' }, { id: 'normal' },
+      ],
+      shots: ids.map(id => ({ id, eventId: id, pos: 'P1.1', visible: ['C03'] })),
+      visual: ids.map((shotId, i) => ({ shotId, scene: ['beach'], actors: [
+        { ref: 'C03', motion: [['no glasses'], ['waving'], ['took off glasses'], ['looking at viewer']][i] },
+      ] })),
+    });
+    const { plan, nextStore } = await runV3SingleCallPipeline({ ...params, floor: 51 });
+    expect(callLlm).toHaveBeenCalledOnce();
+    const tags = plan.images.map(frame => frame.characters[0].tag);
+    expect(tags).toEqual([
+      'girl, tall, freckles, blue shirt, soaked',
+      'girl, tall, freckles, blue shirt, soaked, waving',
+      'girl, tall, freckles, blue shirt, soaked',
+      'girl, tall, freckles, small thin-rimmed glasses, blue shirt, soaked, looking at viewer',
+    ]);
+    expect(JSON.parse(plan.changes[0].value)).toMatchObject({ body: 'tall', extra: 'freckles, small thin-rimmed glasses' });
+    expect(nextStore.wardrobes.get('C03@W1')?.state).toEqual(['soaked']);
+  });
+
+  it('W4-2/3 F49 旧档的伤势和套头状态在记忆中到期，从球馆换回日常装后再送第二阶段', async () => {
+    const { params, storeBefore } = fixture({
+      world: { id: 'W1' },
+      events: [{ id: 'e', location: '警局走廊', wardrobePatch: {
+        C03: { mode: 'replace_all', top: 'casual top', bottom: 'pants' },
+      } }],
+      shots: [{ id: 's', eventId: 'e', visible: ['C03'] }],
+    }, { images: [image('s')] });
+    storeBefore.applyStage1Delta(37, {
+      world: { id: 'W1' }, identityUpdates: [{ id: 'C03', canonical: '小青', gender: 'girl' }],
+      events: [{ id: 'a', wardrobePatch: { C03: { top: 'blue shirt',
+        state: ['head covered with black plastic bag, bruised face, nosebleed, disheveled clothes'] } } }],
+    });
+    const legacy = storeBefore.toSnapshot();
+    Object.assign(legacy.wardrobes[0][1], {
+      updatedAt: 40, stateUpdatedAt: 37, top: 'off-white fitted athletic t-shirt', bottom: 'off-white pleated athletic mini skirt',
+    });
+    const { nextStore } = await runV3FloorPipeline({ ...params, floor: 49, storeBefore: V3StoryStore.fromSnapshot(legacy, 49) });
+    const memory = vi.mocked(buildStage1Messages).mock.calls[0][0].memoryBlock;
+    expect(memory).toContain('athletic t-shirt');
+    expect(memory).not.toMatch(/bag|bruised|nosebleed|disheveled/);
+    expect(vi.mocked(buildStage2Messages).mock.calls[0][0].snapshots[0].characters[0])
+      .toMatchObject({ currentOutfit: 'casual top, pants', currentState: [] });
+    expect(nextStore.wardrobes.get('C03@W1')).toMatchObject({ top: 'casual top', bottom: 'pants', state: [] });
+  });
+
+  it('W4-4 F49 旁拍保持配对，正面 POV 仅留前景动作，录音笔和 F50 棉签只留在手持角色上', async () => {
+    const pat = "hand on another's shoulder";
+    const visible = ['C03', 'C01'];
+    const { params, callLlm } = fixture({
+      identityUpdates: [{ id: 'C03', canonical: '小青', gender: 'girl' }, { id: 'C01', canonical: '林岳', gender: 'boy' }],
+      events: [{ id: 'e' }],
+      shots: [
+        { id: 'side', eventId: 'e', visible }, { id: 'front', eventId: 'e', visible, camera: 'pov' },
+        { id: 'aid', eventId: 'e', visible },
+      ],
+      visual: [
+        { shotId: 'front', scene: ['pov hands'], actors: [
+          { ref: 'C01', motion: ['one hand reaching forward', 'patting shoulder', "source#hand on C03's shoulder"] },
+          { ref: 'C03', motion: ['facing viewer', 'target#' + pat] },
+        ] },
+        { shotId: 'side', scene: ['from side', 'voice recorder'], actors: [
+          { ref: 'C01', motion: ['source#' + pat] }, { ref: 'C03', motion: ['holding recorder'] },
+        ] },
+        { shotId: 'aid', scene: ['first aid cotton swab', 'medicine bottle on desk'], actors: [
+          { ref: 'C01', motion: ['holding cotton swab'] }, { ref: 'C03', motion: ['sitting'] },
+        ] },
+      ],
+    });
+    const { plan } = await runV3SingleCallPipeline(params);
+    expect(callLlm).toHaveBeenCalledOnce();
+    expect(plan.images.map(f => [f.tag, ...f.characters.map(ch => ch.tag)])).toEqual([
+      ['1girl, 1boy, hetero, girl focus, from side', 'girl, holding recorder, target#' + pat, 'boy, source#' + pat],
+      ['1girl, 1boy, hetero, girl focus, pov', 'girl, facing viewer', 'boy, head out of frame, one hand reaching forward, patting shoulder'],
+      ['1girl, 1boy, hetero, girl focus, medicine bottle on desk', 'girl, sitting', 'boy, holding cotton swab'],
+    ]);
+  });
+});
+
 describe('V3 单次分工编排', () => {
   beforeEach(() => vi.clearAllMocks());
   it('按本楼原文预选范例，只发一次，按分镜原序精确匹配且不拿未知或重复 ID 补缺口', async () => {
@@ -219,6 +524,24 @@ describe('V3 单次分工编排', () => {
 
 describe('V3 双阶段编排', () => {
   beforeEach(() => vi.clearAllMocks());
+  it('使用目标楼号过滤旧状态，双阶段输出同样清洗占位和内部引用', async () => {
+    const { params, storeBefore } = fixture(stage1(1), { images: [{
+      shotId: 's0', tag: 'rain, W1, none', nl: 'C03 smiles.', negative: 'blur, W1',
+      characters: [{ name: '小青', tag: 'girl, same as C06, glasses, N/A', nl: 'unknown' }],
+    }] });
+    storeBefore.applyStage1Delta(5, {
+      world: { id: 'W1' }, identityUpdates: [{ id: 'C03', canonical: '小青' }],
+      events: [{ id: 'e', wardrobePatch: { C03: { top: 'blue shirt', state: ['bruised face'] } } }],
+    });
+    const { plan } = await runV3FloorPipeline(params);
+    const memory = vi.mocked(buildStage1Messages).mock.calls[0][0].memoryBlock;
+    expect(memory).toContain('blue shirt');
+    expect(memory).not.toContain('bruised face');
+    expect(plan.images[0]).toMatchObject({
+      tag: 'rain', nl: '', negative: 'blur', characters: [{ tag: 'girl, glasses', nl: '' }],
+    });
+  });
+
   it('零帧只调用场记，保留推演状态、角色建档与原 store 隔离', async () => {
     const { params, storeBefore, callLlm } = fixture(stage1(0));
     const { plan, nextStore, worldId, stats } = await runV3FloorPipeline(params);
