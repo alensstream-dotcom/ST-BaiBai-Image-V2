@@ -1,4 +1,4 @@
-import { nextEnabled } from './visibilityMask';
+import { shotsEnabled, nextEnabled } from './visibilityMask';
 import type { TargetSegment } from './clean';
 import type { ImageInsertion, StoryEvent } from './protocol';
 import { outfitText, type WardrobeState } from './wardrobeLayers';
@@ -144,10 +144,11 @@ export function wardrobeScene(
       .map((e) => [e.what, e.value].join(' '))
       .join(' ')
       .replace(/_/g, ' ');
-    const keepOutfit = sameOutfit.test(text);
+    const keepOutfit = sameOutfit.test(text) && !outfitTransition(narrative);
     const clothes =
       /外[套衣]|上衣|短袖|长袖|裙|裤|衬[衫衣]|衣服|毛衣|风衣|夹克|制服|袜|鞋|靴|帽子|围巾|手套|耳环|项链|领带|眼镜|袖子|浴袍|礼服|内衣|大衣|背心|T恤|西装|开衫|卫衣|睡衣|一套|换衣|换装/i;
     const wearing =
+      !!outfitTransition(narrative) ||
       (nextEnabled() &&
         /(?:穿了?|换上|身穿).{0,10}皮衣|去换装|换好了衣服|穿回.{0,5}外套|一件紧身短袖/.test(narrative)) ||
       narrative
@@ -212,4 +213,57 @@ export function storyBeats(text: string): StoryBeat[] {
     out.push({ text: phrase, phase, end: m.index + phrase.length });
   }
   return out;
+}
+
+// Resolve affirmative *local* clauses. Both the scene classifier and the layer
+// reducer consume the same transition. Mentioning a robe is not wearing it.
+export function outfitTransition(text: string) {
+  if (!shotsEnabled() || !/(?:换|穿|披|裹|脱|更衣|搭在肩|敞开|解开|扣|拉上)/.test(text)) return;
+  const clauses = text
+    .split(/[，。；,;]/)
+    .filter(
+      (s) =>
+        !pending.test(s) &&
+        !/不换|仍穿|还穿|别换|没换|尚未|没有|不想|想要|建议|要求|让她|让他|提到|拒绝/.test(s),
+    );
+  const body = clauses.join('，');
+  if (/睡袍[^；]{0,42}穿(?:了起来|好|上)/.test(body)) return { kind: 'robe', garment: 'nightgown' } as const;
+  const robe = body.match(
+    /(?:换(?:了|上|好|成)?|穿(?:着|好|上|了)?|披[着上]?|裹[着上]?)(?:了|件|一件|一条|条|套|一套|上|白色|新的|崭新的|宽松的|的){0,5}(睡袍|浴袍|浴巾)/,
+  );
+  if (robe || (/睡袍/.test(body) && /穿了起来|穿好|穿上/.test(body)))
+    return {
+      kind: 'robe',
+      garment: robe?.[1] === '浴巾' ? 'wrapped towel' : robe?.[1] === '浴袍' ? 'bathrobe' : 'nightgown',
+    } as const;
+  if (
+    /换(?:了|上|好|成|回)?(?:一?套|一?身)?(?:新的|宽松的|崭新的|的)?(?:居家服|家居服|常服|戏服|校服|睡衣|衣服|衣裳|便服)|换了(?:一?套|一?身)衣|更衣完毕|脱了衣服/.test(
+      body,
+    )
+  )
+    return { kind: 'ensemble' } as const;
+  if (
+    /(?:披着|披上|搭在肩|敞开|敞着|解开|扣上|扣好|扣了|拉上|穿好|穿袖).{0,8}(?:夹克|大衣|风衣|外套|西装|扣子)|(?:外套|风衣|夹克|西装).{0,5}(?:敞开|解开|扣上|扣好|披在肩)/.test(
+      body,
+    )
+  )
+    return {
+      kind: 'outer',
+      fit: /披|搭在肩/.test(body) ? 'draped' : /穿好|穿袖/.test(body) ? 'sleeved' : undefined,
+      closure: /敞开|敞着|解开/.test(body)
+        ? 'open'
+        : /扣.{0,5}(?:一粒|一颗|一枚)/.test(body)
+          ? 'partial'
+          : /扣|拉上/.test(body)
+            ? 'closed'
+            : undefined,
+    } as const;
+  if (/换(?:了|上|好)?(?:条|一条)?(?:短裤|长裤|牛仔裤)/.test(body)) return { kind: 'bottom' } as const;
+}
+export function bedScene(text: string) {
+  return (
+    shotsEnabled() &&
+    !/和衣|没睡|床边|床沿|没有钻|还没躺|不想睡/.test(text) &&
+    /(?:钻进|躲进|缩进|钻入|裹进|躺进|盖上)(?:了)?被(?:子|窝)|躺在床上.{0,6}(?:入睡|睡觉)|上床睡觉/.test(text)
+  );
 }

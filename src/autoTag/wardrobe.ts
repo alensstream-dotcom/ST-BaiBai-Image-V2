@@ -1,4 +1,5 @@
-import { nextEnabled } from './visibilityMask';
+import { readLooks, type SceneLook } from './appearanceGuard';
+import { shotsEnabled, nextEnabled } from './visibilityMask';
 import {
   collectEvidence,
   emptyCarry,
@@ -20,8 +21,21 @@ import { CharIdentityIndex, branchKeys, wrongBranch, storyStamp } from '@/state/
 import { prepareTargetText, type TargetSegment } from './clean';
 import { usableLine,shirtEvidence, incompatibleOutfit, invalidates, nonRealFrame, wardrobeScene } from './wardrobeScene';
 import {
-  safeOutfit, LAYER_ORDER, RE_MALE_STABLE_TRAIT, emptyWardrobe, hasWardrobe, layerTokens, mergeWardrobe,
-  outfitText, parseOutfit, readState, staleWardrobe, type Condition, type GarmentLayer, type WardrobeState,
+  cleanWardrobeNote,
+  safeOutfit,
+  LAYER_ORDER,
+  RE_MALE_STABLE_TRAIT,
+  emptyWardrobe,
+  hasWardrobe,
+  layerTokens,
+  mergeWardrobe,
+  outfitText,
+  parseOutfit,
+  readState,
+  staleWardrobe,
+  type Condition,
+  type GarmentLayer,
+  type WardrobeState,
 } from './wardrobeLayers';
 export type { GarmentLayer, WardrobeState, LayerStatus, LayerRecord } from './wardrobeLayers';
 
@@ -42,6 +56,7 @@ export interface ContinuitySidecar {
   limited?: true;
 }
 export interface WardrobeFloorDelta {
+  looks?: SceneLook[];
   continuity?: ContinuitySidecar;
   evidence?: SavedEvidence;
   v: 1;
@@ -85,7 +100,9 @@ const MAX_CHARACTERS = 16;
 
 function sanitizeWardrobeText(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  const cleaned = raw.trim().replace(/[\r\n]+/g, ' ').slice(0, 320);
+  const cleaned = cleanWardrobeNote(raw)
+    .replace(/[\r\n]+/g, ' ')
+    .slice(0, 320);
   if (!cleaned || FORBIDDEN_SUBTAG.test(cleaned)) return '';
   return cleaned;
 }
@@ -164,11 +181,14 @@ export function readWardrobeFloorDelta(message: STMessage | undefined): Wardrobe
       v: 1,
       swipe: storedSwipe,
       entries,
-      ...(continuity ? { continuity } : {}),
+      ...(continuity
+        ? { continuity, ...(obj.looks && shotsEnabled() ? { looks: readLooks(obj.looks) } : {}) }
+        : {}),
       states: Object.fromEntries(states),
       ...(evidence ? { evidence } : {}),
       ...(typeof obj.continuing === 'boolean' ? { continuing: obj.continuing } : {}),
-      ...(boundary ? { reset: boundary } : {}) };
+      ...(boundary ? { reset: boundary } : {}),
+    };
   }
   if (!count) return null;
   return { v: 1, swipe: storedSwipe, entries };
@@ -276,8 +296,9 @@ export function wardrobeName(names: CharIdentityIndex, raw: string): string {
 }
 
 export interface WardrobeHistory {
-  opening?:CarryData;
-  initialWorld?:'dream'|'memory';
+  looks?: SceneLook[];
+  opening?: CarryData;
+  initialWorld?: 'dream' | 'memory';
   entries: ActiveWardrobeEntry[];
   continuing: boolean;
 }
@@ -375,6 +396,7 @@ function replay(
   }
   const from = floors[Math.max(0, floors.length - Math.max(1, limit))] ?? 0;
   let continuing = false;
+  const looks = new Map<string, SceneLook>();
   let opening=emptyCarry();
   let initialWorld:'dream'|'memory'|undefined;
   for (const floor of floors) {
@@ -397,6 +419,13 @@ function replay(
     const segments = prepareTargetText(stripImageTags(message.mes), []).segments;
     const scene = wardrobeScene(segments, initialAway, [], initialWorld);
     const resetDay = delta?.reset === 'day' || (!delta?.states && scene.points.some((p) => !p.away && p.day));
+    if (shotsEnabled() && floor >= (floors.at(-8) ?? 0)) {
+      if (resetDay) for (const v of looks.values()) v.style = '';
+      for (const x of delta?.looks ?? []) {
+        const old = looks.get(x.name);
+        looks.set(x.name, old && !x.end && !x.hair && !x.eyes ? { ...old, style: x.style } : x);
+      }
+    }
     if (resetDay) opening = reducePoint(opening, { day: true, away: false, props: [], facts: [] });
     if (
       nextEnabled() &&
@@ -568,7 +597,7 @@ function replay(
 
   const entries = [...ledger.values()].sort((a, b) =>
     Number(b.source === 'manual') - Number(a.source === 'manual') || b.floor - a.floor);
-  return { entries, continuing, fallback, opening,initialWorld };
+  return { entries, continuing, fallback, opening, initialWorld, looks: [...looks.values()] };
 }
 
 export function extractRecentWardrobes(
@@ -582,8 +611,14 @@ export function wardrobeHistory(
   chat: readonly STMessage[], targetFloor: number, chatMetadata?: Record<string, unknown> | null,
   profiles: readonly CharTagEntry[] = charTagsBeforeFloor(targetFloor),
 ): WardrobeHistory {
-  const { entries, continuing, opening,initialWorld } = replay(chat, targetFloor, chatMetadata, profiles, MAX_FALLBACK_AI_FLOORS);
-  return { entries, continuing, opening,initialWorld };
+  const { entries, continuing, opening, initialWorld, looks } = replay(
+    chat,
+    targetFloor,
+    chatMetadata,
+    profiles,
+    MAX_FALLBACK_AI_FLOORS,
+  );
+  return { entries, continuing, opening, initialWorld, ...(looks.length ? { looks } : {}) };
 }
 
 export function wardrobeStateBeforeFloor(

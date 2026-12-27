@@ -1,5 +1,9 @@
 /** 只决定本帧是否允许补全，不修改档案或衣着账本。 */
 // Shared by all pure stages without importing the runner or creating a cycle.
+// Independent rollback: previous continuity protections stay active.
+export const shotPolicy: { mode: 'off' | 'shadow' | 'enforced' } = { mode: 'enforced' };
+export const shotsEnabled = () => shotPolicy.mode === 'enforced' && nextEnabled();
+
 export const projectionPolicy: { nextMode: 'off' | 'shadow' | 'enforced' } = { nextMode: 'enforced' };
 export const nextEnabled = () => projectionPolicy.nextMode === 'enforced';
 
@@ -79,9 +83,19 @@ export function visibilityMask(base: string, character: string): VisibilityMask 
     !buried &&
     !hairOnly &&
     !has(/^(?:faceless|face (?:hidden|covered|obscured|out of frame|buried.*)|hidden face)$/);
-  const eyeHidden = has(
-    /\b(?:closed eyes|eyes (?:tightly )?closed|eyes shut|shut eyes|one eye closed|wink|sunglasses|blindfold(?:ed)?|over (?:both )?eyes|eyes (?:hidden|covered|obscured)|opaque glasses|eyepatch)\b/,
-  );
+  const held =
+    shotsEnabled() &&
+    actor.some((t) =>
+      /\b(?:holding|carrying|removed|lowered|taking off) (?:her |his |the )?sunglasses|sunglasses (?:in (?:her |his )?hands?|(?:below|under|at) (?:the |her |his )?chin|on forehead)\b/.test(
+        t,
+      ),
+    ) &&
+    !has(/\b(?:wearing sunglasses|sunglasses (?:covering|over) (?:the )?eyes)\b/);
+  const eyeHidden =
+    (!held && has(/\bsunglasses\b/)) ||
+    has(
+      /\b(?:closed eyes|eyes (?:tightly )?closed|eyes shut|shut eyes|one eye closed|wink|blindfold(?:ed)?|over (?:both )?eyes|eyes (?:hidden|covered|obscured)|opaque glasses|eyepatch)\b/,
+    );
   const torso = has(/^(?:upper body|medium shot|cowboy shot|full body|wide shot)$/);
   const clearHead = !headless && !detail && !back && (close || headCue || torso);
   const hair = clearHead && !eyesOnly && !has(/\b(?:wig|hair hidden|hidden hair|hood up|bald|helmet|hat|temporary hairstyle)\b/);
@@ -116,7 +130,8 @@ export function visibilityMask(base: string, character: string): VisibilityMask 
       clearHead &&
       torso &&
       !close &&
-      !(nextEnabled() && has(/\b(?:heavy coat|thick coat|bulky|oversized|covered body|blanket)\b/)),
+      !(nextEnabled() && has(/\b(?:heavy coat|thick coat|bulky|oversized|covered body|blanket)\b/)) &&
+      !(shotsEnabled() && has(/\bloose (?:[a-z-]+ ){0,4}(?:sweater|shirt|jacket|blouse|hoodie|coat)\b/)),
     exemptLayers: exempt,
     modifiers,
   };

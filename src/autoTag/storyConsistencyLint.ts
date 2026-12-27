@@ -1,4 +1,5 @@
 import {
+  excessForce,
   inferBeat,
   beatSlice,
   carryAtFrame,
@@ -15,7 +16,14 @@ import { guardAppearance } from './appearanceGuard';
 import { entriesAtPosition, type PositionedCharOp } from './charAnchors';
 import type { TargetSegment } from './clean';
 import type { ImageInsertion, ImagePlan } from './protocol';
-import { nextEnabled, HEADLESS_CROP_TOKENS, isColorTrait, tokenKey, visibilityMask } from './visibilityMask';
+import {
+  shotsEnabled,
+  nextEnabled,
+  HEADLESS_CROP_TOKENS,
+  isColorTrait,
+  tokenKey,
+  visibilityMask,
+} from './visibilityMask';
 import type { WardrobeHistory } from './wardrobe';
 import { LAYER_ORDER, parseOutfit, type WardrobeState } from './wardrobeLayers';
 import { nonRealFrame, wardrobeScene } from './wardrobeScene';
@@ -79,6 +87,7 @@ function checkCast(base: string[], actors: string[][]): LintCode | undefined {
 const propPattern = /\b(?:umbrella|parasol|camera|phone|smartphone|suitcase|backpack|key|book|guitar|violin|briefcase)\b/;
 function propOf(text: string) {
   const key = tokenKey(text);
+  if (shotsEnabled() && /\bcup\b/.test(key)) return 'cup';
   return key.match(propPattern)?.[0] ?? key.match(/\b(?:black|white|red|blue|green|brown|grey|gray|yellow|pink|purple|beige|navy|tan)\s+(?:coat|jacket|overcoat|blazer)\b/)?.[0];
 }
 const time = (t: string) => /\b(?:night|midnight|nighttime|moonlight)\b|深夜|夜晚|夜里|午夜|夜色/.test(t) ? 'night'
@@ -302,6 +311,8 @@ export function lintStoryConsistency({
 
 export type RiskCode =
   | LintCode
+  | 'FORCE_ESCALATION'
+  | 'HAND_CROSS'
   | 'CONTACT_MISSING'
   | 'TARGET_UNCLEAR'
   | 'HAND_BUSY'
@@ -329,6 +340,8 @@ export interface FrameRisk {
   edge?: string;
 }
 const weights: Record<RiskCode, number> = {
+  FORCE_ESCALATION: 90,
+  HAND_CROSS: 30,
   CONTACT_MISSING: 95,
   TARGET_UNCLEAR: 90,
   HAND_BUSY: 90,
@@ -429,6 +442,19 @@ function frameRisks(tape: FloorEvidence, plan: ImagePlan, hints: LintHint[]) {
           f.characters.filter((c) => /carrying|supporting/.test(c.tag)).length > 1
         )
           issue('HAND_BUSY', p.subjects[0], 'exclusive');
+        if (shotsEnabled()) {
+          for (const actor of [f, ...f.characters]) {
+            if (excessForce(beatSlice(p, f) ?? p.text, actor.tag))
+              issue('FORCE_ESCALATION', 'name' in actor ? actor.name : undefined);
+            if (
+              !/左手|右手|交叉/.test(p.text) &&
+              /phone/.test(visual) &&
+              /left hand.{0,40}right ear|right hand.{0,40}left ear/.test(tokenKey(actor.tag + ' ' + actor.nl))
+            )
+              issue('HAND_CROSS');
+          }
+          if (/未进门|没进门|尚未进入/.test(p.text) && /\bindoors\b/.test(visual)) issue('SCENE_CONFLICT');
+        }
         if (candidateAt(tape, f).blocked) issue('PHASE_CONFLICT');
         // A completed walk does not justify a seated pose unless the actor subsequently sits down.
         if (
@@ -469,6 +495,23 @@ function frameRisks(tape: FloorEvidence, plan: ImagePlan, hints: LintHint[]) {
           if (e.beat > cutoff) continue;
           const key = e.beat + '-' + e.verb + '-' + (e.to ?? '');
           if (e.phase === 'intent' || e.phase === 'failed') continue;
+          if (shotsEnabled() && e.to) {
+            const target = f.characters.find((c) => nameKey(c.name) === nameKey(e.to!));
+            const active = tokenKey((target?.tag ?? '') + ' ' + (target?.nl ?? ''));
+            const reversed = /掐/.test(e.verb)
+              ? /\bpinching\b/
+              : /拍开|挡开|拍掉/.test(e.verb)
+                ? /swatting|slapping away/
+                : /拉|扯/.test(e.verb)
+                  ? /tugging|pulling/
+                  : /拦|阻挡/.test(e.verb)
+                    ? /blocking/
+                    : /揽/.test(e.verb)
+                      ? /arm around|embracing/
+                      : null;
+            if (reversed?.test(active) && !/being|by another/.test(active))
+              issue('ACTION_REVERSED', e.who, key);
+          }
           if (e.hand) {
             const site = e.who + e.hand;
             if (e.phase === 'release') hands.delete(site);
@@ -487,7 +530,10 @@ function frameRisks(tape: FloorEvidence, plan: ImagePlan, hints: LintHint[]) {
                   ? /bridal carry|princess carry|in (?:his |her |the )?arms|cradl/
                   : /supporting|helping|arm around|holding (?:his |her |the )?arm/;
             const observable = /full body|visible (?:back|arms|torso)|both arms/.test(pair);
-            if ((/扛/.test(e.verb) || observable) && !support.test(pair))
+            if (
+              (/扛/.test(e.verb) || observable) &&
+              (!support.test(pair) || (shotsEnabled() && /floating|no contact|gap between/.test(pair)))
+            )
               issue('CONTACT_MISSING', e.who, key);
             const bearer = relevant.find((c) => c.name === e.who);
             const passenger = relevant.find((c) => c.name === e.to);

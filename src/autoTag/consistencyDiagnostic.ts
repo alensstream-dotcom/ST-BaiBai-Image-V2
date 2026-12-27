@@ -29,7 +29,20 @@ export function traceDecision(report: ConsistencyDiagnostic, stage: Stage, code:
   list.push({stage, code, p:p && valid(p) ? p : undefined, index,
     actorIndex: detail?.actorIndex, proof:detail?.proof?.filter(valid).slice(0,5)});
 }
+export type ShotStage = 'planned' | 'selected' | 'returned' | 'accepted' | 'reprojected' | 'saved';
+export function recordShots(report: ConsistencyDiagnostic, stage: ShotStage, indices: readonly number[]) {
+  const ids = [...new Set(indices.filter((i) => Number.isSafeInteger(i) && i >= 0))];
+  (report.shots ??= { source: 'currentRun', schema: 1, stages: {} }).stages[stage] = {
+    count: ids.length,
+    frames: ids.slice(0, 32).map((i) => i + 1),
+  };
+}
 export interface ConsistencyDiagnostic {
+  shots?: {
+    source: 'currentRun';
+    schema: 1;
+    stages: Partial<Record<ShotStage, { count: number; frames: number[] }>>;
+  };
   projection?: { changed: number; partial: number; blocked: number; pixel: 'unchecked' };
   runId?: number;
   trace?: Trace[];

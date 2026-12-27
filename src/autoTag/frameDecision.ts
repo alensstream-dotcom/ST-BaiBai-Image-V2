@@ -5,6 +5,10 @@ import { reconcileWardrobe, type WardrobePlanInput } from './wardrobePlan';
 import type { Orientation } from '@/backends/size';
 import type { ImagePlan, ImageInsertion } from './protocol';
 import {
+  rankedTurns,
+  candidateAt,
+  excessForce,
+  trimForce,
   beatSlice,
   carryAtFrame,
   inferBeat,
@@ -16,9 +20,17 @@ import {
 } from './storyEvidence';
 import type { CharTagEntry } from '@/state/charTags';
 import type { PositionedCharOp } from './charAnchors';
-import { bindFrameCharacters, guardAppearance } from './appearanceGuard';
+import {
+  advanceLooks,
+  lookProfiles,
+  type SceneLook,
+  bindFrameCharacters,
+  guardAppearance,
+} from './appearanceGuard';
 import { nonRealFrame } from './wardrobeScene';
-import { revisionRights, buildMask, projectionPolicy, nextEnabled } from './visibilityMask';
+import { CharIdentityIndex } from '@/state/charIdentity';
+import type { TargetSegment } from './clean';
+import { shotsEnabled, revisionRights, buildMask, projectionPolicy, nextEnabled } from './visibilityMask';
 
 export interface ProjectionOptions {
   wardrobe?: Pick<WardrobePlanInput, 'history' | 'segments' | 'swipe' | 'original' | 'profiles'>;
@@ -73,14 +85,34 @@ export function previewFloor(tape: FloorEvidence, clean: Readonly<ImagePlan>, op
   const profilesByPosition = new Map<string, CharTagEntry[]>();
   const profilesByFrame = new Map<number, CharTagEntry[]>();
   const appearance: Array<{ index: number; actorIndex: number; name: string }> = [];
-  for (const [p, group] of groups) {
-    const point = tape.points[tape.index.get(p)!];
+  const looks = new Map((options.wardrobe?.history.looks ?? []).map((x) => [x.name, x]));
+  const observations = new Map<string, SceneLook>();
+  for (const point of tape.points) {
+    const p = point.id;
+    const group = groups.get(p) ?? [];
+    const initial = group.length && shotsEnabled() ? new Map(looks) : undefined;
+    if (
+      shotsEnabled() &&
+      !clean.world &&
+      !point.away &&
+      (group.length || looks.size || /齐刘海|发绳|散发|披散/.test(point.narrative))
+    ) {
+      const current = group.map((i) => clean.images[i]).filter((f) => !nonRealFrame(f));
+      const news = advanceLooks(looks, point.narrative, point.day, options.profiles ?? [], current);
+      for (const x of news) {
+        const prior = observations.get(x.name);
+        observations.set(x.name, prior && !x.end && !x.hair && !x.eyes ? { ...prior, style: x.style } : x);
+      }
+    }
+    if (!group.length) continue;
+
     const profiles = profilesAt(options.profiles ?? [], options.ops ?? [], point.line, options.locked);
     const projected = activeProfiles(profiles, atPoint(tape, p));
     profilesByPosition.set(p, projected);
     for (const index of group) {
       const image = images[index];
       const earlier = beatSlice(point, image);
+      trimForce(earlier ?? point.text, image);
       const available = earlier
         ? profilesAt(
             options.profiles ?? [],
@@ -91,12 +123,24 @@ export function previewFloor(tape: FloorEvidence, clean: Readonly<ImagePlan>, op
             options.locked,
           )
         : profiles;
-      const visible =
+      const availableView =
         nonRealFrame(image) || clean.world
           ? available
           : earlier
             ? activeProfiles(available, carryAtFrame(tape, image))
             : projected;
+      let scoped = looks;
+      if (initial && earlier && !point.away && !clean.world && !nonRealFrame(image)) {
+        scoped = new Map(initial);
+        const prefix = group
+          .map((i) => clean.images[i])
+          .filter((f) => !nonRealFrame(f) && inferBeat(point, f) <= inferBeat(point, image));
+        advanceLooks(scoped, earlier, point.day, available, prefix);
+      }
+      const visible =
+        nonRealFrame(image) || clean.world || point.away
+          ? availableView
+          : lookProfiles(availableView, [...scoped.values()]);
       profilesByFrame.set(index, visible);
       const bound = bindFrameCharacters(image.characters, visible);
       image.characters.forEach((actor, actorIndex) => {
@@ -110,9 +154,13 @@ export function previewFloor(tape: FloorEvidence, clean: Readonly<ImagePlan>, op
       });
     }
   }
-  const delta = options.wardrobe
+  let delta = options.wardrobe
     ? reconcileWardrobe({ ...options.wardrobe, tape, plan: { ...clean, images } })
     : null;
+  if (options.wardrobe && observations.size) {
+    delta ??= { v: 1, swipe: options.wardrobe.swipe, entries: {}, states: {} };
+    delta.looks = [...observations.values()].slice(0, 16);
+  }
   // A projected zone word must never seed its own history.
   for (const [p, group] of groups) {
     for (const i of group) {
@@ -158,7 +206,9 @@ export function chooseVerification(
   const key = (i: number) => {
     const f = images[i];
     const p = tape?.points[tape.index.get(f?.position)!];
-    return nextEnabled() && p ? f.position + '/' + inferBeat(p, f) : f?.position;
+    return nextEnabled() && p
+      ? f.position + '/' + inferBeat(p, f) + (shotsEnabled() ? '/' + (f.world || p.scope) : '')
+      : f?.position;
   };
   images.forEach((image, i) => {
     const position = image.position;
@@ -337,8 +387,21 @@ function contradiction(tape: FloorEvidence, before: ImageInsertion, next: ImageI
       return true;
     for (const atom of split(c.tag).filter((t) => !split(old.tag).includes(t))) {
       const layer = garmentLayer(atom);
+      // Adjusting the fit adjective of an already present garment is
+      // not filling its hidden layer. Never use this to change colour or cut.
+      const fitKey = (word: string) =>
+        word
+          .replace(/\b(?:oversized|loose)\b/gi, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+      const sameGarment =
+        shotsEnabled() &&
+        layer &&
+        /\b(?:oversized|loose)\b/i.test(atom) &&
+        split(old.tag).some((t) => garmentLayer(t) === layer && fitKey(t) === fitKey(atom));
       if (
         layer &&
+        !sameGarment &&
         (nextEnabled()
           ? !revisionRights(before.tag, old.tag, next.tag, c.tag, layer).fill
           : !mask.cells.get(layer)?.fill)
@@ -349,7 +412,12 @@ function contradiction(tape: FloorEvidence, before: ImageInsertion, next: ImageI
         (!mask.hair && /\bhair$/.test(atom))
       )
         return true;
-      if (/clench|fist/.test(atom) && !/(握拳|攥紧)/.test(p.narrative)) return true;
+      if (
+        /clench|fist/.test(atom) &&
+        !/(握拳|攥紧)/.test(p.narrative) &&
+        !(shotsEnabled() && /举拳|举起.{0,3}拳|攥拳/.test(p.text))
+      )
+        return true;
       if (
         !(
           nextEnabled() &&
@@ -376,6 +444,129 @@ function contradiction(tape: FloorEvidence, before: ImageInsertion, next: ImageI
   }
   return false;
 }
+
+// Fast path validates the complete transaction. On failure retry only independent
+// domains locally. A sentence belongs to the action/scene edit that licenses it.
+type Domain = 'wardrobe' | 'scene' | 'action' | 'other';
+function domain(atom: string): Domain {
+  if (garmentLayer(atom)) return 'wardrobe';
+  if (
+    /\b(?:day|night|daylight|morning|evening|sunlight|moonlight|lamp|lighting|indoors|outdoors|bedroom|hallway|rain|sunny|classroom|window|car interior|corridor|windowsill)\b/i.test(
+      atom,
+    )
+  )
+    return 'scene';
+  if (
+    /\b(?:arms?|hands?|fists?|clench\w*|reaching|holding|grabbing|blocking|pinching|carrying|standing|sitting|jumping|running|waving|handshake|pulling|shaking|leaning|slumped|kneeling|swatting)\b/i.test(
+      atom,
+    )
+  )
+    return 'action';
+  return 'other';
+}
+function fragment(before: ImageInsertion, after: ImageInsertion, part: Domain) {
+  const [draft] = copyFrames([before]);
+  const targets = [after, ...after.characters];
+  for (const [i, c] of [draft, ...draft.characters].entries()) {
+    const wanted = split(targets[i].tag),
+      old = split(c.tag);
+    const retained = old.filter((t) => domain(t) !== part || wanted.includes(t));
+    retained.push(...wanted.filter((t) => domain(t) === part && !old.includes(t)));
+    if (retained.join(', ') !== old.join(', ')) c.tag = retained.join(', ');
+  }
+  return draft;
+}
+
+function reviewDomains(
+  tape: FloorEvidence,
+  clean: ImageInsertion,
+  before: ImageInsertion,
+  after: ImageInsertion,
+) {
+  const p = tape.points[tape.index.get(before.position)!];
+  const text = beatSlice(p, before) ?? p.text;
+  const ok = (f: ImageInsertion) => {
+    if (!protectRelations(p, before, f) || contradiction(tape, before, f)) return false;
+    if (!shotIssue(before, text) && shotIssue(f, text)) return false;
+    if (candidateAt(tape, f).blocked && !candidateAt(tape, before).blocked) return false;
+    for (const [i, c] of f.characters.entries()) {
+      const prior = before.characters[i];
+      if (excessForce(text, c.tag) && !excessForce(text, prior.tag)) return false;
+      const added = split(c.tag).filter((t) => !split(prior.tag).includes(t));
+      if (
+        added.some((t) => /\b(?:pants|jeans|trousers)\b/i.test(t)) &&
+        /\bshorts\b/.test(clean.characters[i].tag) &&
+        !/长裤|牛仔裤|西裤/.test(text)
+      )
+        return false;
+      if (
+        added.some(
+          (t) => /\b(?:bust|breasts?|hips|waist|curvy|slender|petite)\b/i.test(t) && !garmentLayer(t),
+        ) &&
+        !revisionRights(before.tag, prior.tag, f.tag, c.tag, 'body').fill
+      )
+        return false;
+    }
+    return true;
+  };
+  const [whole] = copyFrames([after]);
+  if (ok(whole)) return { frame: whole, partial: false };
+  let best = before;
+  for (const part of ['scene', 'wardrobe', 'action'] as const) {
+    const piece = part === 'wardrobe' ? clothingOnly(best, after) : fragment(best, after, part);
+    if (!piece || JSON.stringify(piece) === JSON.stringify(best)) continue;
+    // Never tear a rejected action or clothing description into a new sentence.
+    if (
+      part === 'scene' &&
+      before.nl !== after.nl &&
+      !/fist|clench|grab|pinch|shirt|coat|pants|dress|shorts/i.test(after.nl)
+    )
+      piece.nl = after.nl;
+    if (ok(piece)) best = piece;
+  }
+  return best === before ? undefined : { frame: best, partial: true };
+}
+
+// Rollback is bounded to the caller's existing second local projection.
+// When an environment/action change causes a new downstream conflict, try
+// the independent clothing edit. Conversely, discard a failed garment edit
+// without carrying its NL into a lighting-only correction.
+export function independentRevision(
+  tape: FloorEvidence,
+  clean: ImageInsertion,
+  before: ImageInsertion,
+  proposed: ImageInsertion,
+  conflicts: readonly FrameRisk[],
+  failed: boolean,
+) {
+  if (!shotsEnabled()) return;
+  const wardrobe = conflicts.some((r) => r.code === 'WARDROBE_CONFLICT');
+  const part = wardrobe || failed ? fragment(before, proposed, 'scene') : clothingOnly(before, proposed);
+  if (!part || JSON.stringify(part) === JSON.stringify(before)) return;
+  const checked = reviewDomains(tape, clean, before, part);
+  if (!checked || JSON.stringify(checked.frame) === JSON.stringify(before)) return;
+  return { target: checked.frame, image: undoProjection(clean, before, checked.frame) };
+}
+
+function undoProjection(clean: ImageInsertion, b: ImageInsertion, a: ImageInsertion): ImageInsertion {
+  return {
+    ...a,
+    tag: undoEcho(clean.tag, b.tag, a.tag),
+    characters: a.characters.map((c, j) => ({
+      ...c,
+      tag: undoEcho(clean.characters[j].tag, b.characters[j].tag, c.tag),
+      ...(nextEnabled() ? historyVeto(clean.characters[j].tag, b.characters[j].tag, c.tag) : {}),
+    })),
+  };
+}
+
+export function verifyLimits(channel?: { timeoutSec?: number; maxTokens?: number } | null) {
+  return {
+    timeoutSec: Math.min(channel?.timeoutSec || 180, 180),
+    maxTokens: Math.min(channel?.maxTokens || 16384, 12288),
+  };
+}
+
 export function vetFixes(
   tape: FloorEvidence,
   clean: ImageInsertion[],
@@ -424,7 +615,15 @@ export function vetFixes(
           continue;
         }
         const point = tape.points[tape.index.get(b.position)!];
-        if (!point || !protectRelations(point, b, a)) {
+        if (shotsEnabled() && point) {
+          const decision = reviewDomains(tape, clean[i], b, a);
+          if (!decision) {
+            rejected.add(i);
+            continue;
+          }
+          if (decision.partial) partial.add(i);
+          Object.assign(a, decision.frame);
+        } else if (!point || !protectRelations(point, b, a)) {
           rejected.add(i);
           continue;
         }
@@ -443,15 +642,7 @@ export function vetFixes(
         continue;
       }
       if (JSON.stringify(b) === JSON.stringify(a)) continue;
-      images[i] = {
-        ...a,
-        tag: undoEcho(clean[i].tag, b.tag, a.tag),
-        characters: a.characters.map((c, j) => ({
-          ...c,
-          tag: undoEcho(clean[i].characters[j].tag, b.characters[j].tag, c.tag),
-          ...(nextEnabled() ? historyVeto(clean[i].characters[j].tag, b.characters[j].tag, c.tag) : {}),
-        })),
-      };
+      images[i] = undoProjection(clean[i],b,a);
       if (JSON.stringify(images[i]) !== JSON.stringify(clean[i])) {
         reasons.push(reason);
         targets.set(i, a);
@@ -604,4 +795,144 @@ export function failedRevisions(
       failed.add(index);
   }
   return failed;
+}
+
+// The same predicate is used before quota allocation, after projection and at dispatch.
+function womenOnlyInVoice(f: ImageInsertion, text: string) {
+  return (
+    /(?:女声|她的声音|她的嗓音).{0,10}(?:话筒|听筒|电话|手机)|(?:电话|听筒|扬声器).{0,10}(?:传来|响起).{0,8}(?:女声|她的声音)/.test(
+      text,
+    ) &&
+    !/镜头(?:切|转)|她(?:坐|站|走|接)/.test(text) &&
+    !f.characters.some((c) => /\bgirl\b.*(?:holding|using) (?:a |the )?phone/i.test(c.tag))
+  );
+}
+export function shotIssue(f: ImageInsertion, text: string, profiles: readonly CharTagEntry[] = []) {
+  if (!shotsEnabled() || f.layout) return;
+  const base = f.tag.toLowerCase().replaceAll('_', ' ');
+  const canonical = new CharIdentityIndex(profiles);
+  const actors = f.characters.map((c) => {
+    const match = canonical.resolve(c.name);
+    const entry = match.kind === 'bound' ? profiles.find((p) => p.name === match.name) : undefined;
+    const tag = c.tag.toLowerCase().replaceAll('_', ' ').trim();
+    const male = /(?:^|,\s*)(?:1?boy|man|male)\b/.test(tag);
+    const female =
+      !male &&
+      match.kind !== 'ambiguous' &&
+      !/boy|male\b/.test((entry?.fields.sex ?? '').replace('female', 'girl')) &&
+      (/(?:^|,\s*)(?:1?girl|woman|female)\b/.test(tag) || /girl|female/.test(entry?.fields.sex ?? ''));
+    return {
+      tag,
+      male,
+      female,
+      name: c.name,
+      cues: [c.name, entry?.name, ...(entry?.aliases ?? [])].filter(Boolean),
+    };
+  });
+  if (/\b(?:no humans|no people|empty landscape)\b/.test(base)) return 'SCENERY';
+  if (
+    /(?:只有|仅剩|只剩|全是|都是)(?:[一二两三四五六七八九十\d]+(?:名|个|位)?)?(?:男人|男生|男子|男性)|(?:男人|男生|男子)独自/.test(
+      text,
+    ) &&
+    !/女孩|女生|女人|女子|她(?:也|在|走|跑|来到)/.test(text)
+  )
+    return 'MALE_ONLY';
+  if (womenOnlyInVoice(f, text)) return 'REMOTE_ONLY';
+  if (/\b\d+boys?\b/.test(base) && !/\b[1-9]\d*girls?\b/.test(base)) return 'MALE_ONLY';
+  const women = actors.filter((a) => a.female);
+  if (!women.length) {
+    if (actors.length) return actors.some((a) => a.male) ? 'MALE_ONLY' : 'UNBOUND';
+    if (!/\b(?:[1-9]\d*girls?|woman|female)\b/.test(base)) return 'SCENERY';
+    // A count alone can be a hallucinated subject. In unstructured mode
+    // require a local subject cue, not just a numeric count on scenery.
+    if (!/她|女孩|女生|女子|女人|少女|女主|女士/.test(text) &&
+        !profiles.some(p=>/girl|female/.test(p.fields.sex) &&
+          [p.name,...(p.aliases??[])].some(n=>text.includes(n)))) return 'UNBOUND';
+  }
+  const framing = base + ' ' + f.nl.toLowerCase();
+  if (
+    women.length <= 1 &&
+    /\b(?:girl|woman)\b.{0,20}\b(?:only |appears )?(?:in (?:a |the )?(?:photo|photograph|picture)|on (?:the )?(?:screen|phone screen)|voice only)\b/.test(
+      framing,
+    )
+  )
+    return 'REMOTE_ONLY';
+  if (
+    /\b(?:male|boy|man) (?:in (?:the )?)?foreground\b/.test(framing) &&
+    /\b(?:girl|woman|female) (?:in (?:the )?)?background\b/.test(framing)
+  )
+    return 'DOMINATED';
+  const remote =
+    /提到|提及|谈论|电话(?:那头|里|中)|隔着电话|只听|未到场|没来|不在场|照片(?:上|中|里)|相片(?:中|里)|旧照|手机屏幕|翻看.{0,5}照片/.test(
+      text,
+    );
+  const cutTo =
+    /镜头(?:切|转)|另一端的.{0,10}(?:坐在|站在)|(?:她|女孩|女子|[^\s，。；]{1,6}).{0,8}(?:拿着|举着|握着|接起|接了|贴在耳边).{0,4}(?:电话|手机)/.test(
+      text,
+    );
+  const leads = women.filter(
+    (w) =>
+      !/\b(?:offscreen|off screen|voice only|in (?:a |the )?(?:photograph|photo|picture)|on (?:the )?screen)\b/.test(w.tag) &&
+      (!/\bpov hands?\b/.test(w.tag) ||
+        (/\b(?:hands? only|hands? focus)\b/.test(base) &&
+          /holding|grabbing|handing|passing|reaching/.test(w.tag) &&
+          (/她.{0,6}(?:递|接|伸|拿|拦)/.test(text) || w.cues.some(n=>n&&text.includes(n))))),
+  );
+  const presentActionRe =
+    /站|坐|看|走|握|举|跑|笑|跪|躺|趴|靠|贴|抱|吻|亲|舔|吮|摸|喘|哭|泪|红着脸|脸红|低头|抬头|转身|伸手|摇头|点头|咬|颤|抿|盯|望|掀|脱|穿|含着/;
+  if (
+    (women.length && !leads.length) ||
+    (remote &&
+      !cutTo &&
+      !leads.some((w) =>
+        text
+          .split(/[，。；]/)
+          .some(
+            (s) =>
+              (w.cues.some((n) => n && s.includes(n)) || s.includes('她')) &&
+              !/电话(?:那头|里|中)|隔着电话|提到|提及|谈论|不在场|没来|未到场|照片(?:上|中|里)|相片(?:中|里)|旧照/.test(s) &&
+              presentActionRe.test(s),
+          ),
+      ))
+  )
+    return 'REMOTE_ONLY';
+  if (
+    actors.some((a) => a.male && !/pov hands?|head out of frame/.test(a.tag)) &&
+    (leads.every((a) => /\b(?:background|distant|far behind|tiny figure)\b/.test(a.tag)) ||
+      (/\b(?:man|boy)\b.{0,24}\b(?:dominates|fills the frame|in (?:the )?foreground)\b/i.test(f.nl) &&
+        /\b(?:girl|woman)\b.{0,32}\bbackground\b/i.test(f.nl)))
+  )
+    return 'DOMINATED';
+  if (
+    /七(?:个|名)?女孩.{0,16}(?:台上|舞台)/.test(text) &&
+    /\b1girl\b/.test(base) &&
+    !/bandmates|teammates|other girls/.test(base)
+  )
+    return 'GROUP_MISSING';
+}
+
+export function selectShots(
+  images: ImageInsertion[],
+  segments: readonly TargetSegment[],
+  max: number,
+  profiles: readonly CharTagEntry[] = [],
+) {
+  if (!shotsEnabled()) return images.slice(0, max);
+  const byId = new Map(segments.map((s) => [s.id, s.text]));
+  const ranks = new Map(rankedTurns(segments).map((t) => [t.id, 4 + t.score]));
+  const seen = new Set<string>();
+  const valid = images.flatMap((f, i) => {
+    const story = byId.get(f.position);
+    if (story === undefined || shotIssue(f, story, profiles)) return [];
+    const score = (ranks.get(f.position) ?? 0) - (seen.has(f.position) ? 3 : 0);
+    seen.add(f.position);
+    return [{ i, score }];
+  });
+  const keep = new Set(
+    valid
+      .sort((a, b) => b.score - a.score || a.i - b.i)
+      .slice(0, max)
+      .map((x) => x.i),
+  );
+  return images.filter((_, i) => keep.has(i));
 }

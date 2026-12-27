@@ -1,4 +1,11 @@
-import { nextEnabled, CLOTHING_LAYERS, tokenKey, visibilityMask, type ClothingLayer } from './visibilityMask';
+import {
+  shotsEnabled,
+  nextEnabled,
+  CLOTHING_LAYERS,
+  tokenKey,
+  visibilityMask,
+  type ClothingLayer,
+} from './visibilityMask';
 import { FORBIDDEN_SUBTAG } from '@/st/imageTagRegex';
 
 export type GarmentLayer = ClothingLayer;
@@ -22,6 +29,8 @@ const conditionKeys = Object.keys(conditionRules) as Condition[];
 /** 空值是显式恢复。人物和每件衣物各自保有状态，换掉外套不会抹掉脸上的泪痕。 */
 export type Conditions = Partial<Record<Condition, string | null>>;
 export interface LayerRecord {
+  fit?: 'draped' | 'sleeved';
+  closure?: 'open' | 'partial' | 'closed';
   state: LayerStatus;
   tags: string[];
   conditions: Conditions;
@@ -62,6 +71,7 @@ export function garmentLayer(token: string): GarmentLayer | undefined {
   const t = tokenKey(token);
   if (!t || t.length > 96 || RE_COUNT_OR_SEX.test(t) || RE_ACTION_OR_POSE.test(t.replace(/\bsweat\b/g, '')) ||
     /\b(?:on (?:the )?(?:floor|bed|desk|chair|hanger|table|ground)|in (?:her |his |one )?hands?|draped over (?:a |the )?chair)\b/.test(t)) return;
+  if (shotsEnabled() && t === 'wrapped towel') return 'dress';
   if (RE_INNER.test(t)) return 'innerwear';
   if (RE_FOOTWEAR.test(t)) return 'footwear';
   if (RE_LEGWEAR.test(t)) return 'legwear';
@@ -106,37 +116,61 @@ export function staleWardrobe(): WardrobeState {
 }
 
 /** 从一个角色块或旧格式 wardrobe 值提取稀疏证据。省略的层保持 unknown。 */
+export function cleanWardrobeNote(s: string) {
+  return shotsEnabled() ? s.replace(/\s*\[sleep\/bed\](?=\s*[,，;；]|$)/gi, '').trim() : s.trim();
+}
 export function parseOutfit(raw: string, legacy = false): WardrobeState {
   const result = emptyWardrobe();
   let last: GarmentLayer | undefined;
-  for (const atom of raw.split(/[,，;；]/).map(t => t.trim()).filter(Boolean)) {
+  for (const atom of cleanWardrobeNote(raw)
+    .split(/[,，;；]/)
+    .map((t) => t.trim())
+    .filter(Boolean)) {
     if (atom.length > 128 || FORBIDDEN_SUBTAG.test(atom)) continue;
     const key = tokenKey(atom);
     const layer = garmentLayer(atom);
     const removal = visibilityMask('', atom).modifiers;
     let removed = false;
     for (const [name, marks] of removal) {
-      if (!marks.has('removed') || /\b(?:off shoulder|off-the-shoulder|off white|off-white)\b/.test(key)) continue;
+      if (!marks.has('removed') || /\b(?:off shoulder|off-the-shoulder|off white|off-white)\b/.test(key))
+        continue;
       result.layers[name] = record('cleared', [atom]);
       removed = true;
     }
-    if (removed) { last = undefined; continue; }
-    const attached = !layer && last && last !== 'accessory' &&
+    if (removed) {
+      last = undefined;
+      continue;
+    }
+    const attached =
+      !layer &&
+      last &&
+      last !== 'accessory' &&
       (modifier.test(key) || RE_GARMENT_MODIFIER.test(key)) &&
-      !RE_HAIR_OR_EYE.test(key) && !RE_BODY_OR_SKIN.test(key) && !RE_ACTION_OR_POSE.test(key) &&
+      !RE_HAIR_OR_EYE.test(key) &&
+      !RE_BODY_OR_SKIN.test(key) &&
+      !RE_ACTION_OR_POSE.test(key) &&
       !/\b(?:clothes|clothing|hands?|face|floor|ground|road|wall|door|window)\b/.test(key);
     const name = layer ?? (attached ? last : undefined);
     if (name) {
-      const item = result.layers[name] ??= record('set');
+      const item = (result.layers[name] ??= record('set'));
       if (item.state === 'set') {
         if (!item.tags.includes(atom)) item.tags.push(atom);
         Object.assign(item.conditions, conditionsOf(atom, true));
+        if (shotsEnabled() && name === 'outer') {
+          if (/\bdraped\b/.test(key)) item.fit = 'draped';
+          if (/\b(?:open|unbuttoned|unzipped)\b/.test(key)) item.closure = 'open';
+          else if (/\b(?:buttoned|zipped|closed)\b/.test(key))
+            item.closure = /partially/.test(key) ? 'partial' : 'closed';
+        }
       }
       last = name;
       continue;
     }
     last = undefined;
-    const body = /^(?:wet|dry|damp|soaked|drenched|sweaty|sweat|sweating|tears|blood|bloody|dirty|dusty|clean|washed|stained|muddy)$|\b(?:clothes|clothing|outfit|skin|body|sweat|sweating|sweaty|face|cheeks?|hair|hands?|arms?|legs?|blood|tears?|tear[ -]?(?:trails?|tracks?|stains?|streaks?)|sleeves)\b/.test(key);
+    const body =
+      /^(?:wet|dry|damp|soaked|drenched|sweaty|sweat|sweating|tears|blood|bloody|dirty|dusty|clean|washed|stained|muddy)$|\b(?:clothes|clothing|outfit|skin|body|sweat|sweating|sweaty|face|cheeks?|hair|hands?|arms?|legs?|blood|tears?|tear[ -]?(?:trails?|tracks?|stains?|streaks?)|sleeves)\b/.test(
+        key,
+      );
     const conditions = body ? conditionsOf(atom, false) : {};
     if (Object.keys(conditions).length) Object.assign(result.conditions, conditions);
     else if (legacy) (result.notes ??= []).push(atom);
@@ -167,7 +201,7 @@ function mergeLayer(old: LayerRecord | undefined, incoming: LayerRecord): LayerR
   for (const tag of old.tags.slice(1)) {
     if (!Object.values(old.conditions).includes(tag) && !tags.includes(tag)) tags.push(tag);
   }
-  return { state: 'set', tags: [...new Set(tags)], conditions };
+  return { ...old, ...incoming, state: 'set', tags: [...new Set(tags)], conditions };
 }
 
 /** 纯合并。冲突消除也写入屏障，旧图永远不能再次补回互斥的款式。 */
@@ -246,16 +280,21 @@ export function readState(value: unknown): WardrobeState | undefined {
   const copy = (from: Conditions | undefined, to: Conditions) => {
     for (const kind of conditionKeys) {
       const token = from?.[kind];
-      if (token === null || safe(token)) to[kind] = token;
+      if (token === null || safe(token)) to[kind] = token === null ? null : cleanWardrobeNote(token);
     }
   };
   for (const layer of LAYER_ORDER) {
     const item = raw.layers[layer];
     if (!item || !['set', 'cleared', 'stale'].includes(item.state) || !Array.isArray(item.tags)) continue;
-    const tags = item.tags.filter(safe).slice(0, 32);
+    const tags = item.tags.filter(safe).map(cleanWardrobeNote).filter(Boolean).slice(0, 32);
     if (item.state === 'set' && !tags.length) continue;
     const next = record(item.state, tags);
     if (item.state === 'set') copy(item.conditions, next.conditions);
+    if (shotsEnabled() && layer === 'outer' && item.state === 'set') {
+      if (item.fit === 'draped' || item.fit === 'sleeved') next.fit = item.fit;
+      if (item.closure === 'open' || item.closure === 'partial' || item.closure === 'closed')
+        next.closure = item.closure;
+    }
     state.layers[layer] = next;
   }
   copy(raw.conditions, state.conditions);

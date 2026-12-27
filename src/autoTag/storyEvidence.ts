@@ -1,6 +1,6 @@
 import { CharIdentityIndex, nameKey } from '@/state/charIdentity';
 import { safeProfile, withTemporaryHair } from './appearanceGuard';
-import { nextEnabled } from './visibilityMask';
+import { shotsEnabled, nextEnabled } from './visibilityMask';
 import { pending } from './wardrobeScene';
 import type { TargetSegment } from './clean';
 import type { StoryEvent } from './protocol';
@@ -179,6 +179,16 @@ export function collectEvidence(input: EvidenceInput): FloorEvidence {
       ...r,
       word: spellings.find((s) => nameKey(t).startsWith(s, r.at)) ?? r.name,
     }));
+    // A pending/failed beat may have been removed from the state-bearing
+    // narrative. Resolve its speakers locally, never into the state ledger.
+    if(shotsEnabled()){
+      const raw=nameKey(point.text);
+      for(const word of spellings){
+        if(!raw.includes(word)||resolvedMentions.some(m=>m.word.includes(word))||(input.introduced?.get(word)??-1)>point.line)continue;
+        const name=canonical(word);
+        if(name)resolvedMentions.push({at:raw.indexOf(word),word,name});
+      }
+    }
     const relations = nextEnabled() ? relationsFor(point, subjects, resolvedMentions) : undefined;
     if (relations) {
       for (const e of relations.edges)
@@ -529,6 +539,11 @@ export interface ActionEdge {
 }
 const verbs =
   /揉了揉|摸了摸|拍了拍|摸头|拉住|抓住|拦住|挡住|扶住|搀扶|握紧|握住|握拳|握手|攥住|捏紧|用力|松开|递给|交给|接过|递出|递过|抢回|放下|塞进|喂完|咽下|举手|掏出|翻出|点燃|塞回|抢过|撞在|撞上|带得|看向|望着|看着|盯着|互相看|看(?=[\u3400-\u9fff])|扛起|扛在|横抱|背起|背着|放回|击中|砸中|打碎|摔碎|拿着|握着|疼痛|吃痛|挥手|拍肩|推高|推动|摇摆|转身离开|起身/g;
+const shotVerbs = new RegExp(
+  '伸(?:出|了|过)?(?:了)?(?:左|右)?手|晃手|挥了挥手|拉扯|扯住|拉了拉|拉(?=.{0,7}(?:袖|手臂))|扯(?=.{0,7}袖)|掐住|掐了掐|掐|揽住|揽着|揽|拍开|拍掉|挡开|阻挡|拦下|收回|缩回|抽回|关上|关门|撞门|跑近|跑向|道歉|举拳|举起拳头|握了握手|握了一下|握了握|' +
+    verbs.source,
+  'g',
+);
 function relationsFor(
   point: ScenePoint,
   subjects: string[],
@@ -556,14 +571,17 @@ function relationsFor(
     const cue = s.match(
       /强忍.{0,4}泪|忍住.{0,4}泪|讽刺|冷笑|恐惧|害怕|冷战|反瞪|发怔|微笑|笑了|愤怒|疼痛|吃痛/,
     )?.[0];
+    if (shotsEnabled() && !cue && actor && /惊恐|压泪|压住泪/.test(s))
+      emotions.push({ who: actor, cue: '恐惧', beat });
     if (cue && actor) emotions.push({ who: actor, cue, beat });
-    for (const v of s.matchAll(verbs)) {
+    for (const v of s.matchAll(shotsEnabled() ? shotVerbs : verbs)) {
       const verb = v[0],
         prefix = s.slice(0, v.index);
       const passive = /被[^，]*$/.test(prefix) || (/从/.test(prefix) && verb === '接过');
       const prior = refs.filter((_, k) => s.indexOf(local[k].word) < v.index);
       const disposal = /把|将/.test(prefix) && prior.length >= 2;
-      let who = passive ? refs[1] : disposal ? prior[0] : (prior.at(-1) ?? actor);
+      const directed = shotsEnabled() && prior.length === 2 && /朝|向|跟|与|和|对着|冲着/.test(prefix);
+      let who = passive ? refs[1] : disposal || directed ? prior[0] : (prior.at(-1) ?? actor);
       let to = passive ? refs[0] : refs.find((r) => r !== who);
       if (/互相看/.test(verb)) {
         who = refs[0];
@@ -612,6 +630,21 @@ function relationsFor(
               : 'act';
       if (kind === 'impact' && /带得她|带得他/.test(s) && to) [who, to] = [to, undefined];
       const edge: ActionEdge = { beat, who, to, kind, phase, verb, site, hand, item: identifyProp(s) };
+      if (shotsEnabled()) {
+        if (/袖/.test(s) && /拉|扯/.test(verb)) edge.site = 'outer.sleeve';
+        else if (/掐|揽/.test(verb)) edge.site = /腰/.test(s) ? 'waist' : /脖|颈/.test(s) ? 'neck' : site;
+        else if (/拍开|拍掉|伸.*手|握.*手|挡开/.test(verb)) edge.site = 'hand';
+        else if (/门/.test(s) && /关|撞/.test(verb)) edge.site = 'door';
+        if (/举拳|举起拳头/.test(verb) && /未落|没(?:有)?砸|没有打/.test(s)) edge.phase = 'approach';
+        else if (/未遂|没能|未能|落空|没握|没有握|未握|没碰|没抓/.test(s) && !/伸/.test(verb))
+          edge.phase = 'failed';
+        else if (phase !== 'failed' && phase !== 'intent') {
+          if (/伸.*手|举拳|举起拳头/.test(verb)) edge.phase = 'approach';
+          if (/收回|缩回|抽回|拍开|拍掉|挡开/.test(verb)) edge.phase = 'release';
+          if (/握了?握?手|握了一下|握了握|掐|揽|扯|^拉|阻挡|拦住|拦下/.test(verb)) edge.phase = 'touch';
+        }
+        if (/收回|缩回|抽回/.test(verb)) edge.to = undefined;
+      }
       edges.push(edge);
       if (/用力/.test(s) && verb === '握手') edges.push({ ...edge, kind: 'touch', verb: '施力' });
       if (verb === '带得' && to) actor = to;
@@ -645,7 +678,14 @@ function objectsAt(p: string, t: string, names: string[], edges: ActionEdge[]) {
         e.phase !== 'failed',
     );
     const who = names.find((n) => part.includes(nameKey(n))) ?? names[0];
-    if (/各拿|各自|一人一|每人/.test(t)) {
+    if (shotsEnabled() && item === 'cup' && /另.{0,3}杯/.test(t) && /手中|手里/.test(t) && /桌上/.test(t)) {
+      out.push(
+        { p, item, status: 'held', owner: who, instance: item + '@' + who },
+        { p, item, status: 'placed', instance: item + '@desk' },
+      );
+      continue;
+    }
+    if (/各拿|各自|一人一|每人/.test(t) || (shotsEnabled() && /两把伞|两台相机/.test(t))) {
       for (const owner of names) out.push({ p, item, status: 'held', owner, instance: item + '@' + owner });
       continue;
     }
@@ -653,17 +693,20 @@ function objectsAt(p: string, t: string, names: string[], edges: ActionEdge[]) {
       out.push({ p, item, status: 'shared', holders: [...names] });
       continue;
     }
-    const status = /打碎|摔碎|破裂/.test(part)
-      ? 'broken'
-      : /放下|放在|放到|放回|放.{0,12}面前/.test(part)
-        ? 'placed'
-        : /递出|展示|翻出/.test(part)
-          ? 'offered'
-          : /藏在|藏进|装在/.test(part)
-            ? 'hidden'
-            : link || /拿着|举着|掏出|持有|抢回|握着|撑着|取出|接过|捞起|递给|交给/.test(part)
-              ? 'held'
-              : undefined;
+    const status =
+      shotsEnabled() && /还没|尚未|尚不曾|未曾|没(?:有)?(?:拿|取|掏)出/.test(part)
+        ? 'hidden'
+        : /打碎|摔碎|破裂/.test(part)
+          ? 'broken'
+          : /放下|放在|放到|放回|放.{0,12}面前/.test(part)
+            ? 'placed'
+            : /递出|展示|翻出/.test(part)
+              ? 'offered'
+              : /藏在|藏进|装在/.test(part)
+                ? 'hidden'
+                : link || /拿着|举着|掏出|持有|抢回|握着|撑着|取出|接过|捞起|递给|交给/.test(part)
+                  ? 'held'
+                  : undefined;
     if (status) out.push({ p, item, status, ...(status === 'held' ? { owner: link?.to ?? who } : {}) });
   }
   return out;
@@ -718,12 +761,65 @@ const actions: readonly [RegExp, RegExp][] = [
   [/塞回|交还|归还/, /\b(?:returning|giving back|handing back)\b/i],
   [/塞进|喂/, /\bfeed\w*\b/i],
 ];
+const shotActions: typeof actions = [
+  ...actions.filter(([cn]) => !cn.test('握拳')),
+  [/攥紧|握拳|攥拳|举拳|举起.{0,3}拳|捏紧|拳头/, /\b(?:clench\w*|fists?)\b/i],
+  [
+    /握了?握?手|握了一下|握了握|握在一起|握住.{0,6}手/,
+    /\b(?:handshake|shak(?:e|ing) hands|hands clasped together)\b/i,
+  ],
+  [
+    /伸.{0,3}手/,
+    /\b(?:reach(?:ing|es) out|outstretched hand|extend(?:ing|ed) (?:her |his )?(?:right |left )?hand)\b/i,
+  ],
+  [/跑近|跑向|跑过来|跑到/, /\brunn?ing (?:to|toward|up|closer)/i],
+  [/挥手|晃手|挥了挥手/, /\bwaving\b/i],
+  [/道歉|对不起/, /\bapologi[zs]\w*/i],
+  [/拍开|拍掉|挡开/, /\bswatting|slapping away/i],
+  [/拉.{0,6}袖|扯.{0,6}袖/, /\b(?:pulling|tugging).*sleeve/i],
+  [/掐/, /\bpinch(?:es|ing)?\b/i],
+  [/收回|缩回|抽回/, /\bwithdraw(?:ing|s)?\b/i],
+  [/撞上|撞在|撞门/, /\b(?:bump|crash|slam)\w* into/i],
+];
+const actionRules = () => (shotsEnabled() ? shotActions : actions);
+const fistAtom =
+  /^(?:clenched fists?|fists? clenched|clenching (?:her |his )?fists?|raised fists?|punching)$/i;
+export function excessForce(text: string, tag: string) {
+  return (
+    shotsEnabled() &&
+    !/拳|攥紧|捏紧|挥击|打人/.test(text) &&
+    tag.split(',').some((t) => fistAtom.test(t.trim().replaceAll('_', ' ')))
+  );
+}
+export function trimForce(text: string, frame: Candidate) {
+  if (!shotsEnabled()) return;
+  if (![frame, ...frame.characters].some((c) => excessForce(text, c.tag))) return;
+  // A matching sentence and tag must be reviewed as a single action edit.
+  if ([frame, ...frame.characters].some((c) => /\b(?:clench\w*|fists?|punching)\b/i.test(c.nl))) return;
+  for (const c of [frame, ...frame.characters]) {
+    if (excessForce(text, c.tag))
+      c.tag = c.tag
+        .split(',')
+        .filter((t) => !fistAtom.test(t.trim().replaceAll('_', ' ')))
+        .join(',')
+        .trim();
+  }
+}
 type Candidate = import('./protocol').ImageInsertion;
 export function inferBeat(point: ScenePoint, frame: Candidate) {
   const text = [frame.tag, frame.nl, ...frame.characters.map((c) => c.tag + ' ' + c.nl)].join(' ');
   const matches = (point.beats ?? []).flatMap((b, i) =>
-    actions.some(([cn, en]) => cn.test(b.text) && en.test(text)) ? [i] : [],
+    actionRules().some(([cn, en]) => cn.test(b.text) && en.test(text)) ? [i] : [],
   );
+  if (
+    shotsEnabled() &&
+    !matches.length &&
+    point.beats &&
+    point.beats.length > 1 &&
+    'ambiguous' in point &&
+    point.ambiguous
+  )
+    return 0;
   return matches[0] ?? Math.max(0, (point.beats?.length ?? 1) - 1);
 }
 // Resolve a cut within a paragraph from its prefix, never from later clothing or look changes.
@@ -765,16 +861,42 @@ export function candidateAt(tape: FloorEvidence, image: Candidate) {
       .slice(n + 1)
       .map((p) => p.text)
       .join(' ');
-  const unsupported = actions.filter(([cn]) => !cn.test(local));
+  const unsupported = actionRules().filter(([cn]) => !cn.test(local));
+  const visual = [image.tag, image.nl, ...image.characters.flatMap((c) => [c.tag, c.nl])]
+    .join(' ')
+    .replaceAll('_', ' ');
+  const earlyGrip =
+    shotsEnabled() &&
+    /handshake|shaking hands|hands clasped together/i.test(visual) &&
+    /伸.{0,3}手|收回|抽回|未握|未能|正要|差点|拍开|拒绝/.test(end) &&
+    !point.edges?.some((e) => e.beat <= beat && e.phase === 'touch' && /握/.test(e.verb));
+  const missingContact =
+    shotsEnabled() &&
+    /(?:camera|badge|id card|arms?) (?:completely |fully )?(?:occluded|hidden)/i.test(visual) &&
+    /(?:showing |displaying |grabbing |pulling ).*(?:camera|badge|id card|arm)/i.test(visual);
   const unsafe = (s: string) => unsupported.some(([, en]) => en.test(s.replaceAll('_', ' ')));
   const cleanTag = (tag: string) =>
     tag
       .split(',')
       .filter((t) => !unsafe(t))
       .join(',');
-  const blocked = [image.tag, image.nl, ...image.characters.flatMap((c) => [c.tag, c.nl])].some((s) =>
-    unsupported.some(([cn, en]) => cn.test(suffix) && en.test(s.replaceAll('_', ' '))),
-  );
+  const unsupportedForce =
+    shotsEnabled() &&
+    !/拳|攥紧|捏紧|挥击|打人/.test(end) &&
+    [image, ...image.characters].some((c) => /\b(?:clenched fists?|punching)\b/i.test(c.nl));
+  const prematureBlow =
+    shotsEnabled() &&
+    /拳|砸|击/.test(end) &&
+    /未落|没有砸|没有打|还没打|停在半空|悬停/.test(end) &&
+    /\b(?:punching|hit(?:ting)? (?:him|her)|impact|punch lands)\b/i.test(visual);
+  const blocked =
+    prematureBlow ||
+    unsupportedForce ||
+    earlyGrip ||
+    missingContact ||
+    [image.tag, image.nl, ...image.characters.flatMap((c) => [c.tag, c.nl])].some((s) =>
+      unsupported.some(([cn, en]) => cn.test(suffix) && en.test(s.replaceAll('_', ' '))),
+    );
   const scrub = (c: { tag: string; nl: string }) => ({ tag: cleanTag(c.tag), nl: unsafe(c.nl) ? '' : c.nl });
   return {
     image: { ...image, ...scrub(image), characters: image.characters.map((c) => ({ ...c, ...scrub(c) })) },

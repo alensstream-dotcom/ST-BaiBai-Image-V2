@@ -21,7 +21,11 @@ export type AutoGenerateMode = 'auto' | 'force';
 /** 卡片展示相位(与 Card.vue 的 Phase 同构;这里只列判定用得到的)。 */
 export type AutoGeneratePhase = 'pending' | 'queued' | 'generating' | 'ready' | 'stale' | 'error';
 
-const flags = new Map<string, AutoGenerateMode>();
+interface GenerationPermit {
+  mode: AutoGenerateMode;
+  matches?: () => boolean;
+}
+const flags = new Map<string, GenerationPermit>();
 
 function key(chatId: string, messageId: number, swipeId: number, seq: number): string {
   return `${chatId}|${messageId}|${swipeId}|${seq}`;
@@ -33,8 +37,9 @@ export function markForAutoGenerate(
   swipeId: number,
   seq: number,
   mode: AutoGenerateMode = 'auto',
+  matches?: () => boolean,
 ): void {
-  flags.set(key(chatId, messageId, swipeId, seq), mode);
+  flags.set(key(chatId, messageId, swipeId, seq), { mode, matches });
 }
 
 /** 消费本槽位的自动生成标记:有则删除并返回其模式(只触发一次),无则 null。 */
@@ -45,10 +50,11 @@ export function consumeAutoGenerate(
   seq: number,
 ): AutoGenerateMode | null {
   const k = key(chatId, messageId, swipeId, seq);
-  const mode = flags.get(k);
-  if (mode === undefined) return null;
+  const permit = flags.get(k);
+  if (!permit) return null;
   flags.delete(k);
-  return mode;
+  if (permit.matches && !permit.matches()) return null;
+  return permit.mode;
 }
 
 /**

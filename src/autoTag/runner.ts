@@ -7,10 +7,14 @@ import {
   realOps,
 } from './storyEvidence';
 import {
+  shotIssue,
+  selectShots,
   compareProjection,
+  independentRevision,
   failedRevisions,
   chooseVerification,
   newConflicts,
+  verifyLimits,
   vetFixes,
   continuityPolicy,
   deadlineMs,
@@ -21,15 +25,23 @@ import { requestCompletion, requestViaMainApi, requestViaPreset } from '@/api/cl
 import { readBookMemoryBeforeFloor } from '@/autoTag/bookMemory';
 import { relocateProof, captureRunVersion, RunGuard } from '@/autoTag/runGuard';
 import {
+  conflictsWithLook,
   admitAppearance,
   bindFrameCharacters,
   guardAppearance,
   guardProfileOps,
   omitUntimedChanges,
 } from '@/autoTag/appearanceGuard';
-import { branchKeys, nameKey } from '@/state/charIdentity';
+import { CharIdentityIndex, branchKeys, nameKey } from '@/state/charIdentity';
 import { attachConsistencyDiagnostic, safeHistory } from '@/state/history';
-import { appliedReasons, traceDecision, createDiagnostic, recordAppearance, wardrobeChanges } from './consistencyDiagnostic';
+import {
+  recordShots,
+  appliedReasons,
+  traceDecision,
+  createDiagnostic,
+  recordAppearance,
+  wardrobeChanges,
+} from './consistencyDiagnostic';
 import {
   applyCharRefs,
   buildLibraryText,
@@ -48,7 +60,14 @@ import {
   type FocusInjection,
   type FocusSelection,
 } from '@/autoTag/focusPlan';
-import { evidenceWindow, applyGroundingFixes, buildGroundingVerifyMessages, buildGroundingWindow, previousSceneHandover } from '@/autoTag/groundingVerifier';
+import {
+  extractVerifierJson,
+  evidenceWindow,
+  applyGroundingFixes,
+  buildGroundingVerifyMessages,
+  buildGroundingWindow,
+  previousSceneHandover,
+} from '@/autoTag/groundingVerifier';
 import { lintStoryConsistency } from '@/autoTag/storyConsistencyLint';
 import { scanDirectorExemplars } from '@/autoTag/directorExemplarLibrary';
 import { resolveTagGenSelection } from '@/autoTag/presetMode';
@@ -85,10 +104,11 @@ import {
 } from '@/state/charTags';
 import { injectImageTags, parseComicPlan, parseImagePlan, type ImagePlan } from '@/autoTag/protocol';
 import { bakeAppearance, comicAppearance, type ComicLayout } from '@/backends/mossLayout';
+import { shotPolicy, shotsEnabled } from './visibilityMask';
 import { markForAutoGenerate } from '@/floor/autoGenerate';
 import { remapCollapsedSeqs } from '@/floor/collapseState';
 import { hasActiveGenInSwipe } from '@/floor/genState';
-import { BBI_IMAGE_EXTRA_KEY, readStore, remapSlotSeqs } from '@/floor/storage';
+import { BBI_IMAGE_EXTRA_KEY, promptHash, readStore, remapSlotSeqs } from '@/floor/storage';
 import {
   applyMessageText,
   type ApplyMessageResult,
@@ -167,6 +187,7 @@ function textHash(text: string): string {
 interface RunOptions {
   /** 手动触发(楼层按钮):绕过 autoTag.enabled 与 processed 去重;空结果也给出反馈。 */
   manual?: boolean;
+  legacyRequest?: boolean;
   /** 重新生成:先把已有 tag 从正文剔除再分析/注入;旧图片保留在卡片历史里。 */
   replace?: boolean;
   /**
@@ -439,11 +460,17 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     const live = getContext();
     if (!live || live.getCurrentChatId?.() !== chatId || live.chat[floor] !== message ||
       activeSwipeId(message) !== swipeId || message.mes !== rawSource) return forget();
-    const readSeed = () => JSON.stringify([
-      charTagsBeforeFloor(0), [...lockedCharTagNames()], readManualWardrobeOverrides(getContext()?.chatMetadata),
-      readInheritedLayers(getContext()?.chatMetadata),
-      [...chatAliasBindings()],settings.excludes.customStripTags,continuityPolicy,
-    ]);
+    const readSeed = () =>
+      JSON.stringify([
+        charTagsBeforeFloor(0),
+        [...lockedCharTagNames()],
+        readManualWardrobeOverrides(getContext()?.chatMetadata),
+        readInheritedLayers(getContext()?.chatMetadata),
+        [...chatAliasBindings()],
+        settings.excludes.customStripTags,
+        continuityPolicy,
+        shotPolicy.mode,
+      ]);
     const versionMatches = captureRunVersion(live, floor, readSeed);
     const current = (expectedDelta?: string) => {
       if (run.owns() && versionMatches(getContext(), expectedDelta)) return true;
@@ -471,6 +498,8 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     const anchors = resolveCharAnchors(entriesBefore, lockedNames);
     const history = profile.naiCharPrompts && !profile.comic
       ? wardrobeHistory(live.chat, floor, live.chatMetadata, entriesBefore) : undefined;
+    const qualify = shotsEnabled() && !profile.comic && !opts.legacyRequest;
+    const storyAt = new Map(preparedTarget.segments.map((s) => [s.id, s.text]));
     const enhanced=continuityPolicy.mode==='enforced'&&!!history;
     const wardrobeBlock = history ? formatWardrobeBlock(history, preparedTarget.segments,enhanced) : '';
     // 单槽重写:协议强制「恰好 1 张」,并把该槽位当前提示词与其余槽位摘要带给模型
@@ -507,6 +536,12 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       wardrobeBlock,
     );
     if (!current()) return;
+    if (qualify && !slot) {
+      const last = messages.findLast((m) => m.role === 'user');
+      if (last)
+        last.content +=
+          '\n只选现场女性为主体的镜头。无合格画面允许少画或零张。男性可作画外观察者。勿以电话、照片、背景路人充数。';
+    }
     const wiScanPrompts = usePreset
       ? buildPresetWorldInfoScanPrompts(live, floor, promptOptions.contextMessages)
       : undefined;
@@ -531,10 +566,21 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
             : parseImagePlan(
                 raw,
                 preparedTarget.segments,
-                focusGroups ? 0 : promptOptions.minImages,
-                focusGroups ? Number.MAX_SAFE_INTEGER : promptOptions.maxImages,
+                qualify || focusGroups ? 0 : promptOptions.minImages,
+                qualify || focusGroups ? Number.MAX_SAFE_INTEGER : promptOptions.maxImages,
               );
-          if (focusGroups) {
+          if (focusGroups && qualify) {
+            // Prefer a valid alternate within the same selection. Never shift
+            // an unqualified group's replacement to a different anchor.
+            const all = candidate.images;
+            candidate.images = focusGroups.flatMap((group) => {
+              const local = all.filter((f) => group.segments.some((s) => s.id === f.position));
+              const pick = selectShots(local, group.segments, 1, anchors.entries)[0] ?? local[0];
+              return pick
+                ? [{ ...pick, position: group.anchor.id, sourceLine: group.anchor.sourceLine }]
+                : [];
+            });
+          } else if (focusGroups) {
             candidate.images = assignFocusImages(candidate.images, focusGroups, profile.comic);
           }
           // 局部模式永远不提交本轮 changes / wardrobe。
@@ -600,6 +646,45 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       return;
     }
 
+    const stage = (name: Parameters<typeof recordShots>[1], indices = plan!.images.map((_, i) => i)) => {
+      if (shotsEnabled() && !profile.comic) recordShots(summary, name, indices);
+    };
+    stage('planned');
+    const rawFrames = plan.images;
+    const issueFor = (f: ImagePlan['images'][number]) =>
+      shotIssue(f, storyAt.get(f.position) ?? '', anchors.entries);
+    if (qualify) {
+      plan.images = selectShots(rawFrames, preparedTarget.segments, promptOptions.maxImages, anchors.entries);
+      if (plan.images.length !== rawFrames.length) {
+        const identities = new CharIdentityIndex(anchors.entries);
+        const actorKey = (name: string) => {
+          const binding = identities.resolve(name);
+          return nameKey(binding.kind === 'bound' ? binding.name : name);
+        };
+        const kept = new Set(plan.images.flatMap((f) => f.characters.map((c) => actorKey(c.name))));
+        const rejected = rawFrames.filter((f) => !plan!.images.includes(f));
+        const dropped = new Set(
+          rejected.flatMap((f) => f.characters.map((c) => actorKey(c.name))).filter((k) => !kept.has(k)),
+        );
+        for (const frame of rejected)
+          traceDecision(summary, 'coverage', 'filtered', frame.position, rawFrames.indexOf(frame));
+        plan.changes = plan.changes.filter((c) => !dropped.has(actorKey(c.name)) && !!plan!.images.length);
+        if (plan.wardrobe)
+          plan.wardrobe = Object.fromEntries(
+            Object.entries(plan.wardrobe).filter(([n]) => !dropped.has(actorKey(n)) && !!plan!.images.length),
+          );
+        if (plan.events)
+          plan.events = plan.events.filter((e) => ![e.who, e.to].some((n) => n && dropped.has(actorKey(n))));
+        if (!plan.images.length) {
+          stage('selected', []);
+          if (opts.manual) toastr.info('没有符合主体要求的镜头，保留原楼层。', '柏宝绘');
+          return;
+        }
+      }
+    }
+    if (qualify && local && !plan.images.length) return;
+    const sourceIndices = plan.images.map((f) => rawFrames.indexOf(f));
+    stage('selected', sourceIndices);
     const planOps = local ? [] : planChangeOps(plan);
     const introductions = new Map<string, number>();
     const known = new Set(
@@ -654,7 +739,14 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         })
       : planOps;
     const effectiveOps = admitAppearance(
-      guardProfileOps(candidates, anchors.entries, lockedNames),
+      guardProfileOps(candidates, anchors.entries, lockedNames).filter(
+        (op) =>
+          !conflictsWithLook(
+            op,
+            history?.looks ?? [],
+            preparedTarget.segments.find((s) => s.sourceLine === op.sourceLine)?.text ?? '',
+          ),
+      ),
       preparedTarget.segments,
       plan.images,
       anchors.entries,
@@ -744,10 +836,17 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     ) {
       const verify = async () => {
         const handover = previousSceneHandover(live.chat, floor, settings.excludes.customStripTags);
-        const scan=(images:ImagePlan['images'])=>lintStoryConsistency({
-          plan:{...plan!,images},segments:preparedTarget.segments,profiles:anchors.entries,ops:effectiveOps,
-          history,nlOn:profile.nl,handover,tape
-        });
+        const scan = (images: ImagePlan['images']) =>
+          lintStoryConsistency({
+            plan: { ...plan!, images },
+            segments: preparedTarget.segments,
+            profiles: anchors.entries,
+            ops: effectiveOps,
+            history,
+            nlOn: profile.nl,
+            handover,
+            tape,
+          });
         const raw = scan(clean);
         const lint = tape ? scan(plan.images) : raw;
         const lintHints = lint.lintHints;
@@ -812,7 +911,8 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           position: selected.position,
           indices: selected.indices.filter((i) => {
             const candidate = plan.images[i];
-            if (!tape || !containsFutureQuote(tape, candidate.position, JSON.stringify(candidate))) return true;
+            if (!tape || !containsFutureQuote(tape, candidate.position, JSON.stringify(candidate)))
+              return true;
             traceDecision(summary, 'verify', 'discarded', candidate.position, i);
             return false;
           }),
@@ -821,8 +921,14 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         budget.path = review?.path ?? (fast ? 'L0' : lintHints.length ? 'L2' : 'L1');
         summary.cutoff = group.position;
         diagnostic('runForFloor:lint', { floor, path: budget.path, cutoff: group.position, lintHints });
-        if (fast || !group.position || !group.indices.length || budget.planning + budget.verification >= budget.limit) return;
-        const end = preparedTarget.segments.findIndex(p => p.id === group.position);
+        if (
+          fast ||
+          !group.position ||
+          !group.indices.length ||
+          budget.planning + budget.verification >= budget.limit
+        )
+          return;
+        const end = preparedTarget.segments.findIndex((p) => p.id === group.position);
         if (end < 0) return;
         const prefix = preparedTarget.segments.slice(0, end + 1);
         const lead = group.indices[0];
@@ -840,7 +946,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           entriesAtPosition(anchors.entries, created, 0, lockedNames);
         const updates = visibleOps.flatMap(({ op, sourceLine }) => {
           if (op.kind !== 'set') return [];
-          const position = preparedTarget.segments.find(p => p.sourceLine === sourceLine)?.id;
+          const position = preparedTarget.segments.find((p) => p.sourceLine === sourceLine)?.id;
           return position ? [{ position, name: op.name, field: op.field, value: op.value }] : [];
         });
         const safeFrames = tape ? plan.images.map((i) => candidateAt(tape, i)) : undefined;
@@ -856,25 +962,28 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           traceDecision(summary, 'verify', 'boundary', group.position, undefined, { proof: window.proof });
         }
         const groupActorNames = new Set(
-          groupFrames.flatMap(img => img.characters.map(c => nameKey(c.name))).filter(Boolean),
+          groupFrames.flatMap((img) => img.characters.map((c) => nameKey(c.name))).filter(Boolean),
         );
-        const relevantAdditions = additions.filter(entry => {
+        const relevantAdditions = additions.filter((entry) => {
           if (groupActorNames.has(nameKey(entry.name))) return true;
-          if (entry.aliases?.some(alias => groupActorNames.has(nameKey(alias)))) return true;
+          if (entry.aliases?.some((alias) => groupActorNames.has(nameKey(alias)))) return true;
           if (localWindowText.includes(entry.name)) return true;
-          return Boolean(entry.aliases?.some(alias => alias && localWindowText.includes(alias)));
+          return Boolean(entry.aliases?.some((alias) => alias && localWindowText.includes(alias)));
         });
-        const verifyEntries = tape||relevantAdditions.length ? relevantAdditions : additions;
+        const verifyEntries = tape || relevantAdditions.length ? relevantAdditions : additions;
         // 独立直连（含副 API 渠道直连）时置顶破限词，防止 NSFW 正戏楼层在二阶段核验被模型误拒；
         // 仅走 ST 预设且无直连渠道时，由 ST 预设本身提供破限前缀。
-        const verifyJailbreak = channel || !usePreset
-          ? ((settings.autoTag.prompts?.jailbreak ?? '').trim() || DEFAULT_JAILBREAK_PROMPT)
-          : '';
+        const verifyJailbreak =
+          channel || !usePreset
+            ? (settings.autoTag.prompts?.jailbreak ?? '').trim() || DEFAULT_JAILBREAK_PROMPT
+            : '';
         // Pass-2 仅需核验当前截止点这一组候选帧，只对局部窗口 + 候选帧自身扫导演范例，
         // 避免把整楼前几千字无关戏码的范例塞进核验请求拖慢速度。
         const exemplarScanInput = [
           localWindowText,
-          ...groupFrames.map(img => [img.tag, img.nl, ...img.characters.map(c => `${c.tag} ${c.nl}`)].join(' ')),
+          ...groupFrames.map((img) =>
+            [img.tag, img.nl, ...img.characters.map((c) => `${c.tag} ${c.nl}`)].join(' '),
+          ),
         ]
           .filter(Boolean)
           .join('\n');
@@ -886,15 +995,40 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
                 lockedSize: profile.lockedSize,
               }).text
             : '';
+        // Model-facing indices always refer to the original plan, even if the
+        // first candidate was dropped. Only eligible indices enter the window.
+        const allowed = new Set(group.indices.map((i) => sourceIndices[i]));
+        const originalSlots = new Map(sourceIndices.map((source, index) => [source, index]));
+        const indexed = rawFrames.map((_, i) => plan.images[originalSlots.get(i) ?? lead]);
         const verifyMessages = buildGroundingVerifyMessages({
           segments: prefix,
-          onEvidenceBytes:n=>{summary.addedBytes=n},
-          handover, lintHints, cutoff: group.position,tape,allowedIndices:new Set(group.indices),
-          constraints:lint.risks.filter(r=>r.index>=0&&r.position===group.position).map(({index,code,proof})=>({index,code,proof})),
-          images: plan.images,
-          wardrobeBlock:tape&&history?formatWardrobeBlock({...history,entries:history.entries.filter(e=>groupActorNames.has(nameKey(e.name)))},prefix,true):wardrobeBlock,
+          onEvidenceBytes: (n) => {
+            summary.addedBytes = n;
+          },
+          handover,
+          lintHints: lintHints.map((h) => ({ ...h, index: sourceIndices[h.index] })),
+          cutoff: group.position,
+          tape,
+          allowedIndices: allowed,
+          constraints: lint.risks
+            .filter((r) => r.index >= 0 && r.position === group.position)
+            .map(({ index, code, proof }) => ({ index: sourceIndices[index], code, proof })),
+          images: indexed,
+          wardrobeBlock:
+            tape && history
+              ? formatWardrobeBlock(
+                  {
+                    ...history,
+                    entries: history.entries.filter((e) => groupActorNames.has(nameKey(e.name))),
+                  },
+                  prefix,
+                  true,
+                )
+              : wardrobeBlock,
           charLibraryText: buildLibraryText(verifyEntries, lockedNames),
-          profileUpdates: tape?updates.filter(u=>verifyEntries.some(e=>e.name===u.name)):updates,
+          profileUpdates: tape
+            ? updates.filter((u) => verifyEntries.some((e) => e.name === u.name))
+            : updates,
           nlOn: profile.nl,
           lockedSize: profile.lockedSize,
           jailbreak: verifyJailbreak,
@@ -903,15 +1037,17 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         const verifySource = `剧情核验(第 ${floor} 楼)`;
         let rawVerify = '';
         if (!verifyMessages.length || !current()) return;
-        const waitMs=deadlineMs(budget.path,channel?.timeoutSec);
-        if(!waitMs){traceDecision(summary,'verify','budget');return;}
+        const waitMs = deadlineMs(budget.path, channel?.timeoutSec);
+        if (!waitMs) {
+          traceDecision(summary, 'verify', 'budget');
+          return;
+        }
         budget.verification++;
         rawVerify = await withDeadline(controller.signal, waitMs, async (signal) => {
           if (channel) {
             // 二阶段核验是容错增强(超时自动保留一阶段),封顶 180s 超时与 12288 max_tokens,
             // 防止思考模型在核验环节死等 900s 或输出上万 token 拖垮整楼速度。
-            const verifyTimeoutSec = Math.min(channel.timeoutSec || 180, 180);
-            const verifyMaxTokens = Math.min(channel.maxTokens || 16384, 12288);
+            const { timeoutSec: verifyTimeoutSec, maxTokens: verifyMaxTokens } = verifyLimits(channel);
             return await requestCompletion(channel, verifyMessages, {
               signal,
               source: verifySource,
@@ -935,6 +1071,24 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           }
         });
         if (!controller.signal.aborted && rawVerify) {
+          const response = extractVerifierJson(rawVerify) as { fixes?: unknown[] } | null;
+          const fixes = Array.isArray(response?.fixes) ? response.fixes : [];
+          const submitted = fixes.flatMap((row) => {
+            if (
+              !row ||
+              typeof row !== 'object' ||
+              !('index' in row) ||
+              typeof row.index !== 'number' ||
+              !allowed.has(row.index)
+            )
+              return [];
+            return [{ ...row, index: originalSlots.get(row.index)! }];
+          });
+          stage(
+            'returned',
+            submitted.map((r) => sourceIndices[r.index]),
+          );
+          if (qualify) rawVerify = JSON.stringify({ fixes: submitted });
           const vetted = tape
             ? vetFixes(
                 tape,
@@ -951,6 +1105,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
               traceDecision(summary, 'verify', 'rejected', group.position, index);
             for (const index of vetted.rejected)
               traceDecision(summary, 'verify', 'rejected', group.position, index);
+            stage('accepted', []);
             if (vetted.appliedCount) {
               let result = project(vetted.images, clean);
               let after = scan(result.images);
@@ -962,10 +1117,31 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
                 const unsafe = new Set([...failed, ...bad.map((x) => x.index)]);
                 const downstream = bad.some((x) => !group.indices.includes(x.index));
                 vetted.reasons = vetted.reasons.filter((reason) => {
-                  if (!downstream && !unsafe.has(reason.index)) return true;
+                  if (
+                    !unsafe.has(reason.index) &&
+                    (!downstream ||
+                      (shotsEnabled() &&
+                        bad.every(
+                          (x) =>
+                            x.actor &&
+                            !vetted.images[reason.index].characters.some(
+                              (c) => nameKey(c.name) === nameKey(x.actor!),
+                            ),
+                        )))
+                  )
+                    return true;
                   traceDecision(summary, 'verify', 'rejected', reason.position, reason.index);
+                  const i=reason.index;
+                  const target=vetted.targets.get(i);
+                  const independent=tape && target && independentRevision(tape,clean[i],original![i],target,bad,failed.has(i));
+                  if(independent){
+                    vetted.targets.set(i,independent.target);
+                    vetted.images[i]=independent.image;
+                    if(!vetted.partial.includes(i))vetted.partial.push(i);
+                    return true;
+                  }
                   vetted.targets.delete(reason.index);
-                  vetted.images[reason.index]=clean[reason.index];
+                  vetted.images[reason.index] = clean[reason.index];
                   return false;
                 });
                 if (!vetted.reasons.length) return;
@@ -977,12 +1153,20 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
                 )
                   return;
               }
+              stage(
+                'reprojected',
+                vetted.reasons.map((r) => sourceIndices[r.index]),
+              );
               view = result;
               plan.images = result.images;
               vetted.reasons = vetted.reasons.filter(
                 (r) => JSON.stringify(original![r.index]) !== JSON.stringify(plan.images[r.index]),
               );
               vetted.appliedCount = vetted.reasons.length;
+              stage(
+                'accepted',
+                vetted.reasons.map((r) => sourceIndices[r.index]),
+              );
               if (summary.projection)
                 summary.projection.partial = vetted.reasons.filter((r) =>
                   vetted.partial.includes(r.index),
@@ -993,16 +1177,23 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
                 issue.resolved = !after.risks.some((r) => sameRisk(r, issues[i]));
             }
           }
-          const fixReport = vetted??applyGroundingFixes(
-            plan.images,
-            rawVerify,
-            profile.nl,
-            profile.lockedSize,
-            new Set(group.indices),
-          );
+          const fixReport =
+            vetted ??
+            applyGroundingFixes(
+              plan.images,
+              rawVerify,
+              profile.nl,
+              profile.lockedSize,
+              new Set(group.indices),
+            );
           if (fixReport.appliedCount > 0) {
-            summary.reasons = appliedReasons(fixReport.reasons, original, plan.images, profile.nl,
-              [handover, ...preparedTarget.segments.map(s => s.text)].join('\n'));
+            summary.reasons = appliedReasons(
+              fixReport.reasons,
+              original,
+              plan.images,
+              profile.nl,
+              [handover, ...preparedTarget.segments.map((s) => s.text)].join('\n'),
+            );
             diagnostic('runForFloor:groundingFixed', {
               floor,
               appliedCount: fixReport.appliedCount,
@@ -1100,6 +1291,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         if (!character.tag) throw new Error('角色提示词为空，已阻止写入');
       }
     }
+    if (qualify && plan.images.some(issueFor)) return forget();
     const nextWardrobeDelta = local
       ? null
       : view
@@ -1181,6 +1373,24 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     }
 
     const markSwipeId = swipeId ?? 0;
+    const unsafeToGenerate = (frame: ImagePlan['images'][number]) => {
+      if (tape && candidateAt(tape, frame).blocked) return true;
+      if (!qualify) return false;
+      if (issueFor(frame)) return true;
+      const i = plan.images.indexOf(frame);
+      return (
+        summary.risks?.some(
+          (r) =>
+            r.index === i &&
+            !r.resolved &&
+            ['ACTION_REVERSED', 'FORCE_ESCALATION', 'CONTACT_MISSING', 'PHASE_CONFLICT'].includes(r.code),
+        ) ?? false
+      );
+    };
+    if (slot && qualify && unsafeToGenerate(plan.images[0])) {
+      traceDecision(summary, 'verify', 'discarded', plan.images[0].position, 0);
+      return;
+    }
     let rebaseNote = '';
     const charDelta: MessageExtraUpdate = {
       key: BBI_CHAR_EXTRA_KEY,
@@ -1303,18 +1513,46 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
             },
       () => {
         if (!current(committedDelta)) return false;
+        const committed = parseImageTags(message.mes);
+        const prefixKey = qualify ? branchKeys(live.chat, floor)[floor] : '';
+        const permit = (image: ImagePlan['images'][number], seq: number, mode: 'auto' | 'force') => {
+          const tag = serializeImageTag(image);
+          if (qualify && tag !== committed[seq]) {
+            traceDecision(summary, 'commit', 'stale', image.position, seq);
+            if (summary.projection) summary.projection.blocked++;
+            return;
+          }
+          markForAutoGenerate(
+            chatId,
+            floor,
+            markSwipeId,
+            seq,
+            mode,
+            qualify
+              ? activePrompt(
+                  chatId,
+                  floor,
+                  markSwipeId,
+                  seq,
+                  promptHash(tag),
+                  storyKey(message.mes),
+                  prefixKey,
+                )
+              : undefined,
+          );
+        };
         notified = true;
         // 仅宿主保存返回且即将触发水合时挂标记。失败或过期任务从未持有标记。
         if (slot) {
-          if (tape && candidateAt(tape, plan.images[0]).blocked) {
+          if (unsafeToGenerate(plan.images[0])) {
             if (summary.projection) summary.projection.blocked++;
             traceDecision(summary, 'verify', 'discarded', plan.images[0].position, 0);
-          } else markForAutoGenerate(chatId, floor, markSwipeId, slot.seq, 'force');
+          } else permit(plan.images[0], slot.seq, 'force');
         } else if (settings.autoTag.autoGenerate) {
           const seqs = focusState.injection?.newSeqs ?? plan.images.map((_, seq) => seq);
           const ordered = [...plan.images].sort((a, b) => a.sourceLine - b.sourceLine);
           for (const [i, seq] of seqs.entries()) {
-            if (tape && ordered[i] && candidateAt(tape, ordered[i]).blocked) {
+            if (ordered[i] && unsafeToGenerate(ordered[i])) {
               if (summary.projection) summary.projection.blocked++;
               traceDecision(
                 summary,
@@ -1325,7 +1563,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
               );
               continue;
             }
-            markForAutoGenerate(chatId, floor, markSwipeId, seq);
+            if (ordered[i]) permit(ordered[i], seq, 'auto');
           }
         }
         return true;
@@ -1334,6 +1572,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     if (result === 'saved') {
       if (!notified || !run.owns()) return forget();
       summary.saved = true;
+      stage('saved', sourceIndices);
       if (nextWardrobeDelta) safeHistory(() => {
         summary.wardrobe = wardrobeChanges(history?.entries ?? [], nextWardrobeDelta, source);
       });
@@ -1433,11 +1672,15 @@ function scheduleForGeneratedFloor(floor: number, chatId: string): void {
  * 楼层按钮的手动入口。replace=true 用于「已有 tag 重新生成」:
  * 剔除旧 tag → 分析 → 写回新 tag(旧 tag 随写回消失,旧图留在卡片历史)。
  */
-export async function requestFloorTags(
-  floor: number,
-  opts: { replace?: boolean; note?: string } = {},
-): Promise<void> {
-  await runForFloor(floor, { manual: true, replace: opts.replace, note: opts.note });
+export async function requestFloorTags(floor: number, opts?: { replace?: boolean; note?: string }): Promise<void> {
+  // Pre-2.7 integrations request an unfiltered manual redraw with the one-argument API.
+  // Interactive callers pass an options object. Scheduled runs never set legacyRequest.
+  await runForFloor(floor, {
+    manual: true,
+    legacyRequest: opts === undefined,
+    replace: opts?.replace,
+    note: opts?.note,
+  });
 }
 
 /**
@@ -1546,4 +1789,29 @@ export function bindAutoTagging(): void {
     diagnostic('CHAT_CHANGED', { args, currentChatId: getContext()?.getCurrentChatId?.() ?? '' });
     cancelAll();
   });
+}
+
+// Lazy card hydration may run long after save. Retain only identifiers and
+// fingerprints, never the chat object or the run's raw LLM input.
+function activePrompt(
+  chatId: string,
+  floor: number,
+  swipe: number,
+  seq: number,
+  hash: string,
+  source: string,
+  prefixKey: string,
+) {
+  return () => {
+    const ctx = getContext(),
+      msg = ctx?.chat[floor];
+    if (!ctx || ctx.getCurrentChatId?.() !== chatId || !msg || (msg.swipe_id ?? 0) !== swipe) return false;
+    const actual = parseImageTags(msg.mes)[seq];
+    return (
+      !!actual &&
+      promptHash(actual) === hash &&
+      storyKey(msg.mes) === source &&
+      branchKeys(ctx.chat, floor)[floor] === prefixKey
+    );
+  };
 }

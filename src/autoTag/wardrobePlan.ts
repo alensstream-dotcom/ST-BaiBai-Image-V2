@@ -2,12 +2,25 @@ import type { CharTagEntry } from '@/state/charTags';
 import { CharIdentityIndex, nameKey } from '@/state/charIdentity';
 import type { TargetSegment } from './clean';
 import type { ImageInsertion, ImagePlan, StoryEvent } from './protocol';
-import { nextEnabled, tokenKey, buildMask } from './visibilityMask';
+import { shotsEnabled, nextEnabled, tokenKey, buildMask } from './visibilityMask';
 import {
-  emptyWardrobe, globalRemoval, garmentLayer, hasWardrobe, LAYER_ORDER, layerTokens, mergeWardrobe, parseOutfit, staleWardrobe,
-  type Condition, type GarmentLayer, type WardrobeState,
+  cleanWardrobeNote,
+  emptyWardrobe,
+  globalRemoval,
+  garmentLayer,
+  hasWardrobe,
+  LAYER_ORDER,
+  layerTokens,
+  mergeWardrobe,
+  parseOutfit,
+  staleWardrobe,
+  type Condition,
+  type GarmentLayer,
+  type WardrobeState,
 } from './wardrobeLayers';
 import {
+  outfitTransition,
+  bedScene,
   shirtEvidence,
   incompatibleOutfit,
   invalidates,
@@ -19,11 +32,13 @@ import { inferBeat, type FloorEvidence } from './storyEvidence';
 import { withContinuity, packEvidence, wardrobeDelta, wardrobeName, type WardrobeHistory } from './wardrobe';
 
 interface Track {
+  bed?: boolean;
+  outfit?: 'home' | 'robe' | 'costume' | 'other';
   /** Confirmed changes release only that layer's earlier veto. */
   suspended: Set<GarmentLayer>;
   epoch: number;
   removed: Set<GarmentLayer>;
-  explicit: Map<GarmentLayer,string>;
+  explicit: Map<GarmentLayer, string>;
   before: WardrobeState;
   patch: WardrobeState;
   corrected: Set<GarmentLayer>;
@@ -78,9 +93,22 @@ export function clothingSubjects(text: string, spellings: readonly string[], nam
   let subject: string[] = [];
   for (const clause of text.split(/(?<=[。；;])|[，,]/)) {
     if (!clause) continue;
-    const verb = clause.search(
-      /换上|换好|去换装|上车换装|开始换装|完成换装|穿[了上着回好]|摘下|摘掉|脱[下掉去]|身穿|一件紧身短袖|披上|戴上/,
-    );
+    const verb = outfitTransition(clause)
+      ? clause.search(/换|穿|披|裹|解开|扣|敞开|脱|更衣/)
+      : clause.search(
+          /换上|换好|去换装|上车换装|开始换装|完成换装|穿[了上着回好]|摘下|摘掉|脱[下掉去]|身穿|一件紧身短袖|披上|戴上/,
+        );
+    if (shotsEnabled() && /穿了起来|穿上它/.test(clause) && /睡袍|浴袍/.test(text)) {
+      const owner = [...mentionedActors(clause, spellings, names)].filter(Boolean);
+      const item = text
+        .slice(0, text.indexOf(clause))
+        .match(/(?:睡袍|浴袍)/g)
+        ?.at(-1);
+      if (item && owner.length === 1) {
+        byName.set(owner[0], '穿上' + item);
+        continue;
+      }
+    }
     if (verb < 0 || /为何不|怎么不|没有|不去|正要|别去/.test(clause)) {
       subject = [];
       continue;
@@ -109,13 +137,75 @@ function advance(track: Track, point: ScenePoint, targeted: boolean): void {
     track.removed.clear();
     track.patch = staleWardrobe();
     track.reset = true;
+    track.outfit = undefined;
     track.corrected.clear();
     track.correctedConditions.clear();
     track.changing.clear();
     track.resumed.clear();
     track.real = false;
   }
-  if (!targeted || !point.change) return;
+  if (point.day || point.publicScene) track.bed = false;
+  if (!targeted) return;
+  if (bedScene(point.text)) track.bed = true;
+  if (!point.change) return;
+  track.bed = false;
+  const transfer = outfitTransition(point.narrative);
+  if (transfer?.kind === 'ensemble' || transfer?.kind === 'robe') {
+    track.epoch++;
+    track.outfit =
+      transfer.kind === 'robe'
+        ? 'robe'
+        : /家居服|居家服|睡衣/.test(point.narrative)
+          ? 'home'
+          : /戏服/.test(point.narrative)
+            ? 'costume'
+            : 'other';
+    for (const layer of ['outer', 'dress', 'top', 'bottom'] as const) {
+      if (!track.removed.has(layer)) suspend(track, layer);
+    }
+    if (transfer.kind === 'robe') {
+      track.explicit.set('dress', transfer.garment);
+      track.removed.delete('dress');
+      track.suspended.delete('dress');
+      track.changing.add('dress');
+    }
+    return;
+  }
+  if (transfer?.kind === 'outer') {
+    const coat = stateOf(track).layers.outer;
+    if (coat?.state === 'set') {
+      const fit = transfer.fit ?? coat.fit,
+        closure = transfer.closure ?? coat.closure;
+      const plain = coat.tags[0]
+        .replace(/\b(?:draped|partially buttoned|open|unbuttoned|closed|buttoned|zipped|unzipped)\b/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const tag = [
+        fit === 'draped' ? 'draped' : '',
+        closure === 'partial' ? 'partially buttoned' : closure === 'closed' ? 'buttoned' : closure,
+        plain,
+      ]
+        .filter(Boolean)
+        .join(' ');
+      track.patch.layers.outer = {
+        ...coat,
+        fit,
+        closure,
+        tags: [tag, ...coat.tags.slice(1)],
+        conditions: { ...coat.conditions, open: closure === 'open' ? tag : null },
+      };
+      track.corrected.add('outer');
+      track.explicit.set('outer', tag);
+      return;
+    }
+  }
+  if (transfer?.kind === 'bottom') {
+    track.changing.add('bottom');
+    track.patch.layers.bottom = { state: 'stale', tags: [], conditions: {} };
+    track.corrected.delete('bottom');
+    track.suspended.delete('bottom');
+    return;
+  }
   const text = point.narrative;
   if (nextEnabled()) {
     if (/摘(?:下|掉).{0,4}(帽子|眼镜|围巾|项链)/.test(text)) {
@@ -140,6 +230,7 @@ function advance(track: Track, point: ScenePoint, targeted: boolean): void {
       text,
     );
     if (ensemble) {
+      track.outfit = undefined;
       track.epoch++;
       for (const layer of ['outer', 'dress', 'top', 'bottom'] as const) {
         if (!track.removed.has(layer)) suspend(track, layer);
@@ -265,6 +356,18 @@ function applyEvent(track: Track, event: StoryEvent): void {
 }
 
 /** 只改已知可见的衣物原子。内层、饰品、遮挡及任何显式修饰都不猜。 */
+// Never let a fallback or a slightly reworded floor summary overwrite a
+// positive change of outfit. A new, explicit wear event releases that layer.
+function outdated(track:Track, layer:GarmentLayer, tags:string[]) {
+  if(!shotsEnabled() || track.changing.has(layer))return false;
+  const text=tags.join(' ').toLowerCase();
+  const robe=track.outfit==='robe'||(!track.reset && !track.outfit &&
+    track.before.layers.dress?.tags.some(t=>/\b(?:bathrobe|wrapped towel|nightgown)\b/i.test(t)));
+  if(robe && (layer==='outer'||layer==='top'||layer==='bottom')) return true;
+  if(robe && layer==='dress')return /school|uniform|blazer/.test(text);
+  if(track.outfit==='home')return /\b(?:trench coat|overcoat|school|blazer|jeans|uniform|business suit)\b/.test(text);
+  return false;
+}
 function projectVisible(
   base: string,
   tag: string,
@@ -279,12 +382,25 @@ function projectVisible(
   const add: string[] = [];
   for (const layer of LAYER_ORDER) {
     if (nextEnabled() && veto.includes(layer)) continue;
+    if (track.bed && (layer === 'outer' || layer === 'footwear')) continue;
     const old = active.layers[layer];
     const shown = observed.layers[layer];
     const rights = mask.cells.get(layer)!;
     const explicit = track.explicit.get(layer);
+    if (shown?.state === 'set' && !explicit && outdated(track, layer, shown.tags)) {
+      if (rights.removeConflict) for (const word of shown.tags) remove.add(tokenKey(word));
+      delete observed.layers[layer];
+      continue;
+    }
+    if (
+      shotsEnabled() &&
+      layer === 'outer' &&
+      observed.layers.dress?.tags.some((t) => /\b(?:bathrobe|nightgown|wrapped towel)\b/i.test(t)) &&
+      !shown
+    )
+      continue;
     if (nextEnabled() && track.suspended.has(layer) && shown?.state === 'set') {
-      if (same(track.before.layers[layer], shown) && !revised.has(layer)) {
+      if (same(track.before.layers[layer], shown) && (!revised.has(layer) || shotsEnabled())) {
         if (rights.removeConflict) for (const word of shown.tags) remove.add(tokenKey(word));
         delete observed.layers[layer];
         continue;
@@ -334,7 +450,15 @@ function projectVisible(
       continue;
     }
     if (!rights.fill || track.changing.has(layer) || !old) continue;
-    if (shown?.state === 'cleared' || (shown && Object.keys(shown.conditions).length)) continue;
+    const closureOnly =
+      shotsEnabled() &&
+      layer === 'outer' &&
+      old.state === 'set' &&
+      !!(old.fit || old.closure) &&
+      shown?.closure &&
+      Object.keys(shown.conditions).every((k) => k === 'open');
+    if (shown?.state === 'cleared' || (shown && Object.keys(shown.conditions).length && !closureOnly))
+      continue;
     if (layer === 'top' && (active.layers.outer?.state === 'set' || observed.layers.outer?.state === 'set')) continue;
     if (layer === 'dress' && (observed.layers.top || observed.layers.bottom)) continue;
     if ((layer === 'top' || layer === 'bottom') && observed.layers.dress) continue;
@@ -366,6 +490,7 @@ function projectVisible(
 
 function observe(track: Track, frame: ImageInsertion, index: number, original?: ImageInsertion) {
   const actor = frame.characters[index];
+  if (shotsEnabled()) actor.tag = cleanWardrobeNote(actor.tag);
   const after = parseOutfit(actor.tag);
   for (const layer of LAYER_ORDER) {
     if (after.layers[layer]?.tags.some(globalRemoval)) delete after.layers[layer];
@@ -521,7 +646,7 @@ export function reconcileWardrobe({ history, profiles, segments, plan, original,
       for (const track of tracks.values()) track.resumed.clear();
       if (point.away || !real.length) continue;
     }
-    if (point.day || point.publicScene || point.change) {
+    if (point.day || point.publicScene || point.change || bedScene(point.text)) {
       if (point.day && !point.keepOutfit) reset = 'day';
       else if (point.publicScene && !point.keepOutfit && !reset) reset = 'public';
       const named = mentionedActors(point.narrative, spellings, names);
@@ -533,6 +658,10 @@ export function reconcileWardrobe({ history, profiles, segments, plan, original,
         )
       )
         named.add('');
+      // A named exception to a day boundary is local. Reset the whole
+      // domain before replaying explicit exceptions, even beyond 32 actors.
+      const localKeep = shotsEnabled() && point.day && point.keepOutfit && named.size > 0 && tracks.size > 1;
+      if (localKeep) reset = 'day';
       const clauses = nextEnabled()
         ? clothingSubjects(point.narrative, spellings, names)
         : new Map<string, string>();
@@ -540,12 +669,31 @@ export function reconcileWardrobe({ history, profiles, segments, plan, original,
         real.flatMap((i) => plan.images[i].characters.map((c) => wardrobeName(names, c.name))),
       );
       for (const [name, track] of tracks) {
-        const targets = named.size
-          ? named.size === 1 && named.has(name)
-          : cast.size
-            ? cast.size === 1 && cast.has(name)
-            : tracks.size === 1 || (proposals.size === 1 && proposals.has(name));
+        const unresolved =
+          outfitTransition(point.narrative) &&
+          !named.size &&
+          (tracks.size > 1 || /别人|有人|另一人|旁人|另一个|其余人/.test(point.narrative));
+        const targets = unresolved
+          ? false
+          : named.size
+            ? named.size === 1 && named.has(name)
+            : cast.size
+              ? cast.size === 1 && cast.has(name)
+              : tracks.size === 1 ||
+                (!outfitTransition(point.narrative) && proposals.size === 1 && proposals.has(name));
         const clause = clauses.get(name);
+        if (localKeep) {
+          const saved = stateOf(track);
+          advance(track, { ...point, keepOutfit: false }, false);
+          if (named.has(name)) {
+            const kept = LAYER_ORDER.filter((k) => narrativeLayers[k].test(point.narrative));
+            for (const layer of kept.length ? kept : LAYER_ORDER) {
+              const row = saved.layers[layer];
+              if (row?.state === 'set') track.patch.layers[layer] = row;
+            }
+          }
+          continue;
+        }
         advance(track, clause ? { ...point, narrative: clause } : point, clauses.size ? !!clause : targets);
       }
     }
@@ -646,6 +794,22 @@ export function reconcileWardrobe({ history, profiles, segments, plan, original,
       for (const layer of LAYER_ORDER) {
         const item = proposed.layers[layer];
         if (!item) continue;
+        if (item.state === 'set' && outdated(track, layer, item.tags)) {
+          delete proposed.layers[layer];
+          continue;
+        }
+        if (
+          shotsEnabled() &&
+          track.suspended.has(layer) &&
+          track.outfit &&
+          !isolated &&
+          item.state === 'set' &&
+          !same(track.before.layers[layer], item) &&
+          !track.explicit.has('dress')
+        ) {
+          track.suspended.delete(layer);
+          track.changing.add(layer);
+        }
         const changing = track.changing.has(layer);
         const current = active.layers[layer];
         if (
@@ -676,7 +840,10 @@ export function reconcileWardrobe({ history, profiles, segments, plan, original,
         track.patch.layers[layer]?.tags.some((t) => t.includes('leather'))
       )
         continue;
-      track.patch.layers[layer] = parseOutfit(atom).layers[layer];
+      const record = parseOutfit(atom).layers[layer];
+      const fit = track.patch.layers[layer]?.fit;
+      if (shotsEnabled() && record && layer === 'outer' && fit) record.fit = fit;
+      track.patch.layers[layer] = record;
     }
     if (hasWardrobe(track.patch)) changes.set(name, track.patch);
   }
