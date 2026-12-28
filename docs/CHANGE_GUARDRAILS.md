@@ -70,4 +70,4 @@
 - [x] **P0-3 无名占位身份合并升格 + 性别自愈**（`v3.2.3`）：真名 `identityUpdate` 命中已有描述性/关系占位 `canonical` 且同性别非双胞胎时原地合并升格并锁定原发色瞳色；女相外貌自动纠偏误标 `gender: 'boy'`（含旧档自愈）。
 - [x] **P1-1 封堵静默 0 图软拒答**（`v3.2.3`）：长楼（≥1200 字）含 `present` 互动事件但返回 `shots: []`（非 `maxShots=0`）时触发 `SILENT_ZERO` 最多补投 1 次并升档脱敏+附纠偏提示，第 2 次仍空则和平放行。
 - [x] **P1-2 合成细节补强**（`v3.2.3`）：POV 已有 `pov hands` / 双手按压细节时裁剪 `source#massage / target#massage` 防四手；清理 `solo`/超长伪前缀与多人零 `source#` 孤立 `target#`；`nude` 角色剥离辅具与 `clothed` 词防传染穿衣；多人非镜面帧过滤歧义 `dressing mirror` 及残余看镜动作。
-- [x] **P1-3 固化历史车祸博物馆单测**（`v3.2.3`）：已落地 `src/v3/regressionMuseum.test.ts`（12 条脱敏核心回归用例永久守门）。
+- [x] **P1-3 固化历史车祸博物馆单测与全历史体检探针**（`v3.2.3`）：`src/v3/regressionMuseum.test.ts` 已扩充至 22 条跨版本脱敏用例（覆盖 `v2.x`、`v3.2.0`、`v3.2.2` 全系老坑），`scripts/audit-chat.mjs` 扩充至 32 项自动体检探针。

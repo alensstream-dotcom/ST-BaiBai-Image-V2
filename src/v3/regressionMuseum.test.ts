@@ -492,4 +492,377 @@ describe('历史真坑回归博物馆', () => {
     );
     expect(trioFixed.characters[1].tag).not.toContain('target#chest tap');
   });
+
+  it('[v3.2.0-R05] 老年/中年男性自动转 old man / mature male，避免老人标成 boy 画成少年', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [
+        {
+          id: 'C01',
+          canonical: '周老爷子',
+          gender: 'boy',
+          body: { hair: 'white hair', body: 'elderly, wrinkled face, thin build', source: 'explicit' },
+        },
+        {
+          id: 'C02',
+          canonical: '林父',
+          gender: 'boy',
+          body: { hair: 'short dark hair', body: 'middle-aged man, stern face', source: 'explicit' },
+        },
+      ],
+      events: [{ id: 'e1', wardrobePatch: { C01: { top: 'dark coat' }, C02: { top: 'navy suit' } } }],
+    });
+    const { frame } = composeOne(
+      store,
+      2,
+      {
+        events: [{ id: 'e2', actors: ['C01', 'C02'] }],
+        shots: [{ id: 's2', eventId: 'e2', visible: ['C01', 'C02'], pos: 'P1.1', shotSize: 'medium shot' }],
+      },
+      {
+        scene: ['indoors', 'living room'],
+        actors: [
+          { ref: 'C01', motion: ['sitting on left'] },
+          { ref: 'C02', motion: ['standing on right'] },
+        ],
+        nl: '',
+        negative: [],
+      },
+    );
+    expect(frame.characters[0].tag).toMatch(/^old man,/);
+    expect(frame.characters[1].tag).toMatch(/^mature male,/);
+  });
+
+  it('[v3.2.0-R06] 纯观看 POV 剥离空壳男观察者防鬼手，单手 POV 降级复数 pov hands', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [
+        { id: 'C01', canonical: '林岳', gender: 'boy', body: { hair: 'short black hair', eyes: 'dark brown eyes', source: 'explicit' } },
+        { id: 'C02', canonical: '苏晴', gender: 'girl', body: { hair: 'long black hair', eyes: 'brown eyes', source: 'explicit' } },
+      ],
+      events: [{ id: 'e1', wardrobePatch: { C01: { top: 'blue shirt' }, C02: { top: 'white blouse' } } }],
+    });
+    // 纯观看型 POV：男方仅有 head out of frame 无可见肢体动作，必须剥离男方槽位防前景怪爪
+    const lookOnly = composeOne(
+      store,
+      2,
+      {
+        events: [{ id: 'e2', actors: ['C01', 'C02'] }],
+        shots: [{ id: 's2', eventId: 'e2', visible: ['C01', 'C02'], pos: 'P1.1', camera: 'pov', shotSize: 'upper body' }],
+      },
+      {
+        scene: ['pov', 'indoors', 'classroom'],
+        actors: [
+          { ref: 'C01', motion: ['head out of frame'] },
+          { ref: 'C02', motion: ['looking at viewer', 'smiling'] },
+        ],
+        nl: '',
+        negative: [],
+      },
+    );
+    expect(lookOnly.frame.characters).toHaveLength(1);
+    expect(lookOnly.frame.characters[0].name).toBe('苏晴');
+    expect(lookOnly.frame.tag).toContain('solo');
+
+    // 单手递物 POV：必须降级复数 pov hands，且绝不泄露观察者发型/眼色
+    const singleHand = composeOne(
+      store,
+      3,
+      {
+        events: [{ id: 'e3', actors: ['C01', 'C02'] }],
+        shots: [{ id: 's3', eventId: 'e3', visible: ['C01', 'C02'], pos: 'P1.1', camera: 'pov', shotSize: 'upper body' }],
+      },
+      {
+        scene: ['pov', 'pov hands', 'indoors', 'classroom'],
+        actors: [
+          { ref: 'C01', motion: ['head out of frame', 'pov hands', 'right hand passing thermos cup'] },
+          { ref: 'C02', motion: ['holding thermos cup', 'looking at viewer'] },
+        ],
+        nl: '',
+        negative: [],
+      },
+    );
+    expect(singleHand.frame.tag).not.toContain('pov hands');
+    expect(singleHand.frame.characters[0].tag).not.toContain('pov hands');
+    expect(singleHand.frame.characters[0].tag).not.toMatch(/black hair|brown eyes/i);
+    expect(singleHand.frame.characters[0].tag).toContain('right hand passing thermos cup');
+  });
+
+  it('[v3.2.0-R07] 全裸 POV 观察者前景伸手自动补 bare arms，不穿回长袖衣服', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [
+        { id: 'C01', canonical: '林岳', gender: 'boy' },
+        { id: 'C02', canonical: '苏晴', gender: 'girl' },
+      ],
+      events: [{ id: 'e1', wardrobePatch: { C01: { top: 'black hoodie', bottom: 'jeans' }, C02: { top: 'white shirt' } } }],
+    });
+    store.applyStage1Delta(2, {
+      events: [{ id: 'e2', wardrobePatch: { C01: { mode: 'undress_all' }, C02: { mode: 'undress_all' } } }],
+    });
+    const { frame } = composeOne(
+      store,
+      3,
+      {
+        events: [{ id: 'e3', actors: ['C01', 'C02'] }],
+        shots: [{ id: 's3', eventId: 'e3', visible: ['C01', 'C02'], pos: 'P1.1', camera: 'pov', shotSize: 'upper body' }],
+      },
+      {
+        scene: ['pov', 'indoors', 'bedroom'],
+        actors: [
+          { ref: 'C01', motion: ['head out of frame', 'pov hands', 'both hands resting on shoulders'] },
+          { ref: 'C02', motion: ['lying on back', 'looking at viewer'] },
+        ],
+        nl: '',
+        negative: [],
+      },
+    );
+    expect(frame.characters[0].tag).toContain('bare arms');
+    expect(frame.characters[0].tag).not.toMatch(/sleeves|hoodie/i);
+  });
+
+  it('[v3.2.0-R08] 否定短语零残留、红耳/红眼纠偏、亲属克隆词过滤、早孕状态拦截', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [{
+        id: 'C01',
+        canonical: '苏晴',
+        gender: 'girl',
+        body: {
+          hair: 'long black hair',
+          eyes: 'dark brown eyes',
+          body: 'slender, identical twin sister, resembles 苏柔',
+          extra: 'thin-framed glasses',
+          source: 'explicit',
+        },
+      }],
+      events: [{
+        id: 'e1',
+        wardrobePatch: {
+          C01: {
+            top: 'white blouse',
+            bottom: 'gray skirt',
+            state: ['pregnant', 'early pregnancy', 'one shoe missing', 'flower crown lost', 'bandage free'],
+          },
+        },
+      }],
+    });
+    expect(store.bodies.get('C01@W1')?.body).toBe('slender');
+    expect(store.wardrobes.get('C01@W1')?.state).toEqual([]);
+
+    const { frame } = composeOne(
+      store,
+      2,
+      {
+        events: [{ id: 'e2', actors: ['C01'] }],
+        shots: [{ id: 's2', eventId: 'e2', visible: ['C01'], pos: 'P1.1', shotSize: 'upper body' }],
+      },
+      {
+        scene: ['indoors', 'living room'],
+        actors: [{ ref: 'C01', motion: ['no glasses', 'red ears', 'reddened wet eyes', 'crying'] }],
+        nl: '',
+        negative: [],
+      },
+    );
+    const tag = frame.characters[0].tag;
+    expect(tag).not.toMatch(/glasses|pregnant|twin|resembles|missing|lost|bandage|red ears|reddened/i);
+    expect(tag).toContain('ear blush');
+    expect(tag).toContain('teary eyes');
+  });
+
+  it('[v3.2.0-R09] 3 人同框自动按左中右重排，closed eyes 剥离瞳色视线而 half-closed eyes 保留', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [
+        { id: 'C01', canonical: '甲', gender: 'girl', body: { hair: 'black hair', eyes: 'dark brown eyes', source: 'explicit' } },
+        { id: 'C02', canonical: '乙', gender: 'girl', body: { hair: 'brown hair', eyes: 'amber eyes', source: 'explicit' } },
+        { id: 'C03', canonical: '丙', gender: 'boy', body: { hair: 'short black hair', eyes: 'blue eyes', source: 'explicit' } },
+      ],
+      events: [{ id: 'e1', wardrobePatch: { C01: { top: 'white shirt' }, C02: { top: 'pink knit' }, C03: { top: 'gray jacket' } } }],
+    });
+    const { frame } = composeOne(
+      store,
+      2,
+      {
+        events: [{ id: 'e2', actors: ['C01', 'C02', 'C03'] }],
+        shots: [{ id: 's2', eventId: 'e2', visible: ['C01', 'C02', 'C03'], pos: 'P1.1', shotSize: 'medium shot' }],
+      },
+      {
+        scene: ['indoors', 'cafe'],
+        actors: [
+          { ref: 'C01', motion: ['on right', 'closed eyes', 'looking at viewer'] },
+          { ref: 'C02', motion: ['on left', 'half-closed eyes', 'looking at viewer'] },
+          { ref: 'C03', motion: ['in center', 'standing'] },
+        ],
+        nl: '',
+        negative: [],
+      },
+    );
+    expect(frame.characters.map(c => c.name)).toEqual(['乙', '丙', '甲']);
+    expect(frame.characters[0].tag).toContain('amber eyes');
+    expect(frame.characters[0].tag).toContain('looking at viewer');
+    expect(frame.characters[2].tag).toContain('closed eyes');
+    expect(frame.characters[2].tag).not.toContain('dark brown eyes');
+    expect(frame.characters[2].tag).not.toContain('looking at viewer');
+  });
+
+  it('[v3.2.0-R10] 正面 POV 拍肩裁剪防背后长人，背后抱揉胸去重防重手', () => {
+    const shoulder = lintAndFixFrame(
+      '1girl, 1boy, pov, upper body, indoors',
+      '',
+      [
+        { name: '女', tag: 'girl, facing viewer, looking at viewer, target#shoulder pat', nl: '' },
+        { name: '男', tag: 'boy, head out of frame, right hand reaching forward, source#shoulder pat', nl: '' },
+      ],
+      'portrait',
+    );
+    expect(shoulder.characters[0].tag).not.toContain('target#shoulder pat');
+    expect(shoulder.characters[1].tag).not.toContain('source#shoulder pat');
+
+    const behindGrope = lintAndFixFrame(
+      '1girl, 1boy, cowboy shot, indoors',
+      '',
+      [
+        { name: '女', tag: "girl, standing, target#breast grab, target#grabbing another's breast", nl: '' },
+        { name: '男', tag: "boy, profile, standing behind another, source#breast grab, source#grabbing another's breast", nl: '' },
+      ],
+      'portrait',
+    );
+    expect(behindGrope.characters[1].tag).toContain('source#breast grab');
+    expect(behindGrope.characters[1].tag).not.toContain("source#grabbing another's breast");
+  });
+
+  it('[v2.x-R01] 背人（piggyback）成对守护，foot licking 与 sex 冲突自动解耦', () => {
+    const pig = lintAndFixFrame(
+      '1girl, 1boy, full body, outdoors, street',
+      '',
+      [
+        { name: '女', tag: 'girl, arms around neck, target#piggyback', nl: '' },
+        { name: '男', tag: 'boy, walking, hands supporting thighs, source#piggyback', nl: '' },
+      ],
+      'portrait',
+    );
+    expect(pig.characters[0].tag).toContain('target#piggyback');
+    expect(pig.characters[1].tag).toContain('source#piggyback');
+
+    const foot = lintAndFixFrame(
+      '1girl, 1boy, full body, indoors, bedroom',
+      '',
+      [
+        { name: '女', tag: "girl, nude, legs on another's shoulders, target#sex, target#foot licking", nl: '' },
+        { name: '男', tag: 'boy, profile, sucking toes, source#sex, source#foot licking', nl: '' },
+      ],
+      'portrait',
+    );
+    expect(foot.characters[0].tag).toContain('target#foot licking');
+    expect(foot.characters[0].tag).not.toContain('target#sex');
+    expect(foot.characters[1].tag).not.toContain('source#sex');
+  });
+
+  it('[v2.x-R02] 束缚状态遇自由手臂动作自动失效，昏睡态遇清醒动作自动失效', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [{ id: 'C01', canonical: '苏晴', gender: 'girl' }],
+      events: [{
+        id: 'e1',
+        wardrobePatch: { C01: { top: 'white shirt', bottom: 'black pants', state: ['bound wrists', 'unconscious'] } },
+      }],
+    });
+    const { frame } = composeOne(
+      store,
+      2,
+      {
+        events: [{ id: 'e2', actors: ['C01'] }],
+        shots: [{ id: 's2', eventId: 'e2', visible: ['C01'], pos: 'P1.1', shotSize: 'medium shot' }],
+      },
+      {
+        scene: ['indoors', 'hallway'],
+        actors: [{ ref: 'C01', motion: ['standing', 'waving', 'smiling'] }],
+        nl: '',
+        negative: [],
+      },
+    );
+    expect(frame.characters[0].tag).not.toMatch(/bound wrists|unconscious/i);
+    expect(frame.characters[0].tag).toContain('waving');
+  });
+
+  it('[v2.x-R03] 内部 ID 不得泄露进画面提示词，中文文字渲染标签自动清除', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [
+        { id: 'C01', canonical: '林岳', gender: 'boy' },
+        { id: 'C02', canonical: '苏晴', gender: 'girl' },
+      ],
+      events: [{ id: 'e1', wardrobePatch: { C01: { top: 'white shirt' }, C02: { top: 'blue dress' } } }],
+    });
+    const { frame } = composeOne(
+      store,
+      2,
+      {
+        events: [{ id: 'e2', actors: ['C01', 'C02'] }],
+        shots: [{ id: 's2', eventId: 'e2', visible: ['C01', 'C02'], pos: 'P1.1', shotSize: 'medium shot' }],
+      },
+      {
+        scene: ['indoors', 'classroom', 'chinese text 见义勇为'],
+        actors: [
+          { ref: 'C01', motion: ['looking at C02'] },
+          { ref: 'C02', motion: ['smiling at C01', 'holding banner with Chinese characters'] },
+        ],
+        nl: '',
+        negative: [],
+      },
+    );
+    const full = frame.tag + ' | ' + frame.characters.map(c => c.tag).join(' | ');
+    expect(full).not.toMatch(/\bC0[12]\b/);
+    expect(full).not.toMatch(/chinese text|见义勇为|Chinese characters/i);
+  });
+
+  it('[v2.x-R04] 瞬态情绪（bright smile）禁入永久档案，公共场景无衣橱角色防同帧裸体传染', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [
+        {
+          id: 'C01',
+          canonical: '苏晴',
+          gender: 'girl',
+          body: { hair: 'black hair', body: 'slender, bright smile', extra: 'panicked, shy, silver stud earrings', source: 'explicit' },
+        },
+        { id: 'C02', canonical: '林岳', gender: 'boy' },
+      ],
+      events: [{ id: 'e1', wardrobePatch: { C02: { top: 'gray coat', bottom: 'black pants' } } }],
+    });
+    expect(store.bodies.get('C01@W1')?.body).toBe('slender');
+    expect(store.bodies.get('C01@W1')?.extra).toBe('silver stud earrings');
+
+    // C02 前楼脱空，本楼回到公共图书馆，未建衣橱的 C01 与恢复常服的 C02 均不得出现 nude
+    store.applyStage1Delta(2, { events: [{ id: 'e2', wardrobePatch: { C02: { mode: 'undress_all' } } }] });
+    const { frame } = composeOne(
+      store,
+      3,
+      {
+        events: [{ id: 'e3', actors: ['C01', 'C02'] }],
+        shots: [{ id: 's3', eventId: 'e3', visible: ['C01', 'C02'], pos: 'P1.1', shotSize: 'medium shot' }],
+      },
+      {
+        scene: ['indoors', 'library'],
+        actors: [
+          { ref: 'C01', motion: ['standing', 'crying'] },
+          { ref: 'C02', motion: ['standing'] },
+        ],
+        nl: '',
+        negative: [],
+      },
+    );
+    expect(frame.characters[0].tag).not.toMatch(/bright smile|nude/i);
+    expect(frame.characters[1].tag).toContain('gray coat');
+    expect(frame.characters[1].tag).not.toContain('nude');
+  });
 });

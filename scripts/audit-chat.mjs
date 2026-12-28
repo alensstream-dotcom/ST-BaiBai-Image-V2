@@ -179,12 +179,34 @@ const metrics = {
   staleCumWithoutProse: [],
   outerFilterLeak: [],
   identitySplits: [],
+  // Legacy / cross-genre regression probes (v2.x ~ v3.2.0)
+  negatedItemLeak: [],
+  kinshipClonePhrase: [],
+  colorBleedTrait: [],
+  elderlyAsBoy: [],
+  povEmptyObserverShell: [],
+  povSingleHandPlural: [],
+  multiCharOrderViolation: [],
+  ambiguousMirrorMulti: [],
+  misplacedSpecialWear: [],
+  genderLookMismatch: [],
+  snapshotDirtyBodies: [],
 };
 
 const EXTRA_POLLUTION_RE = /\b(walking crutch|crutch|plaster cast|wheelchair|iv drip|hospital doctor|school backpack|kitchen apron)\b/i;
 const PRIVATE_ANATOMY_RE = /\b(pubic hair|pink nipples|nipples|areola|pussy|vulva|clitoris)\b/i;
 const LOWER_EXPOSURE_STATE_RE = /\b(no panties|pantyless|exposed pussy|bare legs|damp crotch|wet panties|erect|erection)\b/i;
 const FORBIDDEN_RE = /\b(bloodstain|chinese text|foreground blurred|pregnant)\b/i;
+const NEGATED_ITEM_RE = /\b(?:(?:no|without|not wearing)\s+(?:[\w-]+\s+){0,2}(?:glasses|eyeglasses|spectacles|sunglasses)|bandage free|one shoe missing|(?:glasses|shoes?|crown|hairpin|bandages?)\s+(?:missing|lost|removed|taken off)|(?:missing|lost|removed)\s+(?:one\s+)?(?:shoe|glasses|crown|hairpin))\b/i;
+const KINSHIP_CLONE_RE = /\b(?:(?:identical\s+)?twins?(?!\s+(?:braids?|tails?|buns?|ponytails?|pigtails?|drills?)\b)|resembl(?:es?|ing|ance to)|looks?(?:\s+just|\s+almost)?\s+like|(?:older|elder|younger|little|big)\s+(?:sister|brother)\s+(?:of|to))\b/i;
+const COLOR_BLEED_RE = /\b(?:red ears?|reddened(?:\s+wet)?\s+eyes?)\b/i;
+const ELDERLY_CUE_RE = /\b(?:elderly|old man|grandfather|grandpa|wrinkled face|wrinkled skin|senior man|late 60s|70s|80s)\b/i;
+const OBSERVER_VISIBLE_ACTION_RE = /\b(?:pov hands?|pov arms?|hands?|arms?|forearms?|fingers?|holding|grabbing|gripping|touching|reaching|stroking|patting|caressing|hugging|embracing|pulling|pushing|pinching|lifting|carrying|wiping|adjusting|offering|handing|passing|pressing|resting|bracing|crotch|penis|torso|chest|lap|thighs?|legs?|feet|foot|source#|target#|mutual#)\b/i;
+const SINGLE_HAND_CUE_RE = /\b(?:(?:single|one)\s+(?:male\s+)?hand|(?:right|left)\s+hand|single arm)\b/i;
+const FEMALE_LOOK_AUDIT_RE = /\b(?:large breasts|medium breasts|small breasts|breasts|busty|curvaceous|hourglass|mature woman|young adult woman|young woman|woman|girl|female|feminine)\b/i;
+const MALE_LOOK_AUDIT_RE = /\b(?:man|male|boy|beard|stubble|muscular male|broad shoulders|adam'?s apple)\b/i;
+const AMBIGUOUS_MIRROR_RE = /\b(?:tall |full[- ]length |standing )?dressing mirror\b|\bfull[- ]length mirror\b/i;
+const MIRROR_VIEW_ALLOW_RE = /\b(?:reflection|looking in mirror|mirror selfie|through mirror|mirror view|in mirror)\b/i;
 
 let latestSnap = null;
 
@@ -233,6 +255,14 @@ for (const f of scopedFloors) {
         if (/\bpov hands\b/i.test(c.tag) && /\bsource#massage\b/i.test(c.tag)) {
           metrics.povMultiHandRisk.push({ id, tag: c.tag.slice(0, 120) });
         }
+        const strippedObserver = c.tag.replace(/^boy\b/i, '').replace(/\bhead out of frame\b/gi, '').replace(/\b(?:long|short|black|white|blue|gray|grey|bare)\s+(?:sleeves?|arms?)\b/gi, '');
+        if (/head out of frame/i.test(c.tag) && !OBSERVER_VISIBLE_ACTION_RE.test(strippedObserver + ' ' + c.nl)) {
+          metrics.povEmptyObserverShell.push({ id, name: c.name, tag: c.tag.slice(0, 100) });
+        }
+        if (/\bpov hands\b/i.test(c.tag) && SINGLE_HAND_CUE_RE.test(c.tag + ' ' + c.nl)
+          && !/\b(?:both hands|two hands|other hand|left hand[\s\S]*right hand|right hand[\s\S]*left hand)\b/i.test(c.tag + ' ' + c.nl)) {
+          metrics.povSingleHandPlural.push({ id, name: c.name, tag: c.tag.slice(0, 120) });
+        }
       }
       if (/\b(french kiss|deep kiss|cunnilingus|breast sucking|sucking nipple|foot licking|hug from behind|piggyback)\b/i.test(allLower) &&
           !/\b(fellatio|handjob|paizuri|titjob|footjob|sex|missionary|cowgirl)\b/i.test(allLower)) {
@@ -280,6 +310,50 @@ for (const f of scopedFloors) {
       if (isUpperCrop && !/\b(nude|bottomless|pants|skirt|shorts|jeans|trousers|dress)\b/.test(ct) && LOWER_EXPOSURE_STATE_RE.test(ct)) {
         metrics.upperBodyMissingBottomWithLowerExposure.push({ id, name: c.name, hit: ct.match(LOWER_EXPOSURE_STATE_RE)?.[0] });
       }
+      if (NEGATED_ITEM_RE.test(ct)) {
+        metrics.negatedItemLeak.push({ id, name: c.name, hit: ct.match(NEGATED_ITEM_RE)?.[0] });
+      }
+      if (KINSHIP_CLONE_RE.test(ct)) {
+        metrics.kinshipClonePhrase.push({ id, name: c.name, hit: ct.match(KINSHIP_CLONE_RE)?.[0] });
+      }
+      if (COLOR_BLEED_RE.test(ct)) {
+        metrics.colorBleedTrait.push({ id, name: c.name, hit: ct.match(COLOR_BLEED_RE)?.[0] });
+      }
+      if (/^boy\b/i.test(ct) && ELDERLY_CUE_RE.test(ct)) {
+        metrics.elderlyAsBoy.push({ id, name: c.name, hit: ct.match(ELDERLY_CUE_RE)?.[0] });
+      }
+      const hasSwim = /\b(?:swimsuit|bikini|swim trunks)\b/.test(ct);
+      const hasHospitalWear = /\b(?:hospital gown|hospital pants|patient gown)\b/.test(ct);
+      const hasSleepwear = /\b(?:pajamas?|pyjamas?|nightgown|bathrobe|bath towel)\b/.test(ct);
+      if (hasSwim && !/\b(?:beach|pool|ocean|sea|shore|hot spring|onsen|water ?park|bathhouse|swim|changing room|locker)\b/.test(baseLower)) {
+        metrics.misplacedSpecialWear.push({ id, name: c.name, hit: 'swimwear' });
+      } else if (hasHospitalWear && !/\b(?:hospital|clinic|ward|sickbed|infirmary|ambulance|corridor)\b/.test(baseLower)) {
+        metrics.misplacedSpecialWear.push({ id, name: c.name, hit: 'hospital_wear' });
+      } else if (hasSleepwear && /\b(?:classroom|school|campus|office|street|mall|restaurant|cafe|supermarket|store|shop|boutique|park|playground)\b/.test(baseLower)) {
+        metrics.misplacedSpecialWear.push({ id, name: c.name, hit: 'sleepwear_in_public' });
+      }
+    }
+
+    // 3b. Multi-character layout & ambiguous mirror checks
+    if (!isPov && parsed.chars.length >= 2) {
+      const slots = parsed.chars.map(c => {
+        const t = c.tag.toLowerCase();
+        if (/\b(?:on left|on the left|standing on left|sitting on left)\b/.test(t)) return -1;
+        if (/\b(?:in center|in the center|at center|middle)\b/.test(t)) return 0;
+        if (/\b(?:on right|on the right|standing on right|sitting on right)\b/.test(t)) return 1;
+        return null;
+      });
+      const positioned = slots.filter(s => s !== null);
+      if (new Set(positioned).size >= 2) {
+        let inverted = false;
+        for (let i = 1; i < positioned.length; i++) {
+          if (positioned[i] < positioned[i - 1]) { inverted = true; break; }
+        }
+        if (inverted) metrics.multiCharOrderViolation.push({ id, slots, names: parsed.chars.map(c => c.name) });
+      }
+    }
+    if (parsed.chars.length >= 2 && AMBIGUOUS_MIRROR_RE.test(baseLower) && !MIRROR_VIEW_ALLOW_RE.test(allLower)) {
+      metrics.ambiguousMirrorMulti.push({ id, hit: baseLower.match(AMBIGUOUS_MIRROR_RE)?.[0] });
     }
 
     // 4. Pairing / leaks / forbidden / public exposure / outer-filter leaks
@@ -311,6 +385,23 @@ for (const f of scopedFloors) {
 if (latestSnap?.identities) {
   const flatIds = latestSnap.identities.map(([, info]) => info);
   metrics.identitySplits = detectIdentitySplits(flatIds);
+  const bodyByChar = new Map();
+  for (const [k, b] of latestSnap.bodies || []) {
+    bodyByChar.set(String(k).split('@')[0], b);
+  }
+  for (const info of flatIds) {
+    const b = bodyByChar.get(info.id);
+    if (!b) continue;
+    const look = [b.hair, b.body, b.extra].filter(Boolean).join(', ');
+    if (info.gender === 'boy' && FEMALE_LOOK_AUDIT_RE.test(look) && !MALE_LOOK_AUDIT_RE.test(look)) {
+      metrics.genderLookMismatch.push({ id: info.id, name: info.canonical, gender: info.gender, body: b.body });
+    }
+    const dirtyHit = [b.body, b.extra].filter(Boolean).join(', ').match(EXTRA_POLLUTION_RE)
+      || [b.body, b.extra].filter(Boolean).join(', ').match(PRIVATE_ANATOMY_RE);
+    if (dirtyHit) {
+      metrics.snapshotDirtyBodies.push({ id: info.id, name: info.canonical, hit: dirtyHit[0] });
+    }
+  }
 }
 
 const passRate = metrics.storyFloors ? ((metrics.taggedFloors / metrics.storyFloors) * 100).toFixed(1) + '%' : '0%';
@@ -350,6 +441,18 @@ const summary = {
     staleCumWithoutProse: metrics.staleCumWithoutProse.length,
     outerFilterLeak: metrics.outerFilterLeak.length,
     identitySplits: metrics.identitySplits.length,
+    // Legacy / cross-genre probes
+    negatedItemLeak: metrics.negatedItemLeak.length,
+    kinshipClonePhrase: metrics.kinshipClonePhrase.length,
+    colorBleedTrait: metrics.colorBleedTrait.length,
+    elderlyAsBoy: metrics.elderlyAsBoy.length,
+    povEmptyObserverShell: metrics.povEmptyObserverShell.length,
+    povSingleHandPlural: metrics.povSingleHandPlural.length,
+    multiCharOrderViolation: metrics.multiCharOrderViolation.length,
+    ambiguousMirrorMulti: metrics.ambiguousMirrorMulti.length,
+    misplacedSpecialWear: metrics.misplacedSpecialWear.length,
+    genderLookMismatch: metrics.genderLookMismatch.length,
+    snapshotDirtyBodies: metrics.snapshotDirtyBodies.length,
   },
   identitySplits: metrics.identitySplits,
   samples: {
@@ -359,6 +462,17 @@ const summary = {
     povMultiHandRisk: metrics.povMultiHandRisk.slice(0, 6),
     unpairedSourceTarget: metrics.unpairedSourceTarget.slice(0, 6),
     headcountMismatch: metrics.headcountMismatch.slice(0, 6),
+    negatedItemLeak: metrics.negatedItemLeak.slice(0, 6),
+    kinshipClonePhrase: metrics.kinshipClonePhrase.slice(0, 6),
+    colorBleedTrait: metrics.colorBleedTrait.slice(0, 6),
+    elderlyAsBoy: metrics.elderlyAsBoy.slice(0, 6),
+    povEmptyObserverShell: metrics.povEmptyObserverShell.slice(0, 6),
+    povSingleHandPlural: metrics.povSingleHandPlural.slice(0, 6),
+    multiCharOrderViolation: metrics.multiCharOrderViolation.slice(0, 6),
+    ambiguousMirrorMulti: metrics.ambiguousMirrorMulti.slice(0, 6),
+    misplacedSpecialWear: metrics.misplacedSpecialWear.slice(0, 6),
+    genderLookMismatch: metrics.genderLookMismatch.slice(0, 6),
+    snapshotDirtyBodies: metrics.snapshotDirtyBodies.slice(0, 6),
   },
 };
 

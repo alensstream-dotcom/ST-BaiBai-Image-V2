@@ -44,7 +44,7 @@
 | **v3.2.0** (`25c2e75`) | 2026-12-27<br>《截胡完美校草的红颜们》<br>141 楼 / 776 张全图目审 | 137/138<br>(1 漏楼 F54) | ~30%<br>(空壳鬼手多发) | **高发**<br>(连 8 张全裸穿衣 + 烂尾房/山路露阴) | 偶发<br>(F26_3 脚踝脱裤) | **高发**<br>(咬痕粘 80+ 楼 + 眼镜/泥巴/奶茶) | **中发**<br>(双胞胎合体 25+ 帧) | 偶发<br>(+红瞳染眼) | **高发**<br>(睡衣/泳装逛校园 + 临盆孕肚) |
 | **v3.2.1** (`a2285e3`) | 2026-12-28<br>《被性爱征服的爱情》<br>F01–F60 / 296 帧 | **低**<br>(5 漏楼 + 频繁外审卡死误报) | 32.8%<br>(97/296) | **极低 (大幅好转)**<br>(公共误露 0) | **新发**<br>(F37_0 等穿衣含私密词) | **爆发新变种**<br>(拐杖+书包) | **明显恶化**<br>(妈裂 3 ID / 盈盈裂 2 ID) | **0** *(仅含半睁眼)* | **归零**<br>(0 / 0 / 0) |
 | **v3.2.2** (`96ce0f9`) | 2026-12-28<br>《被性爱征服的爱情》<br>F61–F121 / 305 帧<br>(连前段共 601 帧，60 张实图精审) | **95.1% (大涨)**<br>(58/61 楼，但 F72/F73 静默 0 图) | **44.6% (大涨)**<br>(136/305，4 项硬错为 0) | **极低 (稳住)**<br>(公共误露 0 / 残留 `cum` 0) | **延续**<br>(穿衣私密 6 / 裁下装留暴露 **13**，含 `F70_0`) | **核弹级延续**<br>(extra 污染 **205** 处：拐杖+医生+围裙) | **延续恶化**<br>(身份分裂 **3 组** + 小晴性转 `boy`) | **0** *(精准区分半睁眼)* | **归零**<br>(0 / 0 / 0；但出现 4 处 POV 多手风险/镜面分身) |
-| **v3.2.3** *(已发布，定向真图/真接口复验过关，待下轮百楼实测)* | 2026-12-28<br>定向实盘复验：6 张 NAI 4.5 真图重绘 + F72/F73 真 `pg-gemini-helium` 重放 + F120 旧档自愈 | **F72→5帧 / F73→6帧**<br>(静默 0 帧双双恢复 `finish=stop`) | **POV 按摩四手清零**<br>(`F95_5` 实图确认仅 1 双男手) | **稳住**<br>(`F120_2` 裸男彻底不再穿黑衣) | **定向归零**<br>(`F37_0`/`F70_0` 实图均端庄无露) | **定向归零**<br>(旧档自愈清拐杖/石膏/医生；`F50_3`/`F120_2` 实图无拐杖无围裙) | **定向归零**<br>(3 组占位原地升格锁原发型 + `C21 小晴` 旧档自愈回 `girl`) | **0** | **归零**<br>(`F89_2` 实图无第三人镜中分身；`regressionMuseum` 12/12 永驻 CI) |
+| **v3.2.3** *(已发布，定向真图/真接口复验过关，待下轮百楼实测)* | 2026-12-28<br>定向实盘复验：6 张 NAI 4.5 真图重绘 + F72/F73 真 `pg-gemini-helium` 重放 + F120 旧档自愈 | **F72→5帧 / F73→6帧**<br>(静默 0 帧双双恢复 `finish=stop`) | **POV 按摩四手清零**<br>(`F95_5` 实图确认仅 1 双男手) | **稳住**<br>(`F120_2` 裸男彻底不再穿黑衣) | **定向归零**<br>(`F37_0`/`F70_0` 实图均端庄无露) | **定向归零**<br>(旧档自愈清拐杖/石膏/医生；`F50_3`/`F120_2` 实图无拐杖无围裙) | **定向归零**<br>(3 组占位原地升格锁原发型 + `C21 小晴` 旧档自愈回 `girl`) | **0** | **归零**<br>(`F89_2` 实图无第三人镜中分身；`regressionMuseum` 22/22 + 32 项探针永驻 CI) |
 
 ---
 
@@ -167,11 +167,11 @@
    - `prunePovMassagePairs`：POV 观察者已有 `pov hands` 或明确双手按压描述时，裁剪双方宽泛的 `source#massage / target#massage` 防叠出四只男手；
    - `pruneUnpairedOrMalformedActions`：剥离 `solo` 单人帧、自反自慰词及 >5 词整句伪标签的 `source#/target#/mutual#` 前缀，清理多人帧中零 `source#` 的孤立非拥抱 `target#`（按 `contactKey` 对齐主被动词干，保留多人不串删拥抱约定）；
    - `nude` 角色自动剥离误混入的辅具词及 `clothed` 修饰词（如 `clothed chest -> chest`）；多人非镜面视角帧过滤 `tall dressing mirror` 及残余 `looking at mirror / toward mirror` 动作防克隆第三人。
-6. **【P1-3】工程防退化四件套全部落地**：
-   - 新增 `docs/CHANGE_GUARDRAILS.md`（73 行纯工程热手册）、`docs/VERSION_AUDIT_LOG.md`（本冷台账）、`scripts/audit-chat.mjs`（统一体检脚本）及 **`src/v3/regressionMuseum.test.ts`**（12 条脱敏历史车祸回归用例永久入 CI）。
+6. **【P1-3】工程防退化四件套全部落地并补全跨版本历史老坑防线**：
+   - 新增 `docs/CHANGE_GUARDRAILS.md`（73 行纯工程热手册）、`docs/VERSION_AUDIT_LOG.md`（本冷台账）、`scripts/audit-chat.mjs`（扩充至 **32 项**自动体检探针，补齐 `negatedItemLeak`、`kinshipClonePhrase`、`colorBleedTrait`、`elderlyAsBoy`、`povEmptyObserverShell`、`povSingleHandPlural`、`multiCharOrderViolation`、`ambiguousMirrorMulti`、`misplacedSpecialWear`、`genderLookMismatch`、`snapshotDirtyBodies` 等全历史老坑）及 **`src/v3/regressionMuseum.test.ts`**（扩充至 **22 条**跨版本脱敏历史车祸回归用例，集中看守 `v2.x`、`v3.2.0` 与 `v3.2.2` 全部高危老坑）。
 
 #### 6. ✅ `v3.2.3` 发布前实盘验证记录（全部实测过关）
-- **自动化验证**：`npm run typecheck`（0 错）｜ `npm test`（**111/111 文件、3,302 通过**，含 `regressionMuseum.test.ts` 12/12 与 `promptBudget.test.ts` 3/3）｜ `npm run build`（`manifest.json` 同步 `3.2.3`）。
+- **自动化验证**：`npm run typecheck`（0 错）｜ `npm test`（**111/111 文件、3,312 通过**，含 `regressionMuseum.test.ts` 22/22 与 `promptBudget.test.ts` 3/3）｜ `npm run build`（`manifest.json` 同步 `3.2.3`）。
 - **旧档加载自愈 & 跨楼身份升格验证**：载入真实 F120 旧快照后，`C01` `extra` 自动清零（摘除拐杖与石膏）、`C20` `extra` 清零（摘除 `hospital doctor`）、`C21 小晴` 自动纠偏为 `girl`；`F4 → F33 → F78` 三组占位名原地升格合并，发色瞳色 0 漂移。
 - **真 NAI V4.5 Full 重绘 6 张核心翻车帧（`save: false`，肉眼高清逐张验收 6/6 全过）**：
   - `F37_0`（服装店）：零阴毛、零露屁股、零拐杖，端庄米色衬衫整理风衣领 ✅
