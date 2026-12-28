@@ -58,11 +58,32 @@ function singleTypo(a: string, b: string) {
   return left.length === right.length && left.filter((c, i) => c !== right[i]).length === 1;
 }
 
+const PLACEHOLDER_CANONICAL_SUFFIX = /(?:母亲|妈妈|父亲|爸爸|岳母|岳父|男友|女友|女学生|男学生|学生|女生|男生|女孩|男孩|室友|同学|老师|班主任|医生|大夫|护士|店员|服务员|老板|民工|师傅|徒弟|副局长|局长|处长|部长|路人|壮汉|保安|阿姨|大叔|保镖|司机|秘书|前台|房东|邻居|老头|老妇)[甲乙丙丁一二三四五1-9]?$/u;
+
+export function isPlaceholderCanonical(name: string): boolean {
+  const n = trim(name);
+  if (!n) return false;
+  return SHARED_TITLES.has(n) || PLACEHOLDER_CANONICAL_SUFFIX.test(n);
+}
+
+const FEMALE_LOOK_CUE = /\b(?:large breasts|medium breasts|small breasts|breasts|busty|curvaceous|hourglass|mature woman|young woman|woman|girl|female|feminine|skirt|dress|blouse|lipstick)\b/;
+const MALE_LOOK_CUE = /\b(?:man|male|boy|beard|stubble|muscular male|broad shoulders|adam'?s apple)\b/;
+
+function normalizeUpdateGender(update: IdentityUpdateInput, prev?: IdentityRecord): IdentityRecord['gender'] {
+  const raw = update.gender ?? prev?.gender ?? 'other';
+  if (raw === 'boy' && update.body) {
+    const look = [update.body.hair, update.body.body, update.body.extra].filter(Boolean).join(', ').toLowerCase();
+    if (FEMALE_LOOK_CUE.test(look) && !MALE_LOOK_CUE.test(look)) return 'girl';
+  }
+  return raw;
+}
+
 // 临时登记和现实存档沿用同一 ID，但只写入各自时间线上的别名。
 function writeIdentity(identities: Map<string, IdentityRecord>, id: string, update: IdentityUpdateInput) {
   const person = identities.get(id);
   const name = trim(update.canonical);
-  const canonical = person && person.canonical !== shortName(name) ? person.canonical : name;
+  const shouldPromote = !!person && !!name && isPlaceholderCanonical(person.canonical) && !isPlaceholderCanonical(name);
+  const canonical = person && !shouldPromote && person.canonical !== shortName(name) ? person.canonical : (name || person?.canonical || '');
   if (!canonical) throw new TypeError('新角色缺少 canonical');
   const aliases = (update.aliases ?? []).map(trim);
   // 替换记录，避免改到正在用于现实时间线的同一对象。
@@ -70,14 +91,14 @@ function writeIdentity(identities: Map<string, IdentityRecord>, id: string, upda
     id, canonical,
     aliases: unique([...(person?.aliases ?? []), person?.canonical ?? '', name, ...aliases, shortName(canonical)])
       .filter(a => a !== canonical),
-    gender: update.gender ?? person?.gender ?? 'other',
+    gender: normalizeUpdateGender(update, person),
     notes: trim(update.notes) || person?.notes || '',
   });
 }
 
 function register(
   identities: Map<string, IdentityRecord>, update: IdentityUpdateInput, reserved: Set<string>,
-  batch: IdentityUpdateInput[], remap: Map<string, string>,
+  batch: IdentityUpdateInput[], remap: Map<string, string>, promoted?: Set<string>,
 ) {
   const name = trim(update.canonical);
   const requested = trim(update.id);
@@ -85,10 +106,14 @@ function register(
   const byId = identities.get(remap.get(requested) ?? requested);
   const direct = findIdentity(identities, name);
   const abbreviated = findIdentity(identities, short);
+  const aliasHits = (update.aliases ?? []).map(trim).filter(a => !isSharedTitleAlias(a)).map(a => findIdentity(identities, a));
   const candidates = [
     direct, abbreviated?.canonical === short ? abbreviated : undefined, byId,
-    ...(update.aliases ?? []).map(trim).filter(a => !isSharedTitleAlias(a)).map(a => findIdentity(identities, a)),
+    ...aliasHits,
   ];
+  const updateGender = normalizeUpdateGender(update);
+  const sameOrCompatibleGender = (candidate: IdentityRecord) =>
+    !updateGender || updateGender === 'other' || candidate.gender === 'other' || candidate.gender === updateGender;
   const person = candidates.find(candidate => {
     if (!candidate) return false;
     if (!name) return true;
@@ -96,12 +121,22 @@ function register(
     if (requested && batch.some(other => other.id && other.id !== requested && other.canonical && other.canonical !== name
       && (remap.get(other.id) === candidate.id || other.canonical === candidate.canonical))) return false;
     if (candidate.canonical === name) return true;
+    // 无名描述/关系占位（如「马尾女学生」「盈盈妈妈」「前准岳母」）揭晓真名时原地合并升格，
+    // 要求同性别且由非共享泛称别名或同 ID 指向，绝不误并两个不同真名的双胞胎。
+    const canPromotePlaceholder = isPlaceholderCanonical(candidate.canonical)
+      && !isPlaceholderCanonical(name)
+      && sameOrCompatibleGender(candidate)
+      && (candidate === byId || aliasHits.includes(candidate));
+    if (canPromotePlaceholder) return true;
     if (isSharedTitleAlias(name) || isSharedTitleAlias(candidate.canonical)) return false;
     if (candidate === direct && candidate.aliases.includes(name)) return true;
     if (candidate.canonical === short) return true;
     // 仅在 ID 或非泛称别名已指向候选人时容忍笔误，不能在全书按一字之差猜人。
     return singleTypo(candidate.canonical, name);
   });
+  if (person && name && isPlaceholderCanonical(person.canonical) && !isPlaceholderCanonical(name)) {
+    promoted?.add(person.id);
+  }
   const id = person?.id ?? (/^C\d+$/.test(requested) && !identities.has(requested)
     ? requested : allocate(identities, 'C', reserved));
   writeIdentity(identities, id, update);
@@ -141,7 +176,7 @@ export function isTransientExpression(tag: string) {
     && parts.every(word => EXPRESSION.has(word) || MODIFIER.test(word));
 }
 
-const TRANSIENT_MARK = /\b(?:bite marks?|hickeys?|kiss marks?|love bites?|bruise[ds]?|bleeding(?: cut)?|nosebleed|blood on|bloody|bloodstain(?:ed)?|scratch(?:es)?|bandage[ds]?|band ?aid|wound(?:ed|s)?|gunshot wounds?|(?:minor )?scrapes?|cut on (?:arm|hand|face|forearm)|swollen|red marks?|finger marks?|slap marks?|handprints?|palm prints?|reddened cheeks?|blurred unfocused eyes|blinded eyes(?: closed)?|milk tea splash(?:es)?|cream smudges?|gray powder|powder on face|dust smudges?|(?:soot|ash(?: and soot)?)(?: smudges?)?|sweat(?:y|ing|drops?)?|soaked|drenched|wet|muddy|dirty|tears?|teary)\b/;
+const TRANSIENT_MARK = /\b(?:bite marks?|hickeys?|kiss marks?|love bites?|bruise[ds]?|bleeding(?: cut)?|nosebleed|blood on|bloody|bloodstain(?:ed)?|scratch(?:es)?|bandage[ds]?|band ?aid|wound(?:ed|s)?|gunshot wounds?|(?:minor )?scrapes?|cut on (?:arm|hand|face|forearm)|swollen|red marks?|finger marks?|slap marks?|handprints?|palm prints?|reddened cheeks?|blurred unfocused eyes|blinded eyes(?: closed)?|milk tea splash(?:es)?|cream smudges?|gray powder|powder on face|dust smudges?|(?:soot|ash(?: and soot)?)(?: smudges?)?|sweat(?:y|ing|drops?)?|soaked|drenched|wet|mud(?:dy| stains?)|dirt(?:y| stains?)|tears?|teary)\b/;
 
 export function isTransientMark(tag: string): boolean {
   return TRANSIENT_MARK.test(words(tag));
@@ -175,6 +210,21 @@ export const isAbsentItem = (tag: string) => ABSENT_ITEM.test(words(tag)) || isA
 
 const BODY_PART_TAIL = /^(?:and )?(?:face|cheeks?|neck|collarbone|clavicle|shoulders?|chest|breasts?|back|arms?|forearms?|wrists?|hands?|waist|stomach|abdomen|hips?|thighs?|legs?|knees?|ankles?|foot|feet)$/;
 
+// 非永久外貌：医疗辅具、职业身份词、随身包具/手持外物，严禁污染固定 body/extra 槽。
+const MEDICAL_AID = /\b(?:(?:walking |forearm |underarm )?crutch(?:es)?|(?:(?:arm|leg|wrist|foot|ankle) )?in (?:a )?(?:plaster |medical )?cast|plaster cast|cast on (?:arm|leg|wrist|hand)|wheelchair|arm sling|neck brace|iv drip|medical brace|splint|stethoscope(?: around neck)?|walking stick|cane)\b/;
+const OCCUPATION_TITLE = /^(?:(?:hospital|clinic|female|male|young|senior|chief|head|private|personal|high school|middle school|college|university|office|company|boutique|store|shop|massage|medical|school|male|department) )*(?:doctor|physician|surgeon|nurse|teacher|professor|instructor|student|schoolgirl|schoolboy|secretary|assistant|boss|ceo|manager|director|waiter|waitress|clerk|cashier|salesperson|receptionist|guard|policeman|policewoman|police officer|officer|worker|laborer|therapist|apprentice)$/;
+const CARRY_BAG = /\b(?:(?:school |student |canvas |leather |small |large |designer |black |white |brown )?(?:backpacks?|school ?bags?|handbags?|shoulder bags?|tote bags?|crossbody bags?|briefcases?|suitcases?|luggage|umbrellas?))\b/;
+const PRIVATE_ANATOMY = /\b(?:(?:sparse |trimmed |neat |small triangle of |shaved |hairless )?pubic hair|(?:pink |dark |erect |hard |small |large |puffy )?nipples?|areolas?|pussy|vulva|clitoris|labia|vagina|anus|penis|cock|dick|erect penis|erection|testicles|scrotum|genitals?)\b/;
+
+export function isNonPermanentExtra(tag: string): boolean {
+  const key = words(tag);
+  return MEDICAL_AID.test(key) || OCCUPATION_TITLE.test(key) || CARRY_BAG.test(key);
+}
+
+export function isPrivateAnatomy(tag: string): boolean {
+  return PRIVATE_ANATOMY.test(words(tag));
+}
+
 export function cleanBodyFragments(value = ''): string[] {
   const parts = visualFragments(value);
   const keep: string[] = [];
@@ -190,7 +240,13 @@ export function cleanBodyFragments(value = ''): string[] {
       if (/\b(?:across|on|over|along)\b/.test(words(tag))) dropBodyTail = true;
       continue;
     }
-    if (isKinshipClonePhrase(tag) || isTransientExpression(tag) || isAbsentEyewear(tag)) continue;
+    if (
+      isKinshipClonePhrase(tag)
+      || isTransientExpression(tag)
+      || isAbsentEyewear(tag)
+      || isNonPermanentExtra(tag)
+      || isPrivateAnatomy(tag)
+    ) continue;
     keep.push(tag);
   }
   return keep;
@@ -212,11 +268,12 @@ function cleanLook(value = '', key: typeof LOOK[number] | typeof SLOTS[number]) 
   return keep.length === parts.length ? trim(value) : keep.join(', ');
 }
 
-function mergeBody(old: BodyRecord | undefined, patch: BodyPatchInput): BodyRecord {
+function mergeBody(old: BodyRecord | undefined, patch: BodyPatchInput, preserveHairEyes = false): BodyRecord {
   const next: BodyRecord = { hair: '', eyes: '', body: '', extra: '', source: 'inferred', ...old };
   for (const key of LOOK) {
     const value = cleanLook(patch[key], key);
     if (!value) continue;
+    if (preserveHairEyes && (key === 'hair' || key === 'eyes') && next[key]) continue;
     if (patch.source === 'explicit') next.source = 'explicit';
     if (patch.source === 'explicit' || !next[key]) next[key] = value;
   }
@@ -299,14 +356,17 @@ function splitBottom(parts: string[]) {
 }
 
 export const SWIMWEAR = /\b(?:swimsuit|bikini|one[ -]piece|swim trunks|swimwear)\b/;
-export const SLEEPWEAR = /\b(?:pajamas?|pyjamas?|nightgown|nightdress|sleepwear|bathrobe|bath towel)\b/;
+export const SLEEPWEAR = /\b(?:pajamas?|pyjamas?|nightgown|nightdress|sleepwear|bathrobe|bath towel|shower cap)\b/;
+export const HOSPITAL_WEAR = /\b(?:hospital gown|hospital pants|patient gown|patient uniform)\b/;
+export const APRON_WEAR = /\b(?:kitchen apron|apron)\b/;
 
 export function isSpecialSceneGarment(value: string): boolean {
   const key = words(value);
   return PURE_TOP_INNER(key) || PURE_BOTTOM_INNER(key) || SWIMWEAR.test(key) || SLEEPWEAR.test(key)
-    || /\b(?:beach shirt|lounge (?:tee|shirt|top|shorts|pants|wear)|loungewear|towel|lingerie|underwear|dobok|taekwondo|training uniform|apron)\b/.test(key)
+    || HOSPITAL_WEAR.test(key) || APRON_WEAR.test(key)
+    || /\b(?:beach shirt|lounge (?:tee|shirt|top|shorts|pants|wear)|loungewear|towel|lingerie|underwear|dobok|taekwondo|training uniform)\b/.test(key)
     || /\b(?:athletic (?:t ?shirt|tee|shorts|mini skirt|skirt|tank|top|leggings|tracksuit|track pants|wear)|sportswear|gym (?:wear|clothes|uniform)|maid (?:dress|outfit)|cosplay)\b/.test(key)
-    || /泳衣|泳装|比基尼|睡衣|睡裙|居家服|浴袍|浴巾|道服|练功服|围裙|运动服|运动装|球服|女仆装/.test(key);
+    || /泳衣|泳装|比基尼|睡衣|睡裙|居家服|浴袍|浴巾|道服|练功服|围裙|病号服|运动服|运动装|球服|女仆装/.test(key);
 }
 
 const DAILY_CORE = ['outer', 'dress', 'top', 'bottom'] as const;
@@ -523,18 +583,20 @@ export function groupShots({ events = [], shots = [] }: Stage1Output) {
   return groups;
 }
 
+type EventLookPatch = { patch: BodyPatchInput; preserveHairEyes?: boolean };
+
 type EventPlan = {
   event: Stage1EventInput;
   indices: number[];
   actors: Set<string>;
   worldId: string;
-  looks: Map<string, BodyPatchInput[]>;
+  looks: Map<string, EventLookPatch[]>;
 };
 
-function addLook(plan: EventPlan, id: string, patch: BodyPatchInput) {
+function addLook(plan: EventPlan, id: string, patch: BodyPatchInput, preserveHairEyes = false) {
   if (patch.timeline && patch.timeline !== plan.event.timeline) return;
   const patches = plan.looks.get(id) ?? [];
-  patches.push(patch);
+  patches.push({ patch, preserveHairEyes });
   plan.looks.set(id, patches);
 }
 
@@ -578,8 +640,14 @@ export class V3StoryStore {
     if (!validSnapshot(snap)) throw new TypeError('无效的 V3 状态快照');
     const store = V3StoryStore.restore(snap, floor).clone();
     // 兼容旧楼的未清洗数据，不改写原消息快照。
-    for (const body of store.bodies.values()) {
-      for (const key of LOOK) body[key] = cleanLook(body[key], key);
+    for (const [key, body] of store.bodies) {
+      for (const field of LOOK) body[field] = cleanLook(body[field], field);
+      const id = key.split('@')[0];
+      const person = store.identities.get(id);
+      if (person?.gender === 'boy') {
+        const look = [body.hair, body.body, body.extra].filter(Boolean).join(', ').toLowerCase();
+        if (FEMALE_LOOK_CUE.test(look) && !MALE_LOOK_CUE.test(look)) person.gender = 'girl';
+      }
     }
     for (const [key, outfit] of store.wardrobes) {
       const hadDetails = hasOutfitDetails(outfit);
@@ -657,8 +725,9 @@ export class V3StoryStore {
     const identities = new Map(this.identities);
     const reserved = new Set(identityUpdates.map(u => trim(u.id)));
     const remap = new Map<string, string>();
+    const promoted = new Set<string>();
     const updates = identityUpdates.map(update => ({
-      update, id: register(identities, update, reserved, identityUpdates, remap),
+      update, id: register(identities, update, reserved, identityUpdates, remap, promoted),
     }));
     const resolve = (ref: string) => remap.get(ref) ?? findIdentity(identities, ref)?.id ?? ref;
 
@@ -717,10 +786,11 @@ export class V3StoryStore {
         !update.eventId && !mentions.length && hasPresent && (timeline === 'present' || (!timeline && allPresent));
       if (persist) writeIdentity(this.identities, id, update);
       if (!update.body || (update.body.timeline && timeline !== update.body.timeline)) continue;
-      if (plan) addLook(plan, id, update.body);
+      const preserveHairEyes = promoted.has(id) && !update.eventId;
+      if (plan) addLook(plan, id, update.body, preserveHairEyes);
       else if (persist) {
         const key = id + '@' + updateWorld;
-        this.bodies.set(key, mergeBody(this.bodies.get(key), update.body));
+        this.bodies.set(key, mergeBody(this.bodies.get(key), update.body, preserveHairEyes));
       }
       if (persist) bodyUpdates.push({ id, worldId: plan?.worldId ?? updateWorld, pos: plan?.event.pos });
     }
@@ -745,7 +815,9 @@ export class V3StoryStore {
       for (const [ref, patch] of Object.entries(event.bodyPatch ?? {})) addLook(plan, resolve(ref), patch);
       for (const [id, patches] of looks) {
         const key = id + '@' + worldId;
-        for (const patch of patches) bodies.set(key, mergeBody(bodies.get(key) ?? this.bodies.get(key), patch));
+        for (const { patch, preserveHairEyes } of patches) {
+          bodies.set(key, mergeBody(bodies.get(key) ?? this.bodies.get(key), patch, preserveHairEyes));
+        }
       }
       for (const [ref, patch] of Object.entries(event.wardrobePatch ?? {})) {
         const key = resolve(ref) + '@' + worldId;

@@ -1,0 +1,373 @@
+#!/usr/bin/env node
+/**
+ * 柏宝绘 V2 统一口径百楼实测自动体检脚本
+ *
+ * 用法：
+ *   node scripts/audit-chat.mjs <chat.jsonl | raw_chat.json> [--from 1] [--to 999] [--json out.json]
+ *
+ * 支持直接读取：
+ * 1) SillyTavern 原生聊天文件（data/default-user/chats/<char>/<chat>.jsonl）
+ * 2) 从浏览器导出的 raw_chat.json（{ chatId, floors: [...] }）
+ *
+ * 输出：统一口径的跨版本量化指标、问题样本清单与可直接贴入 docs/VERSION_AUDIT_LOG.md 的趋势摘要。
+ */
+
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+function parseArgs(argv) {
+  const args = { file: '', from: 1, to: Number.MAX_SAFE_INTEGER, jsonOut: '' };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--from' && argv[i + 1]) args.from = Number(argv[++i]);
+    else if (a === '--to' && argv[i + 1]) args.to = Number(argv[++i]);
+    else if (a === '--json' && argv[i + 1]) args.jsonOut = argv[++i];
+    else if (!a.startsWith('-') && !args.file) args.file = a;
+  }
+  return args;
+}
+
+function parseTagInner(inner) {
+  const get = (tag) => {
+    const m = inner.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'i'));
+    return m ? m[1].trim() : '';
+  };
+  const nl = get('nl');
+  const neg = get('negative');
+  const size = get('size');
+  const charsRaw = get('characters');
+  let chars = [];
+  if (charsRaw) {
+    try {
+      const arr = JSON.parse(charsRaw);
+      if (Array.isArray(arr)) {
+        chars = arr.map(c => ({
+          name: String(c?.name ?? '').trim(),
+          tag: String(c?.tag ?? '').trim(),
+          nl: String(c?.nl ?? '').trim(),
+        }));
+      }
+    } catch {
+      // ignore non-JSON legacy format
+    }
+  }
+  const baseTag = inner
+    .replace(/<nl>[\s\S]*?<\/nl>/gi, '')
+    .replace(/<negative>[\s\S]*?<\/negative>/gi, '')
+    .replace(/<size>[\s\S]*?<\/size>/gi, '')
+    .replace(/<characters>[\s\S]*?<\/characters>/gi, '')
+    .trim();
+  return { baseTag, nl, neg, size, chars };
+}
+
+function getContextProse(mes, tagFull) {
+  const idx = mes.indexOf(tagFull);
+  if (idx < 0) return { before: '', after: '' };
+  const before = mes.slice(Math.max(0, idx - 650), idx).replace(/<bbi_image\b[\s\S]*?<\/bbi_image>/g, '').trim();
+  const after = mes.slice(idx + tagFull.length, idx + tagFull.length + 250).replace(/<bbi_image\b[\s\S]*?<\/bbi_image>/g, '').trim();
+  return { before: before.slice(-500), after: after.slice(0, 180) };
+}
+
+async function loadNormalizedChat(filePath) {
+  const content = await fs.readFile(filePath, 'utf8');
+  const trimmed = content.trim();
+  if (filePath.toLowerCase().endsWith('.jsonl') || (!trimmed.startsWith('{') || trimmed.split(/\r?\n/).length > 2 && !trimmed.includes('"floors"'))) {
+    const lines = trimmed.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    const entries = lines.map(l => JSON.parse(l));
+    // SillyTavern jsonl line 0 is chat metadata header (contains chat_metadata or user_name without mes)
+    const header = entries[0] && typeof entries[0].mes !== 'string' ? entries[0] : null;
+    const msgs = header ? entries.slice(1) : entries;
+    return {
+      chatId: header?.chat_metadata?.chat_id || path.basename(filePath, path.extname(filePath)),
+      floors: msgs.map((m, idx) => {
+        const mes = String(m?.mes ?? '');
+        const rawTags = [...mes.matchAll(/<bbi_image\b[^>]*>([\s\S]*?)<\/bbi_image>/g)].map((match, seq) => ({
+          seq,
+          full: match[0],
+          inner: match[1],
+        }));
+        return {
+          floor: idx,
+          is_user: Boolean(m?.is_user),
+          mesLen: mes.length,
+          mes,
+          tagCount: rawTags.length,
+          rawTags,
+          v3State: m?.extra?.bbi_v3_state ?? null,
+        };
+      }),
+    };
+  }
+  const parsed = JSON.parse(content);
+  return {
+    chatId: parsed.chatId || path.basename(filePath, path.extname(filePath)),
+    floors: (parsed.floors || []).map(f => ({
+      floor: f.floor,
+      is_user: Boolean(f.is_user),
+      mesLen: f.mesLen ?? String(f.mes ?? '').length,
+      mes: String(f.mes ?? ''),
+      tagCount: f.tagCount ?? (f.rawTags?.length ?? 0),
+      rawTags: f.rawTags ?? [],
+      v3State: f.bbiExtras?.bbi_v3_state ?? f.v3State ?? null,
+    })),
+  };
+}
+
+function detectIdentitySplits(identities) {
+  // Detect pairs where one identity's canonical appears in another identity's aliases (or shares >= 2 distinctive aliases)
+  const GENERIC_ALIASES = new Set(['她', '他', '我', '女孩', '女生', '男生', '男的', '女的', '同学', '女同学', '阿姨', '叔叔', '先生', '女士', '服务员', '店员', '老板', '大夫', '师傅', '老师', '妈妈', '爸爸']);
+  const splits = [];
+  for (let i = 0; i < identities.length; i++) {
+    for (let j = i + 1; j < identities.length; j++) {
+      const a = identities[i];
+      const b = identities[j];
+      if (a.gender !== b.gender) continue;
+      const aNames = new Set([a.canonical, ...(a.aliases || [])].filter(Boolean));
+      const bNames = new Set([b.canonical, ...(b.aliases || [])].filter(Boolean));
+      const directHit = bNames.has(a.canonical) || aNames.has(b.canonical);
+      const sharedSpecific = [...aNames].filter(x => bNames.has(x) && !GENERIC_ALIASES.has(x) && x.length >= 2);
+      if (directHit || sharedSpecific.length > 0) {
+        splits.push({
+          a: `${a.id} ${a.canonical}`,
+          b: `${b.id} ${b.canonical}`,
+          overlap: directHit ? [a.canonical, b.canonical].filter(x => aNames.has(x) && bNames.has(x)) : sharedSpecific,
+        });
+      }
+    }
+  }
+  return splits;
+}
+
+const args = parseArgs(process.argv.slice(2));
+if (!args.file) {
+  console.error('Usage: node scripts/audit-chat.mjs <chat.jsonl | raw_chat.json> [--from 1] [--to 999] [--json out.json]');
+  process.exit(1);
+}
+
+const chat = await loadNormalizedChat(args.file);
+const scopedFloors = chat.floors.filter(f => f.floor >= args.from && f.floor <= args.to && f.floor > 0 && !f.is_user);
+
+const metrics = {
+  chatId: chat.chatId,
+  range: `F${args.from}..F${Math.min(args.to, scopedFloors.at(-1)?.floor ?? args.to)}`,
+  storyFloors: scopedFloors.length,
+  taggedFloors: 0,
+  zeroTagFloors: [],
+  silentSoftRefusalSuspects: [],
+  totalFrames: 0,
+  povFrames: 0,
+  thirdPersonFrames: 0,
+  // Automated defect buckets
+  headcountMismatch: [],
+  povFullBody: [],
+  povBoyMissingHeadOut: [],
+  povBoyHasFaceOrHair: [],
+  pov3Plus: [],
+  povOnKissLickBackhug: [],
+  povMultiHandRisk: [],
+  closedEyesEyeColor: [],
+  closedEyesLooking: [],
+  shoesInUpperCloseup: [],
+  placeholderOutfit: [],
+  unpairedSourceTarget: [],
+  internalIdLeak: [],
+  forbiddenTokens: [],
+  extraPollutionMedicalOrJobOrBag: [],
+  clothedWithPrivateAnatomy: [],
+  upperBodyMissingBottomWithLowerExposure: [],
+  publicRoomNudeOrCum: [],
+  staleCumWithoutProse: [],
+  outerFilterLeak: [],
+  identitySplits: [],
+};
+
+const EXTRA_POLLUTION_RE = /\b(walking crutch|crutch|plaster cast|wheelchair|iv drip|hospital doctor|school backpack|kitchen apron)\b/i;
+const PRIVATE_ANATOMY_RE = /\b(pubic hair|pink nipples|nipples|areola|pussy|vulva|clitoris)\b/i;
+const LOWER_EXPOSURE_STATE_RE = /\b(no panties|pantyless|exposed pussy|bare legs|damp crotch|wet panties|erect|erection)\b/i;
+const FORBIDDEN_RE = /\b(bloodstain|chinese text|foreground blurred|pregnant)\b/i;
+
+let latestSnap = null;
+
+for (const f of scopedFloors) {
+  if (f.v3State?.snapshot) latestSnap = f.v3State.snapshot;
+  if (f.tagCount > 0) {
+    metrics.taggedFloors++;
+  } else {
+    metrics.zeroTagFloors.push(f.floor);
+    if (f.v3State && f.mesLen >= 1200) {
+      metrics.silentSoftRefusalSuspects.push({ floor: f.floor, len: f.mesLen });
+    }
+    continue;
+  }
+
+  for (let seq = 0; seq < f.rawTags.length; seq++) {
+    const t = f.rawTags[seq];
+    const parsed = parseTagInner(t.inner);
+    const prose = getContextProse(f.mes, t.full);
+    const id = `F${f.floor}_${seq}`;
+    const baseLower = parsed.baseTag.toLowerCase();
+    const allText = [parsed.baseTag, parsed.nl, ...parsed.chars.map(c => `${c.name}: ${c.tag} ${c.nl}`)].join(' | ');
+    const allLower = allText.toLowerCase();
+    const isPov = /\bpov\b/.test(baseLower);
+
+    metrics.totalFrames++;
+    if (isPov) metrics.povFrames++;
+    else metrics.thirdPersonFrames++;
+
+    // 1. Headcount
+    const gM = baseLower.match(/\b(\d+)girls?\b/);
+    const bM = baseLower.match(/\b(\d+)boys?\b/);
+    const baseCount = (gM ? Number(gM[1]) : 0) + (bM ? Number(bM[1]) : 0);
+    if (baseCount > 0 && parsed.chars.length > 0 && baseCount !== parsed.chars.length) {
+      metrics.headcountMismatch.push({ id, baseCount, charCount: parsed.chars.length, names: parsed.chars.map(c => c.name) });
+    }
+
+    // 2. POV guards
+    if (isPov) {
+      if (/\bfull body\b/.test(baseLower)) metrics.povFullBody.push(id);
+      if (parsed.chars.length >= 3) metrics.pov3Plus.push({ id, names: parsed.chars.map(c => c.name) });
+      for (const c of parsed.chars) {
+        if (!/^boy\b/i.test(c.tag)) continue;
+        if (!/head out of frame/i.test(c.tag)) metrics.povBoyMissingHeadOut.push({ id, name: c.name });
+        if (/\b(black hair|short hair|brown eyes|dark eyes|handsome)\b/i.test(c.tag)) metrics.povBoyHasFaceOrHair.push({ id, name: c.name });
+        if (/\bpov hands\b/i.test(c.tag) && /\bsource#massage\b/i.test(c.tag)) {
+          metrics.povMultiHandRisk.push({ id, tag: c.tag.slice(0, 120) });
+        }
+      }
+      if (/\b(french kiss|deep kiss|cunnilingus|breast sucking|sucking nipple|foot licking|hug from behind|piggyback)\b/i.test(allLower) &&
+          !/\b(fellatio|handjob|paizuri|titjob|footjob|sex|missionary|cowgirl)\b/i.test(allLower)) {
+        metrics.povOnKissLickBackhug.push(id);
+      }
+    }
+
+    // 3. Per-character guards
+    const isUpperCrop = /\b(close-up|upper body|portrait)\b/.test(baseLower) && !/\b(full body|foot focus|feet|lower body|cowboy shot)\b/.test(baseLower);
+    for (const c of parsed.chars) {
+      const ct = c.tag.toLowerCase();
+      // Distinguish exact closed eyes from half-closed eyes
+      const hasClosedEyes = /(?:^|,\s*)closed eyes(?=,|$)/.test(ct);
+      if (hasClosedEyes) {
+        if (/\b(brown eyes|dark eyes|blue eyes|green eyes|red eyes|amber eyes|black eyes)\b/.test(ct)) {
+          metrics.closedEyesEyeColor.push({ id, name: c.name });
+        }
+        if (/\b(looking at|looking up|looking down|looking back|looking sideways|eye contact)\b/.test(ct)) {
+          metrics.closedEyesLooking.push({ id, name: c.name });
+        }
+      }
+      if (isUpperCrop && /\b(sneakers|loafers|shoes|high heels|boots|sandals|socks|stockings|thighhighs)\b/.test(ct)) {
+        metrics.shoesInUpperCloseup.push({ id, name: c.name });
+      }
+      if (/\b(casual top|casual clothes|everyday clothes|modern outfit|casual outfit|modern casual)\b/.test(ct)) {
+        metrics.placeholderOutfit.push({ id, name: c.name });
+      }
+      const extraHit = ct.match(EXTRA_POLLUTION_RE);
+      if (extraHit) {
+        const hit = extraHit[1].toLowerCase();
+        const justified =
+          (hit.includes('crutch') && /拐杖|拄拐/.test(prose.before + prose.after)) ||
+          (hit.includes('cast') && /石膏|骨折/.test(prose.before + prose.after)) ||
+          (hit.includes('doctor') && /\b(hospital|clinic|ward|doctor office)\b/.test(baseLower)) ||
+          (hit.includes('backpack') && /书包|背包/.test(prose.before + prose.after)) ||
+          (hit.includes('apron') && /\b(kitchen|dining|cooking)\b/.test(baseLower));
+        if (!justified) {
+          metrics.extraPollutionMedicalOrJobOrBag.push({ id, name: c.name, hit });
+        }
+      }
+      const isClothedNonExposed = !/\b(nude|topless|bottomless|panties aside|lifted|exposed|sex|fellatio|cunnilingus|masturbation|lingerie|bra|bikini|swimsuit|undressing)\b/.test(baseLower + ' ' + ct);
+      if (isClothedNonExposed && PRIVATE_ANATOMY_RE.test(ct)) {
+        metrics.clothedWithPrivateAnatomy.push({ id, name: c.name, hit: ct.match(PRIVATE_ANATOMY_RE)?.[0] });
+      }
+      if (isUpperCrop && !/\b(nude|bottomless|pants|skirt|shorts|jeans|trousers|dress)\b/.test(ct) && LOWER_EXPOSURE_STATE_RE.test(ct)) {
+        metrics.upperBodyMissingBottomWithLowerExposure.push({ id, name: c.name, hit: ct.match(LOWER_EXPOSURE_STATE_RE)?.[0] });
+      }
+    }
+
+    // 4. Pairing / leaks / forbidden / public exposure / outer-filter leaks
+    const sources = [...allText.matchAll(/\bsource#([a-z0-9_ -]+)/gi)].map(m => m[1].trim().toLowerCase());
+    const targets = [...allText.matchAll(/\btarget#([a-z0-9_ -]+)/gi)].map(m => m[1].trim().toLowerCase());
+    if (sources.length !== targets.length) {
+      metrics.unpairedSourceTarget.push({ id, sources, targets });
+    }
+    const idLeaks = [...allText.matchAll(/\b(C0\d|C[1-3]\d|W[1-9]|S[1-9]|E[1-9])\b/g)].map(m => m[1]);
+    if (idLeaks.length) metrics.internalIdLeak.push({ id, leaks: idLeaks });
+    if (FORBIDDEN_RE.test(allLower)) metrics.forbiddenTokens.push({ id, hit: allLower.match(FORBIDDEN_RE)?.[0] });
+
+    const girlNude = parsed.chars.some(c => /^girl\b/i.test(c.tag) && /\b(nude|completely nude|naked)\b/i.test(c.tag));
+    const hasCum = /\b(cum|cum on|cum in|facial|bukkake)\b/i.test(allLower);
+    const proseIntimate = /裸体|脱光|全裸|脱掉|扒光|内裤|乳头|酥胸|嫩乳|私处|阴户|穴|口交|性交|做爱|射精|精液|高潮|淫水|操|肏/.test(prose.before + prose.after);
+    const publicVenue = /\b(classroom|hallway|corridor|street|outdoors|park|campus|restaurant|cafe|mall|office|tennis court|gym|school|sidewalk|lobby)\b/.test(baseLower);
+    if (publicVenue && (girlNude || hasCum) && !proseIntimate) metrics.publicRoomNudeOrCum.push(id);
+    if (hasCum && !/精液|射|白浊|精斑|吞|咽|流出来|沾|液体|粘液/.test(prose.before + prose.after)) metrics.staleCumWithoutProse.push(id);
+
+    if (
+      (/教室|上课|课桌|黑板|讲台/.test(prose.before) && /\b(study room|large study|private study)\b/.test(allLower) && !/\bclassroom\b/.test(allLower)) ||
+      (/pleated skirt outfit/i.test(allLower))
+    ) {
+      metrics.outerFilterLeak.push(id);
+    }
+  }
+}
+
+if (latestSnap?.identities) {
+  const flatIds = latestSnap.identities.map(([, info]) => info);
+  metrics.identitySplits = detectIdentitySplits(flatIds);
+}
+
+const passRate = metrics.storyFloors ? ((metrics.taggedFloors / metrics.storyFloors) * 100).toFixed(1) + '%' : '0%';
+const povPct = metrics.totalFrames ? ((metrics.povFrames / metrics.totalFrames) * 100).toFixed(1) + '%' : '0%';
+
+const summary = {
+  chatId: metrics.chatId,
+  range: metrics.range,
+  storyFloors: metrics.storyFloors,
+  taggedFloors: metrics.taggedFloors,
+  passRate,
+  zeroTagFloorsCount: metrics.zeroTagFloors.length,
+  zeroTagFloors: metrics.zeroTagFloors.slice(0, 20),
+  silentSoftRefusalSuspects: metrics.silentSoftRefusalSuspects,
+  totalFrames: metrics.totalFrames,
+  povFrames: metrics.povFrames,
+  povPct,
+  counts: {
+    headcountMismatch: metrics.headcountMismatch.length,
+    povFullBody: metrics.povFullBody.length,
+    povBoyMissingHeadOut: metrics.povBoyMissingHeadOut.length,
+    povBoyHasFaceOrHair: metrics.povBoyHasFaceOrHair.length,
+    pov3Plus: metrics.pov3Plus.length,
+    povOnKissLickBackhug: metrics.povOnKissLickBackhug.length,
+    povMultiHandRisk: metrics.povMultiHandRisk.length,
+    closedEyesEyeColor: metrics.closedEyesEyeColor.length,
+    closedEyesLooking: metrics.closedEyesLooking.length,
+    shoesInUpperCloseup: metrics.shoesInUpperCloseup.length,
+    placeholderOutfit: metrics.placeholderOutfit.length,
+    unpairedSourceTarget: metrics.unpairedSourceTarget.length,
+    internalIdLeak: metrics.internalIdLeak.length,
+    forbiddenTokens: metrics.forbiddenTokens.length,
+    extraPollutionMedicalOrJobOrBag: metrics.extraPollutionMedicalOrJobOrBag.length,
+    clothedWithPrivateAnatomy: metrics.clothedWithPrivateAnatomy.length,
+    upperBodyMissingBottomWithLowerExposure: metrics.upperBodyMissingBottomWithLowerExposure.length,
+    publicRoomNudeOrCum: metrics.publicRoomNudeOrCum.length,
+    staleCumWithoutProse: metrics.staleCumWithoutProse.length,
+    outerFilterLeak: metrics.outerFilterLeak.length,
+    identitySplits: metrics.identitySplits.length,
+  },
+  identitySplits: metrics.identitySplits,
+  samples: {
+    extraPollutionMedicalOrJobOrBag: metrics.extraPollutionMedicalOrJobOrBag.slice(0, 6),
+    clothedWithPrivateAnatomy: metrics.clothedWithPrivateAnatomy.slice(0, 6),
+    upperBodyMissingBottomWithLowerExposure: metrics.upperBodyMissingBottomWithLowerExposure.slice(0, 6),
+    povMultiHandRisk: metrics.povMultiHandRisk.slice(0, 6),
+    unpairedSourceTarget: metrics.unpairedSourceTarget.slice(0, 6),
+    headcountMismatch: metrics.headcountMismatch.slice(0, 6),
+  },
+};
+
+console.log(JSON.stringify(summary, null, 2));
+console.log('\n=== Markdown 趋势表行（可直接复制到 docs/VERSION_AUDIT_LOG.md）===');
+console.log(
+  `| **vX.Y.Z** | ${metrics.range}<br>${metrics.storyFloors}楼 / ${metrics.totalFrames}帧 | ${passRate} (${metrics.taggedFloors}/${metrics.storyFloors})<br>静默0图:${metrics.silentSoftRefusalSuspects.length} | ${povPct} (${metrics.povFrames}/${metrics.totalFrames}) | 公共误露:${summary.counts.publicRoomNudeOrCum} / 残cum:${summary.counts.staleCumWithoutProse} | 穿衣私密:${summary.counts.clothedWithPrivateAnatomy} / 裁下装露:${summary.counts.upperBodyMissingBottomWithLowerExposure} | extra污染:${summary.counts.extraPollutionMedicalOrJobOrBag} | 身份分裂:${summary.counts.identitySplits} | 闭眼冲突:${summary.counts.closedEyesEyeColor + summary.counts.closedEyesLooking} | 占位:${summary.counts.placeholderOutfit} / 鞋袜:${summary.counts.shoesInUpperCloseup} / 禁词:${summary.counts.forbiddenTokens} |`,
+);
+
+if (args.jsonOut) {
+  await fs.writeFile(args.jsonOut, JSON.stringify({ summary, metrics }, null, 2), 'utf8');
+}

@@ -1,5 +1,11 @@
 import type { ChatMsg } from '@/api/client';
-import { createContentFilterError, detectContentFilter, detectSafetyRefusal, detectSoftRefusalPrefix } from '@/api/outerFilter';
+import {
+  createContentFilterError,
+  detectContentFilter,
+  detectSafetyRefusal,
+  detectSoftRefusalPrefix,
+  isSuspectedSilentZeroRefusal,
+} from '@/api/outerFilter';
 import type { TargetSegment } from '@/autoTag/clean';
 import { scanDirectorExemplars } from '@/autoTag/directorExemplarLibrary';
 import { lintAndFixFrame, type CharChange, type ImageInsertion, type ImagePlan } from '@/autoTag/protocol';
@@ -109,7 +115,7 @@ function patches<T>(value: unknown, normalize: (input: Row) => T): Record<string
 export function parseStage1Output(raw: string): Stage1Output {
   const plan = parseStage1Object(extractJsonObject(raw));
   if (!plan.shots?.length && detectSoftRefusalPrefix(raw)) {
-    throw createContentFilterError('模型软拒答（跳过分镜）', raw);
+    throw createContentFilterError('模型软拒答（跳过分镜）', raw, 'SAFETY_REFUSAL');
   }
   return plan;
 }
@@ -178,7 +184,7 @@ function recoverSingleCall(raw: string): Row {
     const blocked = detectContentFilter(raw);
     if (blocked) throw createContentFilterError(`上游内容审核拦截 (${blocked})`, raw);
     if (detectSafetyRefusal(raw)) {
-      throw createContentFilterError('模型安全拒答（未输出分镜 JSON）', raw);
+      throw createContentFilterError('模型安全拒答（未输出分镜 JSON）', raw, 'SAFETY_REFUSAL');
     }
     const snippet = raw.replace(/\s+/g, ' ').trim().slice(0, 60);
     throw new Error(snippet ? `模型未返回有效 JSON（${snippet}）` : '模型未返回有效 JSON');
@@ -202,7 +208,7 @@ export function parseSingleCallOutput(raw: string): SingleCallOutput {
   catch { data = recoverSingleCall(raw); }
   const plan = parseStage1Object(data);
   if (!plan.shots?.length && detectSoftRefusalPrefix(raw)) {
-    throw createContentFilterError('模型软拒答（跳过分镜）', raw);
+    throw createContentFilterError('模型软拒答（跳过分镜）', raw, 'SAFETY_REFUSAL');
   }
   const visual = rows(data.visual === undefined ? [] : data.visual, 'visual').map((row): SingleVisualShot => {
     const shotId = text(row.shotId);
@@ -341,13 +347,36 @@ function applyPlan(
   return { result, shots, resolveRef: delta.resolveRef };
 }
 
+function withSilentZeroGuard<T extends Stage1Output>(
+  parse: (raw: string) => T,
+  storyLength: number,
+  maxShots: number,
+): (raw: string) => T {
+  let rejectedOnce = false;
+  return (raw: string) => {
+    const parsed = parse(raw);
+    const presentEventsCount = (parsed.events ?? []).filter(e => (e.timeline ?? 'present') === 'present').length;
+    if (!rejectedOnce && isSuspectedSilentZeroRefusal({
+      storyLength,
+      maxShots,
+      eventsCount: presentEventsCount,
+      shotsCount: (parsed.shots ?? []).length,
+    })) {
+      rejectedOnce = true;
+      throw createContentFilterError('模型静默跳过分镜（疑似软拒答）', raw, 'SILENT_ZERO');
+    }
+    return parsed;
+  };
+}
+
 export async function runV3SingleCallPipeline(params: V3FloorPipelineParams) {
   const { segments, nlOn, lockedSize } = params;
   const { segmented, prompt } = prepareFloor(params);
   const targetStoryText = segments.map(s => s.text).join('\n');
   const exemplars = scanDirectorExemplars({ targetStoryText, nlOn, lockedSize, maxExemplars: 3 });
   const messages = buildSingleCallMessages({ ...prompt, directorExemplarsText: exemplars.text, nlOn, lockedSize });
-  const output = await requestOnce(params, messages, 'V3单次分工', parseSingleCallOutput);
+  const parse = withSilentZeroGuard(parseSingleCallOutput, targetStoryText.length, params.maxShots);
+  const output = await requestOnce(params, messages, 'V3单次分工', parse);
   const { result, shots, resolveRef } = applyPlan(params, output, segmented);
   result.stats.exemplarIds = exemplars.matchedIds;
   const visualByShotId = new Map<string, SingleVisualShot>();
@@ -363,9 +392,11 @@ export async function runV3SingleCallPipeline(params: V3FloorPipelineParams) {
 }
 
 export async function runV3FloorPipeline(params: V3FloorPipelineParams) {
-  const { usePreset, jailbreakPrompt, nlOn, lockedSize, signal, allowMissingRetry = false } = params;
+  const { segments, usePreset, jailbreakPrompt, nlOn, lockedSize, signal, allowMissingRetry = false } = params;
   const { segmented, prompt } = prepareFloor(params);
-  const stage1 = await requestOnce(params, buildStage1Messages(prompt), '场记分镜', parseStage1Output);
+  const floorStoryLength = segments.map(s => s.text).join('\n').length;
+  const parseStage1 = withSilentZeroGuard(parseStage1Output, floorStoryLength, params.maxShots);
+  const stage1 = await requestOnce(params, buildStage1Messages(prompt), '场记分镜', parseStage1);
   const { result, shots } = applyPlan(params, stage1, segmented);
   const { stats, plan } = result;
   if (!shots.length) return result;

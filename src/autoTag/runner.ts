@@ -34,6 +34,7 @@ import { requestCompletion, requestViaMainApi, requestViaPreset } from '@/api/cl
 import {
   getRememberedOuterFilterTier,
   isContentFilterError,
+  isSilentZeroFilterError,
   rememberOuterFilterTier,
   sanitizeMessagesForOuterFilter,
   type OuterFilterTier,
@@ -551,10 +552,25 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
     const filterScopeKey = `${chatId}|${channel ? `${channel.url}|${channel.model}` : tagGenMode}`;
     const callLlm: V3FloorPipelineParams['callLlm'] = async (input, source, validate) => {
       let tier: OuterFilterTier = getRememberedOuterFilterTier(filterScopeKey);
+      let silentZeroRetried = false;
+      let baseInput = input;
+      const appendSilentZeroHint = (messages: typeof input) => {
+        const hint = '\n\n【提示】本楼包含明确的在场人物互动事件，请按协议输出完整 shots 与 visual，切勿静默返回空 shots。';
+        let lastUserIdx = -1;
+        for (let i = messages.length - 1; i >= 0; i--) {
+          if (messages[i].role === 'user') { lastUserIdx = i; break; }
+        }
+        if (lastUserIdx < 0) return [...messages];
+        return messages.map((msg, i) => (i === lastUserIdx ? { ...msg, content: msg.content + hint } : { ...msg }));
+      };
       for (;;) {
         budget.planning++;
-        const effectiveInput = tier > 0 ? sanitizeMessagesForOuterFilter(input, tier) : input;
-        const effectiveSource = tier > 0 ? `${source} · 防外审T${tier}` : source;
+        const effectiveInput = tier > 0 ? sanitizeMessagesForOuterFilter(baseInput, tier) : baseInput;
+        const suffix = [
+          tier > 0 ? `防外审T${tier}` : '',
+          silentZeroRetried ? '静默零帧补投' : '',
+        ].filter(Boolean).join(' · ');
+        const effectiveSource = suffix ? `${source} · ${suffix}` : source;
         const options = { signal: controller.signal, source: effectiveSource, onHistoryId, validate };
         try {
           const reply = usePreset
@@ -567,7 +583,16 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           if (tier > 0) rememberOuterFilterTier(filterScopeKey, tier);
           return reply;
         } catch (err) {
-          if (isContentFilterError(err) && tier < 2 && !controller.signal.aborted && current()) {
+          if (isSilentZeroFilterError(err) && !silentZeroRetried && !controller.signal.aborted && current()) {
+            // 长文本+实景事件但模型静默返回空 shots：最多自动补投 1 次并升级一档脱敏，
+            // 第 2 次若仍为空由 pipeline 放行，绝不死循环。
+            budget.planning = Math.max(0, budget.planning - 1);
+            silentZeroRetried = true;
+            tier = Math.min(2, tier + 1) as OuterFilterTier;
+            baseInput = appendSilentZeroHint(input);
+            continue;
+          }
+          if (isContentFilterError(err) && !isSilentZeroFilterError(err) && tier < 2 && !controller.signal.aborted && current()) {
             // 外审拦截/安全拒答未进入有效产出：回退一次计数并自动升级防外审自然脱敏补投，
             // 成功后记住当前聊天的生效档位，后续楼层直接一次过不再白撞。
             budget.planning = Math.max(0, budget.planning - 1);

@@ -6,9 +6,9 @@ import type { Orientation } from '@/backends/size';
 import { FORBIDDEN_SUBTAG } from '@/st/imageTagRegex';
 import { resolveAnchor } from './segmenter';
 import {
-  cleanBodyFragments, everydayClothes, hasEyewear, isAbsentEyewear, isAbsentItem, isGenericGarment, isPureInnerwear, isPureLegwear,
-  isKinshipClonePhrase, isVisualFragment, mergeWardrobe, OUTER_GARMENT,
-  SLEEPWEAR, SLOTS, splitVisualTags as split, stableStateTags, SWIMWEAR, visualFragments,
+  APRON_WEAR, cleanBodyFragments, everydayClothes, hasEyewear, HOSPITAL_WEAR, isAbsentEyewear, isAbsentItem, isGenericGarment,
+  isNonPermanentExtra, isPrivateAnatomy, isPureInnerwear, isPureLegwear, isKinshipClonePhrase, isVisualFragment, mergeWardrobe,
+  OUTER_GARMENT, SLEEPWEAR, SLOTS, splitVisualTags as split, stableStateTags, SWIMWEAR, visualFragments,
 } from './storyStore';
 import type {
   ShotCharacterSnapshot, ShotSnapshot, SingleVisualActor, SingleVisualShot, V3SegmentedStory, WardrobeRecord,
@@ -59,7 +59,14 @@ const ASLEEP = /\b(?:unconscious|sleeping|asleep|passed out|fainted)\b/;
 const AWAKE = /\b(?:sitting|standing|walking|running|jogging|talking|speaking|glaring|glare|guarded|smiling|smile|smirk|frowning|frown|angry|wide eyes|looking (?:at|to|up|down|back|left|right|forward|past)|holding|clutching|waving|pointing|reaching|pushing|pulling)\b/;
 const HALF_UNDRESSED = /\bhalf[- ]undressed\b/;
 const UNDRESSING = /\b(?:undressing|half[- ]undressed|unbuttoning|unzipping|taking off|slipping off|pulling off|removing (?:[\w-]+ ){0,2}(?:jacket|shirt|coat|dress|top|pants))\b/;
-const STALE_EXPOSURE_STATE = /\b(?:lowered (?:trousers|pants)|(?:pants|trousers) down|pulled down (?:pants|trousers|skirt|shorts)|exposed (?:penis|pussy|breasts?|crotch|genitals?)|erection|unzipped (?:pants|trousers|jeans|shorts|slacks|fly)|open fly|semen[- ]?stained|cum[- ]?stained|cum on|torn crotch)\b/;
+const STALE_EXPOSURE_STATE = /\b(?:lowered (?:trousers|pants)|(?:pants|trousers) down|pulled down (?:pants|trousers|skirt|shorts)|exposed (?:penis|pussy|breasts?|crotch|genitals?)|erection|erect|unzipped (?:pants|trousers|jeans|shorts|slacks|fly)|open fly|semen[- ]?stained|cum[- ]?stained|cum on|torn crotch)\b/;
+const LOWER_EXPOSURE_IN_UPPER = /\b(?:no panties|pantyless|commando|without panties|bare legs?|bare thighs?|exposed (?:pussy|penis|crotch|genitals?)|damp crotch|wet crotch|wet panties|erect|erection|hard[- ]?on|open fly|unzipped)\b/;
+const LOWER_FOCUS_CUE = /\b(?:pussy focus|crotch focus|pov crotch|fellatio|cunnilingus|handjob|paizuri|masturbation|sex|vaginal|anal|cowgirl|missionary|doggystyle)\b/;
+const PRIVATE_ANATOMY_ALLOW_CUE = /\b(?:nude|naked|topless|bottomless|panties aside|skirt lift(?:ed)?|lifted skirt|shirt lift(?:ed)?|exposed (?:breasts?|chest|pussy|vulva|penis|crotch|genitals?)|unbuttoned|open shirt|open blouse|sex|vaginal|anal|fellatio|cunnilingus|handjob|paizuri|masturbation|undressing|pussy focus|crotch focus)\b/;
+const APRON_VENUE = /\b(?:kitchen|cooking|baking|dining|cafe|bakery|stove|restaurant)\b/;
+const HOSPITAL_VENUE = /\b(?:hospital|clinic|ward|sickbed|infirmary|patient)\b/;
+const DRESSING_MIRROR_TAG = /^(?:tall |full[- ]length |standing )?dressing mirror$|^full[- ]length mirror$/;
+const MIRROR_VIEW_CUE = /\b(?:reflection|looking in mirror|mirror selfie|through mirror|mirror view|in mirror)\b/;
 const RESTRAINT_STATE = /\b(?:bound wrists|bound ankles|bound with rope|tied back[- ]to[- ]back|tied up|handcuffed|wrists? tied|arms? tied)\b/;
 const RESTRAINT_CUE = /\b(?:bound|tied|ropes?|handcuff(?:s|ed|ing)?)\b/;
 const FREE_ARM_ACTION = /\b(?:hugging|embracing|shoving|pushing|punching|slapping|kicking|waving|pointing|holding hands|clutching (?:[\w-]+ ){0,2}(?:chest|fabric|shirt|arm|shoulder)|arms wrapped around|both arms wrapped|reaching (?:out|forward|up)|dangling|running|walking|standing up|opening door|driving)\b/;
@@ -200,9 +207,10 @@ function isUnderwearOnlyWardrobe({ outer, dress, top, bottom, innerwear }: Wardr
 }
 
 function isMisplacedSpecialWear({ outer, dress, top, bottom }: WardrobeRecord, frameText: string, checkSleepwear: boolean) {
-  // 居家公共区域允许穿睡衣。训练服在学校、道场和户外仍然适用。
+  // 居家公共区域允许穿睡衣。训练服在学校、道场和户外仍然适用。病号服在非医院场景恢复常服。
   const clothes = [outer, dress, top, bottom].map(tokenKey).join(', ');
   return (SWIMWEAR.test(clothes) && !/\b(?:water|locker[ -]room)\b/.test(frameText))
+    || (HOSPITAL_WEAR.test(clothes) && !HOSPITAL_VENUE.test(frameText))
     || (checkSleepwear && SLEEPWEAR.test(clothes) && !/\b(?:dorm|dormitory|home)\b/.test(frameText));
 }
 
@@ -280,18 +288,24 @@ function visibleInnerwear(tags: string[], { outer, dress, top, bottom }: Wardrob
   return tags.filter(tag => !(hideBottom && isPureInnerwear(tag, 'bottom')) && !(hideTop && isPureInnerwear(tag, 'top')));
 }
 
-function outfitTags(person: FramePerson, motion: string[], state: string[], framing: string, footFocus: boolean) {
+function outfitTags(
+  person: FramePerson, motion: string[], state: string[], framing: string, footFocus: boolean, frameText = '', setting = '',
+) {
   const { wardrobe } = person;
-  const cropFeet = (CLOSE.test(framing) || framing === 'upper body') && !footFocus;
+  const cropBottom = CLOSE.test(framing) || framing === 'upper body';
+  const cropFeet = cropBottom && !footFocus;
   // 缺档表示未知。主衣槽全空时，鞋袜和配饰仍按同一套景别规则投影。
   const cues = [...motion, ...state].map(tokenKey);
   const bare = cues.find(isBare);
   const isUndressed = !!bare || (wardrobe && emptyCore(wardrobe));
   const lowerBare = !isUndressed && cues.some(key => LOWER_BARE.test(key));
+  const hasLowerFocus = LOWER_FOCUS_CUE.test(frameText) || cues.some(key => LOWER_FOCUS_CUE.test(key));
+  const venueSetting = setting.replace(/\b(?:kitchen |cooking )?apron\b/g, '');
+  const keepApron = !setting || APRON_VENUE.test(venueSetting);
   const tags: string[] = [];
   if (isUndressed) {
     tags.push(bare?.startsWith('topless') ? 'topless' : 'nude');
-    if (CLOSE.test(framing) || framing === 'upper body') tags.push('bare shoulders');
+    if (cropBottom) tags.push('bare shoulders');
   }
   if (wardrobe) {
     // 旧快照的 state 可能含有已被持久化过滤器剔除的脱衣动作，仍可用作本帧的可见性依据。
@@ -304,6 +318,9 @@ function outfitTags(person: FramePerson, motion: string[], state: string[], fram
       if (framing === 'upper body' && ['bottom', 'legwear', 'footwear'].includes(slot)) continue;
       if (/^(?:cowboy|(?:wide )?medium) shot$/.test(framing) && slot === 'footwear' && !footFocus) continue;
       let items = garmentTags(wardrobe[slot], person.restored);
+      if (!keepApron && items.length) {
+        items = items.filter(tag => !APRON_WEAR.test(tokenKey(tag)));
+      }
       if (slot === 'innerwear' && items.length) items = visibleInnerwear(items, wardrobe, visibility);
       if (bareLegs && (slot === 'bottom' || slot === 'legwear')) {
         items = items.filter(tag => !HOSIERY.test(tokenKey(tag)) || !isPureLegwear(tag));
@@ -311,7 +328,16 @@ function outfitTags(person: FramePerson, motion: string[], state: string[], fram
       tags.push(...items);
     }
   }
-  return [...tags, ...state.filter(tag => !isBare(tokenKey(tag)) && !(cropFeet && FOOT_STATE.test(tokenKey(tag))))];
+  const stripLowerExposureInUpper = cropBottom && !isUndressed && !lowerBare && !hasLowerFocus;
+  return [
+    ...tags,
+    ...state.filter(tag => {
+      const key = tokenKey(tag);
+      return !isBare(key)
+        && !(cropFeet && FOOT_STATE.test(key))
+        && !(stripLowerExposureInUpper && LOWER_EXPOSURE_IN_UPPER.test(key));
+    }),
+  ];
 }
 
 const OBSERVER_ARM = /\b(?:pov hands?|pov arms?|hands?|arms?|forearms?|wrists?|fingers?|holding|grabbing|gripping|touching|reaching|stroking|patting|caressing|hugging|embracing|pulling|pushing|pinching|lifting|carrying|wiping|adjusting|offering|handing|passing|pressing|resting|bracing)\b/;
@@ -377,7 +403,10 @@ function characterLead({ gender, body }: FramePerson) {
   return withoutMiddleAge !== look ? 'mature male' : 'boy';
 }
 
-function characterTags(person: FramePerson, motion: string[], framing: string, footFocus: boolean, eyewearOff: boolean) {
+function characterTags(
+  person: FramePerson, motion: string[], framing: string, footFocus: boolean, eyewearOff: boolean,
+  frameText = '', setting = '', dropAmbiguousMirror = false,
+) {
   const { body, wardrobe } = person;
   // 衣物由投影统一决定，模型复述的画外槽位不能经 motion 绕过景别或裸身状态。
   const garments = new Set(wardrobe ? SLOTS.flatMap(slot => split(wardrobe[slot])).map(tokenKey) : []);
@@ -396,16 +425,43 @@ function characterTags(person: FramePerson, motion: string[], framing: string, f
   const fixedColor = hair.some(tag => hairColor(tokenKey(tag)));
   const closed = changes.some(bothEyesCovered)
     || actions.some(key => /(?<!\b(?:half|partially|semi)[ -])\b(?:closed eyes|eyes closed|eyes shut|shut eyes)\b/.test(key));
-  const dynamic = motion.filter(tag => {
+  const outfit = outfitTags(person, motion, state, framing, footFocus, frameText, setting);
+  const isNudeFrame = outfit.some(tag => isBare(tokenKey(tag)));
+  const allowPrivateAnatomy = isNudeFrame || !!lowerBare
+    || PRIVATE_ANATOMY_ALLOW_CUE.test(frameText)
+    || changes.some(tag => PRIVATE_ANATOMY_ALLOW_CUE.test(tokenKey(tag)));
+  const venueSetting = setting.replace(/\b(?:kitchen |cooking )?apron\b/g, '');
+  const keepApron = !setting || APRON_VENUE.test(venueSetting);
+  const dynamic = motion.flatMap(tag => {
     const key = tokenKey(tag);
-    return !garments.has(key) && !isBare(key) && !(fixedColor && hairColor(key));
+    if (garments.has(key) || isBare(key) || (fixedColor && hairColor(key))) return [];
+    // 非厨房场景剥离残留围裙词，防止从上楼串进浴室/病房。
+    if (!keepApron && APRON_WEAR.test(key)) return [];
+    // 多人非镜面视角同时剥离残余的“望向镜子”动作，避免诱发镜中第三人分身。
+    if (dropAmbiguousMirror) {
+      if (/^looking (?:at|in|into|toward) (?:the )?mirror$/.test(key)) return [];
+      if (/\btoward (?:the )?mirror\b/.test(key)) {
+        const cleaned = tag.replace(/\s+toward\s+(?:the\s+)?mirror\b/i, '').trim();
+        return cleaned ? [cleaned] : [];
+      }
+    }
+    // 裸身帧剥离误混入的穿衣/辅具词（含短语内 clothed chest），防止同帧穿衣角色把裸身角色染穿衣。
+    if (isNudeFrame) {
+      if (key === 'clothed' || isNonPermanentExtra(tag)) return [];
+      if (/\bclothed\b/i.test(tag)) {
+        const cleaned = tag.replace(/\bclothed\s+/gi, '').replace(/\s+\bclothed\b/gi, '').trim();
+        return cleaned ? [cleaned] : [];
+      }
+    }
+    return [tag];
   });
   const projected = [
     ...(lead === 'other' ? [] : [lead]), ...hair, ...(!closed && body ? split(body.eyes) : []),
     ...cleanBodyFragments(body?.body), ...cleanBodyFragments(body?.extra),
-    ...outfitTags(person, motion, state, framing, footFocus), ...dynamic,
+    ...outfit, ...dynamic,
   ];
   return joinTags(projected.filter(tag => !(eyewearOff && hasEyewear(tag))
+    && (allowPrivateAnatomy || !isPrivateAnatomy(tag))
     && (!lowerBare || tag === lowerBare || !LOWER_BARE.test(tokenKey(tag)))));
 }
 
@@ -454,9 +510,12 @@ export function composeFrameFromSnapshot(
   const girls = cast.filter(c => c.person.gender === 'girl').length;
   const boys = cast.filter(c => c.person.gender === 'boy').length;
   const observers = cast.filter(c => c.observer);
+  const rawSettingText = [...prefix, ...scene, visual.nl ?? '', ...cast.flatMap(c => [...c.visible, c.nl])].map(tokenKey).join(', ');
+  const dropAmbiguousMirror = cast.length >= 2 && !MIRROR_VIEW_CUE.test(rawSettingText);
   const baseScene = [...prefix, ...scene].filter(tag => {
     if (isAbsentEyewear(tag)) return false;
     const key = tokenKey(tag);
+    if (dropAmbiguousMirror && DRESSING_MIRROR_TAG.test(key)) return false;
     if (camera !== 'pov' && POV.test(key)) return false;
     if ((girls > 0 || boys > 0 || hadObserver) && (GENERIC_COUNT.test(key) || GENDERED_COUNT.test(key))) return false;
     if (key === 'solo' && cast.length !== 1) return false;
@@ -483,7 +542,7 @@ export function composeFrameFromSnapshot(
     const tag = observer
       ? joinTags([characterLead(projected), 'head out of frame', ...visible.filter(tag => !single || tokenKey(tag) !== 'pov hands'),
         ...observerCoverageTags(projected, visible, observer.nl)])
-      : characterTags(projected, visible, framing, footFocus, eyewearOff);
+      : characterTags(projected, visible, framing, footFocus, eyewearOff, frameText, setting, dropAmbiguousMirror);
     return { name: person.canonical, nl: nlOn ? nl : '', tag };
   });
   if (camera !== 'pov' && chars.length >= 2) {

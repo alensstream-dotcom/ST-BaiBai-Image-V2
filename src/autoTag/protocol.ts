@@ -432,6 +432,72 @@ function prunePovShoulderPairs(chars: { tags: string[] }[]) {
   }
 }
 
+// POV 按摩场景：观察者已有 pov hands / 具体双手按压动作时，再叠 source#massage / target#massage
+// 会诱发 NAI 在画框上方额外补出一双按摩师手臂（四只男手，如 F95_5）。移除宽泛关系词，保留具体手位。
+function prunePovMassagePairs(chars: { tags: string[] }[]) {
+  const key = (tag: string) => tokenKey(tag).replace('’', "'");
+  const massageAction = /^(?:source|target)#(?:[\w-]+ )?massage$/;
+  const hasExplicitPovMassageHands = chars.some(ch => {
+    const keys = ch.tags.map(key);
+    if (!keys.includes('head out of frame')) return false;
+    const hasMassageSource = keys.some(k => /^source#(?:[\w-]+ )?massage$/.test(k));
+    const hasHandsDetail = keys.some(k =>
+      k === 'pov hands'
+      || /\b(?:both hands|hands (?:gently )?(?:pressing|kneading|massaging|rubbing|on))\b/.test(k),
+    );
+    return hasMassageSource && hasHandsDetail;
+  });
+  if (!hasExplicitPovMassageHands) return;
+  for (const ch of chars) {
+    ch.tags = ch.tags.filter(tag => !massageAction.test(key(tag)));
+  }
+}
+
+// 清理畸形整句型/自反型 source#/target#/mutual# 伪标签、solo 单人帧残余前缀，以及多人帧中零 source 的孤立 target#。
+function pruneUnpairedOrMalformedActions(baseTags: string[], chars: { tags: string[] }[]) {
+  const key = (tag: string) => tokenKey(tag).replace('’', "'");
+  const isSoloSingle = chars.length === 1 && baseTags.some(t => tokenKey(t) === 'solo');
+  const soloSelfAction = /^(?:female[_ ])?masturbation$|^self[_ ]/i;
+  // 1. 超过 5 词的整句描述、自反单人自慰词、或 solo 单人帧：剥除伪造的 source#/target#/mutual# 前缀
+  for (const ch of chars) {
+    ch.tags = ch.tags.map(tag => {
+      const m = tag.match(/^(source|target|mutual)#(.+)$/i);
+      if (!m) return tag;
+      const body = m[2].trim().replace(/_/g, ' ');
+      const wordCount = body.split(/\s+/).filter(Boolean).length;
+      if (wordCount > 5 || soloSelfAction.test(body) || isSoloSingle) return body;
+      return tag;
+    });
+  }
+  if (chars.length < 2) return;
+  const stemOf = (tag: string) => {
+    const ck = contactKey(tag);
+    if (ck) return ck.replace(/^(?:source|target)#/, '');
+    return key(tag).replace(/^(?:source|target)#/, '').trim();
+  };
+  const sources = new Set<string>();
+  const targets = new Set<string>();
+  for (const ch of chars) {
+    for (const tag of ch.tags) {
+      const k = key(tag);
+      if (k.startsWith('source#')) sources.add(stemOf(tag));
+      else if (k.startsWith('target#')) targets.add(stemOf(tag));
+    }
+  }
+  // 多人帧中仅清理「全帧无任何对应 source#」的孤立 target#（保留 hug 家族，避免破坏多人不串删拥抱约定）
+  const orphanTargets = new Set<string>();
+  for (const act of targets) {
+    if (!sources.has(act) && !/^hug(?: from behind)?$/.test(act)) orphanTargets.add(act);
+  }
+  if (!orphanTargets.size) return;
+  for (const ch of chars) {
+    ch.tags = ch.tags.filter(tag => {
+      const k = key(tag);
+      return !(k.startsWith('target#') && orphanTargets.has(stemOf(tag)));
+    });
+  }
+}
+
 export function isSingleHand(tags: string[], nl = '') {
   const text = [...tags, nl].map(tokenKey).join(', ');
   return /\b(?:(?:single|one) (?:male )?hand|(?:right|left) hand|single arm)\b/.test(text)
@@ -862,7 +928,11 @@ export function lintAndFixFrame(
   }
   // 配对完成后再去重，否则另一方的孤立标签会把已删动作补回来。
   pruneRedundantActions(chars);
-  if (stillPov) prunePovShoulderPairs(chars);
+  if (stillPov) {
+    prunePovShoulderPairs(chars);
+    prunePovMassagePairs(chars);
+  }
+  pruneUnpairedOrMalformedActions(baseTags, chars);
   baseTags = pruneRepeatedProps(baseTags, chars);
 
   // 7. 高危几何兜底(基于 159 张 NAI V4.5 社区高赞作品 + 实图验证):

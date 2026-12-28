@@ -1,0 +1,495 @@
+import { describe, expect, it, vi } from 'vitest';
+import { isSilentZeroFilterError, isSuspectedSilentZeroRefusal } from '@/api/outerFilter';
+import { lintAndFixFrame } from '@/autoTag/protocol';
+import { composeFrameFromSnapshot } from './composer';
+import { runV3SingleCallPipeline, type V3FloorPipelineParams } from './pipeline';
+import { buildV3SegmentedStory } from './segmenter';
+import { V3StoryStore } from './storyStore';
+import type { ShotSnapshot, SingleVisualShot } from './types';
+
+/**
+ * 历史真坑回归博物馆（永久保留，只增不减）。
+ * 所有样本均为脱敏后的最小结构化复现，确保跨版本重构与外部代码评审均安全可读。
+ */
+
+const baseSegmented = buildV3SegmentedStory([{ id: 'P1', text: '大厅里灯光柔和，众人正在交谈。', sourceLine: 0 }]);
+
+function composeOne(
+  store: V3StoryStore,
+  floor: number,
+  stage1: Parameters<V3StoryStore['applyStage1Delta']>[1],
+  visual: Omit<SingleVisualShot, 'shotId'> & { shotId?: string },
+) {
+  const delta = store.applyStage1Delta(floor, stage1);
+  const shot = delta.shotSnapshots[0];
+  expect(shot).toBeDefined();
+  return {
+    delta,
+    shot,
+    frame: composeFrameFromSnapshot(
+      shot,
+      { shotId: shot.shotId, ...visual },
+      { nlOn: false, lockedSize: null, resolveRef: delta.resolveRef, segmented: baseSegmented },
+    ),
+  };
+}
+
+describe('历史真坑回归博物馆', () => {
+  it('[v3.2.0-R01] 脱空主衣但保留袜饰时仍注入 nude，不会误补常服', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [{ id: 'C01', canonical: '苏晴', gender: 'girl' }],
+      events: [{ id: 'e1', wardrobePatch: { C01: { top: 'white blouse', bottom: 'blue skirt', legwear: 'white socks' } } }],
+    });
+    const { frame } = composeOne(
+      store,
+      2,
+      {
+        events: [{ id: 'e2', wardrobePatch: { C01: { mode: 'replace_all', legwear: 'white socks' } } }],
+        shots: [{ id: 's1', eventId: 'e2', visible: ['C01'], pos: 'P1.1', shotSize: 'full body' }],
+      },
+      { scene: ['indoors', 'bedroom'], actors: [{ ref: 'C01', motion: ['sitting on bed'] }], nl: '', negative: [] },
+    );
+    expect(frame.characters[0].tag).toContain('nude');
+    expect(frame.characters[0].tag).toContain('white socks');
+    expect(frame.characters[0].tag).not.toContain('white blouse');
+  });
+
+  it('[v3.2.0-R02] 双胞胎隔离：共享同一称谓别名绝不合并两个实名角色', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [
+        { id: 'C01', canonical: '苏晴', aliases: ['双胞胎姐姐', '苏家女儿'], gender: 'girl', body: { hair: 'long black hair', source: 'explicit' } },
+        { id: 'C02', canonical: '苏柔', aliases: ['双胞胎妹妹', '苏家女儿'], gender: 'girl', body: { hair: 'short brown hair', source: 'explicit' } },
+      ],
+      events: [{ id: 'e1', actors: ['C01', 'C02'] }],
+    });
+    expect(store.identities.size).toBe(2);
+    expect(store.identities.get('C01')?.canonical).toBe('苏晴');
+    expect(store.identities.get('C02')?.canonical).toBe('苏柔');
+  });
+
+  it('[v3.2.0-R03] 临时痕迹不写入 body.extra，且跨两楼后自动过期', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [{
+        id: 'C01',
+        canonical: '苏晴',
+        gender: 'girl',
+        body: { hair: 'black hair', extra: 'mud stains on cheek, red bite marks, silver earrings', source: 'explicit' },
+      }],
+      events: [{ id: 'e1', wardrobePatch: { C01: { top: 'white shirt', state: ['mud on sleeve'] } } }],
+    });
+    const extra = store.bodies.get('C01@W1')?.extra ?? '';
+    expect(extra).toContain('silver earrings');
+    expect(extra).not.toMatch(/mud|bite mark/i);
+
+    const delta4 = store.applyStage1Delta(4, {
+      events: [{ id: 'e4', actors: ['C01'] }],
+      shots: [{ id: 's4', eventId: 'e4', visible: ['C01'], pos: 'P1.1', shotSize: 'upper body' }],
+    });
+    expect(delta4.shotSnapshots[0].characters[0].wardrobe?.state).toEqual([]);
+  });
+
+  it('[v3.2.0-R04] 公共场合自动恢复日常常服，剥离过时暴露态与非视觉状态词', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [{ id: 'C01', canonical: '林岳', gender: 'boy' }],
+      events: [{ id: 'e1', wardrobePatch: { C01: { top: 'gray sweater', bottom: 'black jeans' } } }],
+    });
+    store.applyStage1Delta(2, {
+      events: [{ id: 'e2', wardrobePatch: { C01: { mode: 'undress_all' } } }],
+    });
+    const { frame } = composeOne(
+      store,
+      3,
+      {
+        events: [{ id: 'e3', actors: ['C01'] }],
+        shots: [{ id: 's3', eventId: 'e3', visible: ['C01'], pos: 'P1.1', shotSize: 'full body' }],
+      },
+      { scene: ['indoors', 'library'], actors: [{ ref: 'C01', motion: ['standing'] }], nl: '', negative: [] },
+    );
+    expect(frame.characters[0].tag).toContain('gray sweater');
+    expect(frame.characters[0].tag).toContain('black jeans');
+    expect(frame.characters[0].tag).not.toContain('nude');
+  });
+
+  it('[v3.2.2-R01] body.extra 永久档案净化：剥离医疗辅具/职业头衔/随身背包，保留真配饰（含旧档迁移）', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [
+        {
+          id: 'C01',
+          canonical: '林岳',
+          gender: 'boy',
+          body: {
+            hair: 'short black hair',
+            extra: 'using a walking crutch, left arm in plaster cast, thin-framed glasses',
+            source: 'explicit',
+          },
+        },
+        {
+          id: 'C02',
+          canonical: '陈医生',
+          gender: 'girl',
+          body: {
+            hair: 'black hair in low bun',
+            extra: 'hospital doctor, pearl earrings, stethoscope around neck',
+            source: 'explicit',
+          },
+        },
+        {
+          id: 'C03',
+          canonical: '林晓',
+          gender: 'girl',
+          body: {
+            hair: 'black twintails',
+            extra: 'cute hair clip, carrying school backpack',
+            source: 'explicit',
+          },
+        },
+      ],
+      events: [{ id: 'e1', actors: ['C01', 'C02', 'C03'] }],
+    });
+    expect(store.bodies.get('C01@W1')?.extra).toBe('thin-framed glasses');
+    expect(store.bodies.get('C02@W1')?.extra).toBe('pearl earrings');
+    expect(store.bodies.get('C03@W1')?.extra).toBe('cute hair clip');
+
+    // 验证历史旧快照经 fromSnapshot 载入时同样自动净化
+    const dirtySnapshot = store.toSnapshot();
+    const c1Body = dirtySnapshot.bodies.find(([k]) => k === 'C01@W1')?.[1];
+    const c2Body = dirtySnapshot.bodies.find(([k]) => k === 'C02@W1')?.[1];
+    if (c1Body) c1Body.extra = 'using a walking crutch, thin-framed glasses';
+    if (c2Body) c2Body.extra = 'hospital doctor, pearl earrings';
+    const migrated = V3StoryStore.fromSnapshot(dirtySnapshot, 50);
+    expect(migrated.bodies.get('C01@W1')?.extra).toBe('thin-framed glasses');
+    expect(migrated.bodies.get('C02@W1')?.extra).toBe('pearl earrings');
+  });
+
+  it('[v3.2.2-R02] 私密解剖词不得写入固定档案且在穿衣未暴露帧自动剥离，裸身帧不受影响', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [{
+        id: 'C01',
+        canonical: '林晓',
+        gender: 'girl',
+        body: {
+          hair: 'black hair',
+          body: 'slender, fair skin, pink nipples, sparse pubic hair',
+          extra: 'hair clip, pubic hair',
+          source: 'explicit',
+        },
+      }],
+      events: [{ id: 'e1', wardrobePatch: { C01: { top: 'white blouse', bottom: 'denim shorts' } } }],
+    });
+    expect(store.bodies.get('C01@W1')?.body).toBe('slender, fair skin');
+    expect(store.bodies.get('C01@W1')?.extra).toBe('hair clip');
+
+    // 即使旧帧快照残存私密词，穿衣未暴露场景（如精品店）也必须剥离
+    const clothedSnapshot: ShotSnapshot = {
+      shotId: 's_boutique',
+      eventId: 'e1',
+      worldId: 'W1',
+      worldEra: 'modern',
+      location: 'boutique',
+      lighting: 'bright indoor lighting',
+      pos: 'P1.1',
+      timeline: 'present',
+      camera: 'third_person',
+      shotSize: 'medium shot',
+      size: 'portrait',
+      action: '站在店里试穿衣服',
+      evidence: '',
+      characters: [{
+        id: 'C01',
+        canonical: '林晓',
+        gender: 'girl',
+        body: { hair: 'black hair', eyes: 'brown eyes', body: 'slender, pink nipples, sparse pubic hair', extra: 'hair clip', source: 'explicit' },
+        wardrobe: { outer: '', dress: '', top: 'white blouse', bottom: 'denim shorts', innerwear: '', legwear: '', footwear: '', accessory: '', state: [], updatedAt: 1 },
+      }],
+    };
+    const clothedFrame = composeFrameFromSnapshot(
+      clothedSnapshot,
+      { shotId: 's_boutique', scene: ['indoors', 'boutique'], actors: [{ ref: 'C01', motion: ['standing', 'smiling', 'sparse pubic hair'] }], nl: '', negative: [] },
+      { nlOn: false, lockedSize: null, resolveRef: r => r, segmented: baseSegmented },
+    );
+    expect(clothedFrame.characters[0].tag).not.toMatch(/nipple|pubic hair/i);
+
+    // 真实裸身帧仍允许保留合理解剖词
+    const nudeSnapshot: ShotSnapshot = {
+      ...clothedSnapshot,
+      shotId: 's_bath',
+      characters: [{
+        ...clothedSnapshot.characters[0],
+        wardrobe: { outer: '', dress: '', top: '', bottom: '', innerwear: '', legwear: '', footwear: '', accessory: '', state: [], updatedAt: 2 },
+      }],
+    };
+    const nudeFrame = composeFrameFromSnapshot(
+      nudeSnapshot,
+      { shotId: 's_bath', scene: ['indoors', 'bathroom'], actors: [{ ref: 'C01', motion: ['standing', 'pink nipples'] }], nl: '', negative: [] },
+      { nlOn: false, lockedSize: null, resolveRef: r => r, segmented: baseSegmented },
+    );
+    expect(nudeFrame.characters[0].tag).toContain('nude');
+    expect(nudeFrame.characters[0].tag).toContain('pink nipples');
+  });
+
+  it('[v3.2.2-R03] upper body 裁剪下装时剥离 wardrobe.state 中的下体暴露词，避免半身图画成无裤', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [{ id: 'C01', canonical: '林晓', gender: 'girl' }],
+      events: [{
+        id: 'e1',
+        wardrobePatch: {
+          C01: { top: 'light blue shirt', bottom: 'white pleated skirt', state: ['no panties', 'damp crotch', 'hair down'] },
+        },
+      }],
+    });
+    const { frame } = composeOne(
+      store,
+      2,
+      {
+        events: [{ id: 'e2', actors: ['C01'] }],
+        shots: [{ id: 's2', eventId: 'e2', visible: ['C01'], pos: 'P1.1', shotSize: 'upper body' }],
+      },
+      { scene: ['indoors', 'entryway'], actors: [{ ref: 'C01', motion: ['standing', 'looking at viewer'] }], nl: '', negative: [] },
+    );
+    expect(frame.characters[0].tag).toContain('light blue shirt');
+    expect(frame.characters[0].tag).not.toMatch(/no panties|damp crotch/i);
+    expect(frame.characters[0].tag).toContain('hair down');
+  });
+
+  it('[v3.2.2-R04] 占位名原地升级为实名并保留原有发色瞳色，女相外貌自动纠偏误标 boy', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [
+        {
+          id: 'C02',
+          canonical: '马尾女学生',
+          aliases: ['女生'],
+          gender: 'girl',
+          body: { hair: 'black twintails', eyes: 'dark brown eyes', source: 'explicit' },
+        },
+        {
+          id: 'C03',
+          canonical: '前准岳母',
+          gender: 'girl',
+          body: { hair: 'jet black hair in low bun', eyes: 'dark brown eyes', source: 'explicit' },
+        },
+        {
+          id: 'C21',
+          canonical: '小晴',
+          gender: 'boy',
+          body: { hair: 'shoulder-length brown hair', body: 'slender young woman, soft breasts', source: 'explicit' },
+        },
+      ],
+      events: [{ id: 'e1', actors: ['C02', 'C03', 'C21'] }],
+    });
+    // 后续楼层揭示真名（且给出新发色，要求原地合并并保留旧发色瞳色不换头）
+    store.applyStage1Delta(15, {
+      identityUpdates: [
+        {
+          id: 'C10',
+          canonical: '林晓',
+          aliases: ['马尾女学生'],
+          gender: 'girl',
+          body: { hair: 'short blonde hair', eyes: 'blue eyes', body: 'slender', source: 'explicit' },
+        },
+        {
+          id: 'C11',
+          canonical: '陈艳萍',
+          aliases: ['前准岳母'],
+          gender: 'girl',
+          body: { hair: 'chestnut wavy hair', source: 'explicit' },
+        },
+      ],
+      events: [{ id: 'e15', actors: ['C10', 'C11'] }],
+    });
+    expect(store.identities.size).toBe(3);
+    expect(store.identities.get('C02')?.canonical).toBe('林晓');
+    expect(store.identities.get('C02')?.aliases).toContain('马尾女学生');
+    expect(store.bodies.get('C02@W1')?.hair).toBe('black twintails');
+    expect(store.bodies.get('C02@W1')?.eyes).toBe('dark brown eyes');
+    expect(store.identities.get('C03')?.canonical).toBe('陈艳萍');
+    expect(store.bodies.get('C03@W1')?.hair).toBe('jet black hair in low bun');
+    expect(store.identities.get('C21')?.gender).toBe('girl');
+
+    // 验证旧档快照里已被误存为 boy 的女相角色，经 fromSnapshot 载入时自动纠偏回 girl
+    const dirtySnap = store.toSnapshot();
+    const c21 = dirtySnap.identities.find(([k]) => k === 'C21')?.[1];
+    if (c21) c21.gender = 'boy';
+    expect(V3StoryStore.fromSnapshot(dirtySnap, 121).identities.get('C21')?.gender).toBe('girl');
+  });
+
+  it('[v3.2.2-R05] 长楼含实景事件静默返回空 shots 时首轮触发 SILENT_ZERO，补投仍空则和平放行不死循环', async () => {
+    expect(isSuspectedSilentZeroRefusal({ storyLength: 1600, maxShots: 4, eventsCount: 2, shotsCount: 0 })).toBe(true);
+    expect(isSuspectedSilentZeroRefusal({ storyLength: 300, maxShots: 4, eventsCount: 2, shotsCount: 0 })).toBe(false);
+    expect(isSuspectedSilentZeroRefusal({ storyLength: 1600, maxShots: 0, eventsCount: 2, shotsCount: 0 })).toBe(false);
+    expect(isSuspectedSilentZeroRefusal({ storyLength: 1600, maxShots: 4, eventsCount: 0, shotsCount: 0 })).toBe(false);
+
+    const longText = '两人并肩走在走廊里低声交谈。'.repeat(120);
+    const emptyReply = JSON.stringify({
+      world: { id: 'W1' },
+      events: [{ id: 'e1', timeline: 'present', actors: ['C01'] }],
+      shots: [],
+      visual: [],
+    });
+    let attempts = 0;
+    const callLlm = vi.fn<V3FloorPipelineParams['callLlm']>(async (_msgs, _label, validate) => {
+      for (;;) {
+        attempts++;
+        try {
+          validate(emptyReply);
+          return emptyReply;
+        } catch (err) {
+          if (isSilentZeroFilterError(err) && attempts === 1) continue;
+          throw err;
+        }
+      }
+    });
+    const res = await runV3SingleCallPipeline({
+      floor: 72,
+      swipe: 0,
+      segments: [{ id: 'P1', text: longText, sourceLine: 0 }],
+      storeBefore: new V3StoryStore(),
+      minShots: 1,
+      maxShots: 5,
+      usePreset: false,
+      nlOn: false,
+      lockedSize: null,
+      callLlm,
+    });
+    expect(attempts).toBe(2);
+    expect(res.plan.images).toEqual([]);
+  });
+
+  it('[v3.2.2-R06] POV 按摩存在 pov hands 细节时自动剥离 source#massage/target#massage，防止长出四只男手', () => {
+    const fixed = lintAndFixFrame(
+      '1girl, 1boy, pov, upper body, indoors, living room',
+      '',
+      [
+        { name: '林岳', tag: 'boy, head out of frame, pov hands, both hands pressing shoulders, source#massage', nl: '' },
+        { name: '陈艳萍', tag: 'girl, sitting on sofa, eyes half closed, target#massage', nl: '' },
+      ],
+      'portrait',
+    );
+    expect(fixed.characters[0].tag).not.toContain('source#massage');
+    expect(fixed.characters[1].tag).not.toContain('target#massage');
+    expect(fixed.characters[0].tag).toContain('both hands pressing shoulders');
+  });
+
+  it('[v3.2.2-R07] 非厨房剥离围裙、非医院还原常服、裸身角色剥离误混穿衣与辅具词', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [
+        { id: 'C01', canonical: '林岳', gender: 'boy' },
+        { id: 'C02', canonical: '陈艳萍', gender: 'girl' },
+      ],
+      events: [{
+        id: 'e1',
+        wardrobePatch: {
+          C01: { top: 'black t-shirt', bottom: 'dark jeans' },
+          C02: { outer: 'kitchen apron', top: 'white blouse', bottom: 'black skirt' },
+        },
+      }],
+    });
+    // 场景 1：医院浴室——女方不应残留 kitchen apron，裸身男方不应残留 clothed/crutch
+    const bath = composeOne(
+      store,
+      2,
+      {
+        events: [{ id: 'e2', wardrobePatch: { C01: { mode: 'undress_all' } } }],
+        shots: [{ id: 's2', eventId: 'e2', visible: ['C01', 'C02'], pos: 'P1.1', shotSize: 'medium shot' }],
+      },
+      {
+        scene: ['indoors', 'hospital bathroom', 'shower stall', 'steam'],
+        actors: [
+          { ref: 'C01', motion: ['standing', 'clothed', 'using a walking crutch', 'hand pressed against clothed chest'] },
+          { ref: 'C02', motion: ['standing', 'wearing kitchen apron', 'holding towel'] },
+        ],
+        nl: '',
+        negative: [],
+      },
+    );
+    expect(bath.frame.characters[0].tag).toContain('nude');
+    expect(bath.frame.characters[0].tag).not.toMatch(/clothed|crutch/i);
+    expect(bath.frame.characters[0].tag).toContain('hand pressed against chest');
+    expect(bath.frame.characters[1].tag).not.toMatch(/apron/i);
+
+    // 场景 2：病房换病号服后离开医院进入街景，自动恢复常服
+    store.applyStage1Delta(3, {
+      events: [{ id: 'e3', wardrobePatch: { C01: { mode: 'replace_all', top: 'blue hospital gown', bottom: 'hospital pants' } } }],
+    });
+    const street = composeOne(
+      store,
+      4,
+      {
+        events: [{ id: 'e4', actors: ['C01'] }],
+        shots: [{ id: 's4', eventId: 'e4', visible: ['C01'], pos: 'P1.1', shotSize: 'full body' }],
+      },
+      { scene: ['outdoors', 'city street', 'day'], actors: [{ ref: 'C01', motion: ['walking'] }], nl: '', negative: [] },
+    );
+    expect(street.frame.characters[0].tag).toContain('black t-shirt');
+    expect(street.frame.characters[0].tag).not.toMatch(/hospital gown|hospital pants/i);
+  });
+
+  it('[v3.2.2-R08] 多人非镜面剥离穿衣镜，单人 solo 剥离互动前缀，超长伪标签与孤立 target# 自动清理', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [
+        { id: 'C01', canonical: '林岳', gender: 'boy' },
+        { id: 'C02', canonical: '林晓', gender: 'girl' },
+      ],
+      events: [{ id: 'e1', wardrobePatch: { C01: { top: 'white shirt' }, C02: { dress: 'red dress' } } }],
+    });
+    const mirrorShot = composeOne(
+      store,
+      2,
+      {
+        events: [{ id: 'e2', actors: ['C01', 'C02'] }],
+        shots: [{ id: 's2', eventId: 'e2', visible: ['C01', 'C02'], pos: 'P1.1', shotSize: 'medium shot' }],
+      },
+      {
+        scene: ['indoors', 'fitting room', 'tall dressing mirror'],
+        actors: [
+          { ref: 'C01', motion: ['standing'] },
+          { ref: 'C02', motion: ['standing', 'facing three-quarter toward mirror', 'looking at mirror', 'smiling'] },
+        ],
+        nl: '',
+        negative: [],
+      },
+    );
+    expect(mirrorShot.frame.tag).not.toMatch(/tall dressing mirror/i);
+    expect(mirrorShot.frame.characters[1].tag).not.toMatch(/mirror/i);
+
+    const soloFixed = lintAndFixFrame(
+      '1girl, solo, upper body, indoors',
+      '',
+      [{ name: '陈艳萍', tag: 'girl, sitting, source#feeding, source#holding a porcelain spoon gently toward the camera', nl: '' }],
+      'portrait',
+    );
+    expect(soloFixed.characters[0].tag).not.toMatch(/source#/);
+    expect(soloFixed.characters[0].tag).toContain('feeding');
+
+    const trioFixed = lintAndFixFrame(
+      '2girls, 1boy, medium shot, indoors',
+      '',
+      [
+        { name: '甲', tag: 'boy, sitting', nl: '' },
+        { name: '乙', tag: 'girl, smiling, target#chest tap', nl: '' },
+        { name: '丙', tag: 'girl, standing at doorway', nl: '' },
+      ],
+      'portrait',
+    );
+    expect(trioFixed.characters[1].tag).not.toContain('target#chest tap');
+  });
+});

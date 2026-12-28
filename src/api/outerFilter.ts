@@ -225,19 +225,50 @@ export function clearOuterFilterMemory(): void {
   }
 }
 
+export type ContentFilterSubKind = 'OUTER_FILTER' | 'SAFETY_REFUSAL' | 'SILENT_ZERO';
+
 export interface ContentFilterTaggedError extends Error {
   readonly code: 'CONTENT_FILTER';
+  readonly subKind?: ContentFilterSubKind;
   readonly rawResponse?: string;
 }
 
-export function createContentFilterError(message: string, rawResponse?: string): ContentFilterTaggedError {
-  const err = new Error(message) as ContentFilterTaggedError & { code: 'CONTENT_FILTER'; rawResponse?: string };
+export function createContentFilterError(
+  message: string,
+  rawResponse?: string,
+  subKind: ContentFilterSubKind = 'OUTER_FILTER',
+): ContentFilterTaggedError {
+  const err = new Error(message) as ContentFilterTaggedError & {
+    code: 'CONTENT_FILTER';
+    subKind: ContentFilterSubKind;
+    rawResponse?: string;
+  };
   err.name = 'ApiError';
   err.code = 'CONTENT_FILTER';
+  err.subKind = subKind;
   if (rawResponse !== undefined) err.rawResponse = rawResponse;
   return err;
 }
 
 export function isContentFilterError(error: unknown): boolean {
   return error instanceof Error && (error as { code?: unknown }).code === 'CONTENT_FILTER';
+}
+
+export function isSilentZeroFilterError(error: unknown): boolean {
+  return isContentFilterError(error) && (error as { subKind?: unknown }).subKind === 'SILENT_ZERO';
+}
+
+/**
+ * 识别「不写拒绝前言，但对较长且有明确现场事件的正文直接静默返回空 shots: []」的软拒答。
+ */
+export function isSuspectedSilentZeroRefusal(params: {
+  storyLength: number;
+  maxShots: number;
+  eventsCount: number;
+  shotsCount: number;
+}): boolean {
+  return params.maxShots > 0
+    && params.shotsCount === 0
+    && params.storyLength >= 1200
+    && params.eventsCount > 0;
 }
