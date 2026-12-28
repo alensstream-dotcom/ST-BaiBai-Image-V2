@@ -1,0 +1,504 @@
+import { strToU8, zipSync } from 'fflate';
+
+import {
+  latestEntry,
+  latestStaleEntry,
+  promptHash,
+  readStore,
+  type BbiImageEntry,
+} from '@/floor/storage';
+import type { GenerationMeta } from '@/generationMeta';
+import { isAiStoryMessage, type STContext, type STMessage } from '@/st/context';
+import {
+  parseImageTagContent,
+  parseImageTags,
+  stripImageTags,
+  type ImageTagContent,
+} from '@/st/imageTagRegex';
+import type { HistoryRecord, ImageRecord, LlmRecord } from '@/state/history';
+import {
+  activeComfyPreset,
+  activeNaiPlan,
+  activeOrientationLock,
+  getTagGenChannel,
+  settings,
+} from '@/state/settings';
+import { findV3StateBeforeFloor, readV3FloorState } from '@/v3/storyStore';
+import type { V3FloorStateExtra } from '@/v3/types';
+import { PLUGIN_VERSION } from '@/version';
+
+export const EXPORT_SCHEMA_VERSION = 1;
+
+export interface ExportRuntimeSnapshot {
+  pluginVersion: string;
+  backend: string;
+  imageModel: string;
+  orientationLock: string;
+  pipelineVersion: string;
+  v3CallMode: string;
+  minImages: number;
+  maxImages: number;
+  tagGenChannelName: string;
+  tagGenModel: string;
+}
+
+export interface ExportableFloorOption {
+  floor: number;
+  tagCount: number;
+  imageCount: number;
+  historyCount: number;
+  preview: string;
+}
+
+export interface ExportSlotImage {
+  path: string;
+  stale: boolean;
+  seed: number | null;
+  status: BbiImageEntry['status'];
+  createdAt: number;
+  meta?: GenerationMeta;
+  /** ZIP 导出时回填包内相对路径（如 images/F87_0.png）。 */
+  zipFile?: string;
+}
+
+export interface ExportSlotItem {
+  seq: number;
+  hash: string;
+  rawTag: string;
+  parsed: ImageTagContent;
+  proseContext: {
+    before: string;
+    after: string;
+  };
+  image: ExportSlotImage | null;
+}
+
+export interface FloorDiagnosticReport {
+  schemaVersion: typeof EXPORT_SCHEMA_VERSION;
+  kind: 'floor_diagnostic';
+  meta: {
+    exportedAt: string;
+    pluginVersion: string;
+    chatId: string;
+    characterName: string;
+    floor: number;
+    swipeId: number;
+    totalFloors: number;
+    userNote: string;
+    runtime: ExportRuntimeSnapshot;
+  };
+  story: {
+    cleanText: string;
+    rawText: string;
+    prevFloorTail: string;
+  };
+  slots: ExportSlotItem[];
+  v3State: {
+    before: V3FloorStateExtra | null;
+    after: V3FloorStateExtra | null;
+  };
+  historyRecords: {
+    llm: LlmRecord[];
+    image: ImageRecord[];
+  };
+  imageFetchErrors?: Array<{ seq: number; path: string; error: string }>;
+}
+
+export interface HistoryBatchReport {
+  schemaVersion: typeof EXPORT_SCHEMA_VERSION;
+  kind: 'history_batch' | 'single_record';
+  meta: {
+    exportedAt: string;
+    pluginVersion: string;
+    chatId: string;
+    characterName: string;
+    filter: string;
+    count: number;
+    runtime: ExportRuntimeSnapshot;
+  };
+  records: HistoryRecord[];
+}
+
+/** 从任意请求历史条目提取对应的楼层号（无楼层关联返回 null）。 */
+export function extractFloorFromRecord(record: HistoryRecord): number | null {
+  if (record.kind === 'image') {
+    return Number.isInteger(record.floor) && record.floor >= 0 ? record.floor : null;
+  }
+  const m = record.source.match(/第\s*(\d+)\s*楼/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
+/** 采集脱敏运行环境快照（严格不包含任何 API Key、Token 或自定义地址）。 */
+export function collectRuntimeSnapshot(): ExportRuntimeSnapshot {
+  const backend = settings.defaultBackend;
+  const imageModel = backend === 'nai'
+    ? activeNaiPlan().model
+    : backend === 'comfyui'
+      ? activeComfyPreset().name
+      : backend;
+  const tagCh = getTagGenChannel();
+  return {
+    pluginVersion: PLUGIN_VERSION,
+    backend,
+    imageModel,
+    orientationLock: activeOrientationLock(),
+    pipelineVersion: settings.autoTag.pipelineVersion ?? 'v3',
+    v3CallMode: settings.autoTag.v3CallMode ?? 'single',
+    minImages: settings.autoTag.minImages,
+    maxImages: settings.autoTag.maxImages,
+    tagGenChannelName: tagCh ? tagCh.name : '跟随主 API',
+    tagGenModel: tagCh ? tagCh.model : '',
+  };
+}
+
+function safeFileSegment(text: string, fallback: string): string {
+  const cleaned = text
+    .trim()
+    .replace(/[<>:"/\\|?*\u0000-\u001f\s]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 32);
+  return cleaned || fallback;
+}
+
+function timestampStamp(date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`;
+}
+
+export function buildExportFileName(
+  kind: 'floor_zip' | 'floor_json' | 'history_json' | 'record_json',
+  opts: { floor?: number; recordId?: number; characterName?: string; now?: Date } = {},
+): string {
+  const stamp = timestampStamp(opts.now);
+  const charPart = opts.characterName ? `${safeFileSegment(opts.characterName, 'chat')}-` : '';
+  if (kind === 'floor_zip') return `bbi-${charPart}F${opts.floor ?? 0}-${stamp}.zip`;
+  if (kind === 'floor_json') return `bbi-${charPart}F${opts.floor ?? 0}-${stamp}.json`;
+  if (kind === 'record_json') return `bbi-record-${opts.recordId ?? 0}-${stamp}.json`;
+  return `bbi-${charPart}history-${stamp}.json`;
+}
+
+function countFloorImages(message: STMessage): number {
+  const store = readStore(message);
+  if (!store) return 0;
+  const swipeId = message.swipe_id ?? 0;
+  const tags = parseImageTags(message.mes ?? '');
+  let count = 0;
+  for (let seq = 0; seq < tags.length; seq++) {
+    const hash = promptHash(tags[seq]);
+    const entry = latestEntry(store, swipeId, hash, seq) ?? latestStaleEntry(store, swipeId, hash, seq);
+    if (entry?.path) count++;
+  }
+  return count;
+}
+
+/** 列出当前聊天中可导出的楼层（倒序，最新楼在前），即使刷新清空内存历史也依然可选。 */
+export function listExportableFloors(
+  ctx: STContext | null,
+  historyRecords: readonly HistoryRecord[],
+): ExportableFloorOption[] {
+  const historyByFloor = new Map<number, number>();
+  for (const r of historyRecords) {
+    const f = extractFloorFromRecord(r);
+    if (f !== null) historyByFloor.set(f, (historyByFloor.get(f) ?? 0) + 1);
+  }
+
+  const chat = ctx?.chat ?? [];
+  const floors = new Set<number>(historyByFloor.keys());
+  for (let i = 0; i < chat.length; i++) {
+    const m = chat[i];
+    if (!isAiStoryMessage(m)) continue;
+    const tags = parseImageTags(m.mes);
+    if (tags.length > 0 || readV3FloorState(m) || i === chat.length - 1) {
+      floors.add(i);
+    }
+  }
+
+  const result: ExportableFloorOption[] = [];
+  for (const floor of [...floors].sort((a, b) => b - a)) {
+    const msg = chat[floor];
+    const mes = msg?.mes ?? '';
+    const tagCount = msg ? parseImageTags(mes).length : 0;
+    const imageCount = msg ? countFloorImages(msg) : 0;
+    const clean = stripImageTags(mes).replace(/\s+/g, ' ').trim();
+    result.push({
+      floor,
+      tagCount,
+      imageCount,
+      historyCount: historyByFloor.get(floor) ?? 0,
+      preview: clean.slice(0, 32) + (clean.length > 32 ? '…' : ''),
+    });
+  }
+  return result;
+}
+
+function extractSlotProseContext(rawMes: string, rawTag: string, searchFrom: number): {
+  before: string;
+  after: string;
+  nextCursor: number;
+} {
+  const idx = rawMes.indexOf(rawTag, searchFrom);
+  if (idx < 0) return { before: '', after: '', nextCursor: searchFrom };
+  const beforeSlice = stripImageTags(rawMes.slice(Math.max(0, idx - 700), idx)).trim();
+  const afterSlice = stripImageTags(rawMes.slice(idx + rawTag.length, idx + rawTag.length + 500)).trim();
+  return {
+    before: beforeSlice.slice(-450),
+    after: afterSlice.slice(0, 350),
+    nextCursor: idx + rawTag.length,
+  };
+}
+
+function findPrevFloorTail(chat: readonly STMessage[], floor: number): string {
+  for (let i = Math.min(floor, chat.length) - 1; i >= 0; i--) {
+    if (!isAiStoryMessage(chat[i])) continue;
+    const clean = stripImageTags(chat[i].mes).trim();
+    if (clean) return clean.slice(-800);
+  }
+  return '';
+}
+
+function cloneHistoryRecord(record: HistoryRecord, includeLlmMessages: boolean): HistoryRecord {
+  if (record.kind === 'llm') {
+    return {
+      ...record,
+      messages: includeLlmMessages ? record.messages.map(m => ({ ...m })) : [],
+      ...(record.diagnostic ? { diagnostic: JSON.parse(JSON.stringify(record.diagnostic)) } : {}),
+    };
+  }
+  return {
+    ...record,
+    characters: record.characters.map(c => ({ ...c })),
+  };
+}
+
+export interface BuildFloorDiagnosticOptions {
+  ctx: STContext | null;
+  floor: number;
+  historyRecords: readonly HistoryRecord[];
+  includeLlmMessages?: boolean;
+  userNote?: string;
+  runtime?: ExportRuntimeSnapshot;
+  now?: Date;
+}
+
+/** 组装单楼排错诊断报告：剧情原文 + 逐槽提示词/成图 + V3 前后状态 + 关联请求历史。 */
+export function buildFloorDiagnosticReport(opts: BuildFloorDiagnosticOptions): FloorDiagnosticReport {
+  const {
+    ctx,
+    floor,
+    historyRecords,
+    includeLlmMessages = true,
+    userNote = '',
+    runtime = collectRuntimeSnapshot(),
+    now = new Date(),
+  } = opts;
+  const chat = ctx?.chat ?? [];
+  const msg = chat[floor];
+  const rawText = typeof msg?.mes === 'string' ? msg.mes : '';
+  const cleanText = stripImageTags(rawText).trim();
+  const swipeId = msg?.swipe_id ?? 0;
+  const imgStore = msg ? readStore(msg) : null;
+
+  const rawTags = parseImageTags(rawText);
+  let cursor = 0;
+  const slots: ExportSlotItem[] = rawTags.map((rawTag, seq) => {
+    const hash = promptHash(rawTag);
+    const parsed = parseImageTagContent(rawTag);
+    const ctxSlice = extractSlotProseContext(rawText, rawTag, cursor);
+    cursor = ctxSlice.nextCursor;
+
+    const fresh = latestEntry(imgStore, swipeId, hash, seq);
+    const staleEntry = fresh ? null : latestStaleEntry(imgStore, swipeId, hash, seq);
+    const entry = fresh ?? staleEntry;
+    const image: ExportSlotImage | null = entry
+      ? {
+          path: entry.path,
+          stale: !fresh,
+          seed: entry.seed,
+          status: entry.status,
+          createdAt: entry.createdAt,
+          ...(entry.meta ? { meta: entry.meta } : {}),
+        }
+      : null;
+
+    return {
+      seq,
+      hash,
+      rawTag,
+      parsed,
+      proseContext: { before: ctxSlice.before, after: ctxSlice.after },
+      image,
+    };
+  });
+
+  const matched = historyRecords
+    .filter(r => extractFloorFromRecord(r) === floor)
+    .map(r => cloneHistoryRecord(r, includeLlmMessages))
+    .sort((a, b) => a.startedAt - b.startedAt);
+
+  return {
+    schemaVersion: EXPORT_SCHEMA_VERSION,
+    kind: 'floor_diagnostic',
+    meta: {
+      exportedAt: now.toISOString(),
+      pluginVersion: runtime.pluginVersion,
+      chatId: ctx?.getCurrentChatId?.() ?? '',
+      characterName: ctx?.name2 ?? '',
+      floor,
+      swipeId,
+      totalFloors: chat.length,
+      userNote: userNote.trim(),
+      runtime,
+    },
+    story: {
+      cleanText,
+      rawText,
+      prevFloorTail: findPrevFloorTail(chat, floor),
+    },
+    slots,
+    v3State: {
+      before: findV3StateBeforeFloor(chat, floor),
+      after: readV3FloorState(msg),
+    },
+    historyRecords: {
+      llm: matched.filter((r): r is LlmRecord => r.kind === 'llm'),
+      image: matched.filter((r): r is ImageRecord => r.kind === 'image'),
+    },
+  };
+}
+
+export function buildHistoryBatchReport(opts: {
+  ctx: STContext | null;
+  records: readonly HistoryRecord[];
+  filter: string;
+  kind?: 'history_batch' | 'single_record';
+  includeLlmMessages?: boolean;
+  runtime?: ExportRuntimeSnapshot;
+  now?: Date;
+}): HistoryBatchReport {
+  const {
+    ctx,
+    records,
+    filter,
+    kind = 'history_batch',
+    includeLlmMessages = true,
+    runtime = collectRuntimeSnapshot(),
+    now = new Date(),
+  } = opts;
+  const cloned = records.map(r => cloneHistoryRecord(r, includeLlmMessages));
+  return {
+    schemaVersion: EXPORT_SCHEMA_VERSION,
+    kind,
+    meta: {
+      exportedAt: now.toISOString(),
+      pluginVersion: runtime.pluginVersion,
+      chatId: ctx?.getCurrentChatId?.() ?? '',
+      characterName: ctx?.name2 ?? '',
+      filter,
+      count: cloned.length,
+      runtime,
+    },
+    records: cloned,
+  };
+}
+
+function imageExtFromPath(imagePath: string): string {
+  const m = imagePath.match(/\.([a-zA-Z0-9]+)(?:[?#]|$)/);
+  return (m?.[1] || 'png').toLowerCase();
+}
+
+function buildReadmeText(report: FloorDiagnosticReport, imageCount: number): string {
+  const { meta, slots, historyRecords, imageFetchErrors } = report;
+  const lines = [
+    `柏宝绘 V2 单楼排错诊断包 (v${meta.pluginVersion})`,
+    `========================================`,
+    `导出时间：${meta.exportedAt}`,
+    `角色/书名：${meta.characterName || '(未知)'}`,
+    `聊天 ID：${meta.chatId || '(未知)'}`,
+    `目标楼层：第 ${meta.floor} 楼 (swipe ${meta.swipeId}) / 共 ${meta.totalFloors} 楼`,
+    `运行环境：后端=${meta.runtime.backend}(${meta.runtime.imageModel}) | 管线=${meta.runtime.pipelineVersion}/${meta.runtime.v3CallMode} | 副API=${meta.runtime.tagGenChannelName}(${meta.runtime.tagGenModel || '主API'})`,
+    ...(meta.userNote ? [`用户备注：${meta.userNote}`] : []),
+    ``,
+    `包内内容：`,
+    `- report.json：完整剧情原文、前楼衔接、本楼 ${slots.length} 个槽位提示词、V3 前后场记快照、${historyRecords.llm.length} 条副 API 记录、${historyRecords.image.length} 条生图记录`,
+    `- images/：本楼已打包图片 ${imageCount} 张`,
+    ...(imageFetchErrors?.length ? [`- 注意：有 ${imageFetchErrors.length} 张图片拉取失败（详情见 report.json 的 imageFetchErrors）`] : []),
+    ``,
+    `直接把本压缩包发给 AI / 开发者即可一站式定位图文不符、人物/服装穿帮或报错问题。`,
+  ];
+  return lines.join('\n') + '\n';
+}
+
+export type ImageBytesFetcher = (path: string) => Promise<Uint8Array>;
+
+async function defaultFetchImageBytes(imagePath: string): Promise<Uint8Array> {
+  const res = await fetch(imagePath);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+/** 将单楼诊断报告与已生成图片打包为 ZIP（level 0 零压缩秒打，手机端不卡主线程）。 */
+export async function buildFloorZipArchive(
+  report: FloorDiagnosticReport,
+  fetchBytes: ImageBytesFetcher = defaultFetchImageBytes,
+): Promise<{ bytes: Uint8Array; imageCount: number; failedCount: number }> {
+  const cloned: FloorDiagnosticReport = JSON.parse(JSON.stringify(report));
+  const files: Record<string, Uint8Array> = {};
+  const errors: Array<{ seq: number; path: string; error: string }> = [];
+  let imageCount = 0;
+
+  for (const slot of cloned.slots) {
+    const imgPath = slot.image?.path;
+    if (!imgPath || !slot.image) continue;
+    try {
+      const bytes = await fetchBytes(imgPath);
+      const ext = imageExtFromPath(imgPath);
+      const zipFile = `images/F${cloned.meta.floor}_${slot.seq}.${ext}`;
+      files[zipFile] = bytes;
+      slot.image.zipFile = zipFile;
+      imageCount++;
+    } catch (err) {
+      errors.push({
+        seq: slot.seq,
+        path: imgPath,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  if (errors.length) cloned.imageFetchErrors = errors;
+  files['README.txt'] = strToU8(buildReadmeText(cloned, imageCount));
+  files['report.json'] = strToU8(JSON.stringify(cloned, null, 2));
+
+  // PNG/JPG 本身已压缩，level: 0 避免移动端大体积重压缩卡顿。
+  const bytes = zipSync(files, { level: 0 });
+  return { bytes, imageCount, failedCount: errors.length };
+}
+
+/** 触发浏览器 Blob 文件下载（兼容桌面端与手机浏览器）。 */
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.rel = 'noopener';
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  // 延迟释放 URL，防止部分移动端浏览器尚未接管下载流就失效。
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+export function downloadJsonReport(data: unknown, filename: string): void {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
+  triggerBlobDownload(blob, filename);
+}
+
+export function downloadZipBytes(bytes: Uint8Array, filename: string): void {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const blob = new Blob([copy.buffer], { type: 'application/zip' });
+  triggerBlobDownload(blob, filename);
+}

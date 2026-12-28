@@ -6,6 +6,17 @@ import ConsistencyDetails from './ConsistencyDetails.vue';
 import Icon from '@/components/Icon.vue';
 import ModalMask from '@/components/ModalMask.vue';
 import {
+  buildExportFileName,
+  buildFloorDiagnosticReport,
+  buildFloorZipArchive,
+  buildHistoryBatchReport,
+  downloadJsonReport,
+  downloadZipBytes,
+  extractFloorFromRecord,
+  listExportableFloors,
+  type ExportableFloorOption,
+} from './exportReport';
+import {
   clearHistory,
   records,
   roughTokens,
@@ -13,6 +24,7 @@ import {
   type LlmRecord,
 } from '@/state/history';
 import { copyText } from '@/st/clipboard';
+import { getContext } from '@/st/context';
 
 /**
  * 请求历史页。
@@ -153,6 +165,145 @@ function copyAll(record: HistoryRecord): void {
   const body = segments(record).map(s => `--- ${s.label} ---\n${s.text}`);
   void copyText([...head, '', ...body].join('\n'), '记录已复制');
 }
+
+/* —— 导出排错包（手机/桌面通用） —— */
+
+type ExportMode = 'floor' | 'batch';
+
+const exportOpen = ref(false);
+const exportMode = ref<ExportMode>('floor');
+const exportFloors = ref<ExportableFloorOption[]>([]);
+const exportFloor = ref<number>(0);
+const exportIncludeImages = ref(true);
+const exportIncludeMessages = ref(true);
+const exportNote = ref('');
+const exporting = ref(false);
+const exportingRecordId = ref<number | null>(null);
+
+function recordFloor(record: HistoryRecord): number | null {
+  return extractFloorFromRecord(record);
+}
+
+function notify(kind: 'success' | 'warning' | 'error' | 'info', msg: string): void {
+  if (typeof toastr !== 'undefined') toastr[kind](msg, '柏宝绘');
+}
+
+function openExportModal(presetFloor?: number): void {
+  const ctx = getContext();
+  const list = listExportableFloors(ctx, records);
+  exportFloors.value = list;
+  if (typeof presetFloor === 'number' && Number.isInteger(presetFloor) && presetFloor >= 0) {
+    exportFloor.value = presetFloor;
+    exportMode.value = 'floor';
+  } else if (list.length > 0) {
+    exportFloor.value = list[0].floor;
+    exportMode.value = 'floor';
+  } else {
+    exportMode.value = 'batch';
+  }
+  exportNote.value = '';
+  exportOpen.value = true;
+}
+
+const selectedFloorMeta = computed(() =>
+  exportFloors.value.find(item => item.floor === exportFloor.value) ?? null,
+);
+
+async function doExportFloor(
+  floor: number,
+  includeImages: boolean,
+  includeMessages: boolean,
+  note = '',
+): Promise<void> {
+  const ctx = getContext();
+  const report = buildFloorDiagnosticReport({
+    ctx,
+    floor,
+    historyRecords: records,
+    includeLlmMessages: includeMessages,
+    userNote: note,
+  });
+  const charName = report.meta.characterName;
+  if (includeImages) {
+    const { bytes, imageCount, failedCount } = await buildFloorZipArchive(report);
+    const filename = buildExportFileName('floor_zip', { floor, characterName: charName });
+    downloadZipBytes(bytes, filename);
+    const failTip = failedCount ? `（${failedCount} 张图读取失败已记入日志）` : '';
+    notify('success', `已导出第 ${floor} 楼排错包（${report.slots.length} 帧 / ${imageCount} 张图）${failTip}`);
+  } else {
+    const filename = buildExportFileName('floor_json', { floor, characterName: charName });
+    downloadJsonReport(report, filename);
+    notify('success', `已导出第 ${floor} 楼诊断 JSON（${report.slots.length} 帧）`);
+  }
+}
+
+async function runModalExport(): Promise<void> {
+  if (exporting.value) return;
+  exporting.value = true;
+  try {
+    if (exportMode.value === 'floor') {
+      const floor = Number(exportFloor.value);
+      if (!Number.isInteger(floor) || floor < 0) {
+        notify('warning', '请输入有效的楼层号（≥ 0 的整数）');
+        return;
+      }
+      await doExportFloor(floor, exportIncludeImages.value, exportIncludeMessages.value, exportNote.value);
+      exportOpen.value = false;
+    } else {
+      const target = shown.value;
+      if (!target.length) {
+        notify('warning', '当前筛选下没有可导出的请求历史');
+        return;
+      }
+      const ctx = getContext();
+      const batch = buildHistoryBatchReport({
+        ctx,
+        records: target,
+        filter: filter.value,
+        includeLlmMessages: exportIncludeMessages.value,
+      });
+      const filename = buildExportFileName('history_json', { characterName: batch.meta.characterName });
+      downloadJsonReport(batch, filename);
+      notify('success', `已导出 ${batch.meta.count} 条请求历史 JSON`);
+      exportOpen.value = false;
+    }
+  } catch (err) {
+    notify('error', `导出失败：${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    exporting.value = false;
+  }
+}
+
+async function quickExportFloorFromRecord(record: HistoryRecord): Promise<void> {
+  const floor = recordFloor(record);
+  if (floor === null || exportingRecordId.value !== null) return;
+  exportingRecordId.value = record.id;
+  try {
+    await doExportFloor(floor, true, true);
+  } catch (err) {
+    notify('error', `导出失败：${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    exportingRecordId.value = null;
+  }
+}
+
+function exportSingleRecord(record: HistoryRecord): void {
+  try {
+    const ctx = getContext();
+    const report = buildHistoryBatchReport({
+      ctx,
+      records: [record],
+      filter: record.kind,
+      kind: 'single_record',
+      includeLlmMessages: true,
+    });
+    const filename = buildExportFileName('record_json', { recordId: record.id });
+    downloadJsonReport(report, filename);
+    notify('success', '已导出单条请求记录 JSON');
+  } catch (err) {
+    notify('error', `导出失败：${err instanceof Error ? err.message : String(err)}`);
+  }
+}
 </script>
 
 <template>
@@ -180,14 +331,24 @@ function copyAll(record: HistoryRecord): void {
           </button>
         </div>
       </div>
-      <button
-        class="bbi-btn bbi-btn-danger bbi-btn-sm"
-        type="button"
-        :disabled="!records.length"
-        @click="clearHistory"
-      >
-        <Icon name="trash" /> 清空
-      </button>
+      <div class="bbi-hist-actions">
+        <button
+          class="bbi-btn bbi-btn-sm"
+          type="button"
+          title="导出指定楼层排错包（含剧情、提示词、V3 档案与图片）或会话历史"
+          @click="openExportModal()"
+        >
+          <Icon name="upload" /> 导出
+        </button>
+        <button
+          class="bbi-btn bbi-btn-danger bbi-btn-sm"
+          type="button"
+          :disabled="!records.length"
+          @click="clearHistory"
+        >
+          <Icon name="trash" /> 清空
+        </button>
+      </div>
     </div>
 
     <!-- 一条请求 = 一个折叠区 -->
@@ -248,6 +409,19 @@ function copyAll(record: HistoryRecord): void {
           <button class="bbi-btn bbi-btn-sm" type="button" @click="copyAll(record)">
             <Icon name="copy" /> 复制整条
           </button>
+          <button class="bbi-btn bbi-btn-sm" type="button" @click="exportSingleRecord(record)">
+            <Icon name="upload" /> 导出本条
+          </button>
+          <button
+            v-if="recordFloor(record) !== null"
+            class="bbi-btn bbi-btn-primary bbi-btn-sm"
+            type="button"
+            :disabled="exportingRecordId === record.id"
+            @click="quickExportFloorFromRecord(record)"
+          >
+            <Icon name="download" />
+            {{ exportingRecordId === record.id ? '打包中…' : `导出第 ${recordFloor(record)} 楼排错包` }}
+          </button>
         </div>
       </Collapsible>
     </div>
@@ -255,6 +429,122 @@ function copyAll(record: HistoryRecord): void {
     <p v-else class="bbi-field-hint">
       本次会话还没有请求记录。触发一次自动 tag 或生成一张图，这里就会出现条目（刷新页面会清空）。
     </p>
+
+    <!-- ===== 导出排错包弹窗 ===== -->
+    <ModalMask :open="exportOpen" @close="exportOpen = false">
+      <div v-if="exportOpen" class="bbi-modal" role="dialog" aria-modal="true" aria-label="导出排错包">
+        <header class="bbi-modal-head">
+          <span class="bbi-modal-title">导出排错包 / 请求历史</span>
+          <button class="bbi-icon-mini" type="button" title="关闭" @click="exportOpen = false">
+            <Icon name="close" />
+          </button>
+        </header>
+
+        <div class="bbi-export-body">
+          <div class="bbi-segmented" role="tablist" aria-label="导出方式">
+            <button
+              class="bbi-seg"
+              :class="{ 'is-on': exportMode === 'floor' }"
+              type="button"
+              role="tab"
+              :aria-selected="exportMode === 'floor'"
+              @click="exportMode = 'floor'"
+            >
+              按楼层排错包（推荐）
+            </button>
+            <button
+              class="bbi-seg"
+              :class="{ 'is-on': exportMode === 'batch' }"
+              type="button"
+              role="tab"
+              :aria-selected="exportMode === 'batch'"
+              @click="exportMode = 'batch'"
+            >
+              全部请求历史 ({{ shown.length }})
+            </button>
+          </div>
+
+          <template v-if="exportMode === 'floor'">
+            <p class="bbi-field-hint">
+              一次性打包该楼剧情原文、前楼衔接、每张图提示词、V3 角色前后档案与关联请求记录；刷新页面清空历史后仍可按楼层导出。
+            </p>
+
+            <label class="bbi-export-field">
+              <span class="bbi-export-label">选择楼层</span>
+              <select
+                v-if="exportFloors.length"
+                v-model.number="exportFloor"
+                class="bbi-input"
+              >
+                <option v-for="item in exportFloors" :key="item.floor" :value="item.floor">
+                  第 {{ item.floor }} 楼 · {{ item.tagCount }} 帧 / {{ item.imageCount }} 图{{ item.preview ? ` · ${item.preview}` : '' }}
+                </option>
+              </select>
+              <input
+                v-else
+                v-model.number="exportFloor"
+                type="number"
+                min="0"
+                step="1"
+                class="bbi-input"
+                placeholder="输入楼层号（如 87）"
+              />
+            </label>
+
+            <label class="bbi-export-field">
+              <span class="bbi-export-label">问题备注（可选，方便快速定位）</span>
+              <input
+                v-model="exportNote"
+                type="text"
+                class="bbi-input"
+                placeholder="例如：第 2 张裙子颜色不对、第 4 张多了一只手"
+              />
+            </label>
+
+            <label class="bbi-export-check">
+              <input v-model="exportIncludeImages" type="checkbox" />
+              <span>
+                同时打包该楼已生成图片（导出 <code>.zip</code>，最方便发给 AI 看图对照）
+                <template v-if="selectedFloorMeta"> — 当前楼共 {{ selectedFloorMeta.imageCount }} 张</template>
+              </span>
+            </label>
+
+            <label class="bbi-export-check">
+              <input v-model="exportIncludeMessages" type="checkbox" />
+              <span>附带本楼副 API 完整提示词与原始返回</span>
+            </label>
+          </template>
+
+          <template v-else>
+            <p class="bbi-field-hint">
+              导出当前筛选（{{ FILTERS.find(f => f.value === filter)?.label }}）下的全部 {{ shown.length }} 条内存请求记录为 JSON（已自动剔除 API 密钥）。
+            </p>
+            <label class="bbi-export-check">
+              <input v-model="exportIncludeMessages" type="checkbox" />
+              <span>附带完整副 API 提示词 messages</span>
+            </label>
+          </template>
+        </div>
+
+        <footer class="bbi-modal-foot">
+          <span class="bbi-modal-foot-spacer"></span>
+          <button class="bbi-btn" type="button" :disabled="exporting" @click="exportOpen = false">取消</button>
+          <button
+            class="bbi-btn bbi-btn-primary"
+            type="button"
+            :disabled="exporting || (exportMode === 'batch' && !shown.length)"
+            @click="runModalExport"
+          >
+            <Icon name="download" />
+            <template v-if="exporting">打包中…</template>
+            <template v-else-if="exportMode === 'floor'">
+              导出第 {{ exportFloor }} 楼 ({{ exportIncludeImages ? '.zip' : '.json' }})
+            </template>
+            <template v-else>导出历史 (.json)</template>
+          </button>
+        </footer>
+      </div>
+    </ModalMask>
 
     <!-- ===== 单段全文弹窗 ===== -->
     <ModalMask :open="!!viewing" @close="viewing = null">
@@ -296,10 +586,16 @@ function copyAll(record: HistoryRecord): void {
 
 .bbi-hist-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px 12px;
   margin: 12px 0;
+}
+.bbi-hist-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 /* —— 折叠区标题行:名称 + 渠道 + token + 时间 + 状态 ——
@@ -481,8 +777,39 @@ function copyAll(record: HistoryRecord): void {
 
 .bbi-hist-foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
+  gap: 8px;
   margin-top: 12px;
+}
+
+.bbi-export-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.bbi-export-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bbi-export-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--bbi-ink-soft);
+}
+.bbi-export-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--bbi-ink);
+  cursor: pointer;
+}
+.bbi-export-check input {
+  margin-top: 3px;
+  flex: 0 0 auto;
 }
 
 /* —— 弹窗:更宽 + 长文本限高滚动 —— */
