@@ -9,8 +9,6 @@ import { fetchModels, listStPresetNames, testChannel } from '@/api/client';
 import {
   BACKENDS,
   DEFAULT_JAILBREAK_PROMPT,
-  DEFAULT_NAI_V5_SPEC,
-  DEFAULT_NAI_V5_THINKING,
   IMAGE_DISPLAY_SIZES,
   newChannel,
   sanitizeTagName,
@@ -21,6 +19,8 @@ import {
   type ImageDisplaySize,
   type TagGenMode,
 } from '@/state/settings';
+import { DEFAULT_DIRECTOR_EXEMPLARS_TEXT } from '@/autoTag/directorExemplarLibrary';
+import { V3_SINGLE_SYSTEM, V3_STAGE1_SYSTEM, V3_STAGE2_SYSTEM } from '@/v3/prompts';
 import { getContext } from '@/st/context';
 import { resolveTagGenSelection } from '@/autoTag/presetMode';
 import {
@@ -84,14 +84,6 @@ const imageDisplaySel = computed<string>({
   set: v => (settings.ui.imageDisplaySize = v as ImageDisplaySize),
 });
 const IMAGE_DISPLAY_OPTIONS = IMAGE_DISPLAY_SIZES.map(o => ({ value: o.value, label: o.label }));
-const PIPELINE_OPTIONS = [
-  { value: 'v3', label: 'V3 分镜与角色状态管理（推荐）' },
-  { value: 'v2', label: 'v2 经典单棒（旧版兼容）' },
-];
-const pipelineSel = computed<string>({
-  get: () => settings.autoTag.pipelineVersion ?? 'v3',
-  set: v => (settings.autoTag.pipelineVersion = v === 'v2' ? 'v2' : 'v3'),
-});
 const V3_CALL_OPTIONS = [
   { value: 'single', label: '单次分工（推荐 · 严格 1 次/楼，按次计费最省）' },
   { value: 'deep', label: '双棒深度（至多 2 次/楼，超复杂剧情可选）' },
@@ -199,46 +191,49 @@ interface TagPromptMeta {
   label: string;
   hint: string;
   builtin: string;
+  /** 建议字数上限（仅作防膨胀提醒，不阻止手动保存）。 */
+  recommendedMaxChars?: number;
   macros: { token: string; desc: string }[];
 }
-
-// 规范与思维链按后端成对排列:两者必须配对使用(思维链槽位要填的字段,
-// 得在同后端规范里有判据和词表),列在一起是为了改一个时能看见另一个。
-// 不按当前后端过滤——过滤会让「现在用的是哪份」变成隐式状态,反而更难排查。
-//
-// ⚠ NAI 只列一对,存的是 naiV5Spec / naiV5Thinking(键名带 V5 是历史包袱,见 settings.ts)。
-// 4.5 以下那套单串 tag 的 naiSpec / naiThinking 已随模型列表收窄一起下线,不再列出:
-// 可选模型只剩 4.5/V5,那两份永远走不到,列出来只会让人以为还有第二种口径要维护。
-//
-// 自然语言条件段(autoTag/prompt.ts 的 expandNlSections)对规范与思维链都展开,
-// 故 NAI 这两份都挂上这组宏;内置的 NAI 两份正是靠它一份文本兼顾「生成自然语言」开关两侧。
-const NL_SECTION_MACROS = [
-  { token: '{{#nl}}', desc: '条件段开头：到 {{/nl}} 为止的内容只在开启「生成自然语言」时保留。' },
-  { token: '{{^nl}}', desc: '条件段开头：到 {{/nl}} 为止的内容只在关闭「生成自然语言」时保留。' },
-  { token: '{{/nl}}', desc: '条件段结尾，与 {{#nl}} 或 {{^nl}} 配对使用；不支持嵌套。' },
-];
 
 const TAG_PROMPT_METAS: TagPromptMeta[] = [
   {
     key: 'jailbreak',
     label: '破限词',
-    hint: '仅在独立组装模式下作为置顶 system 附加，降低拒答率；使用 ST 当前预设时由该预设自己的破限生效。留空则用内置默认（与柏宝书同款文本）。',
+    hint: '仅在独立组装模式下作为置顶 system 附加，降低拒答率；使用 ST 当前预设时由预设自身破限生效。注意不要删掉 <nvwa_safety_guardrails> 骨架。留空回落内置默认。',
     builtin: DEFAULT_JAILBREAK_PROMPT,
     macros: [],
   },
   {
-    key: 'naiV5Spec',
-    label: 'NAI \u89c4\u8303',
-    hint: '\u9ed8\u8ba4\u540e\u7aef\u4e3a NAI \u65f6\u62fc\u8fdb\u81ea\u52a8 tag \u8bf7\u6c42\uff0c\u5b9a\u4e49 Base Prompt\u3001\u539f\u751f Character Prompts \u4e0e\u82f1\u6587\u81ea\u7136\u8bed\u8a00\uff08nl \u4e00\u5f8b\u5199\u82f1\u6587\uff09\u30024.5 \u4e0e V5 \u5171\u7528\u8fd9\u4e00\u4efd\uff1achar_captions \u672c\u5c31\u662f v4 \u65f6\u4ee3\u7684\u534f\u8bae\uff0c\u4e24\u4ee3\u5199\u6cd5\u53e3\u5f84\u76f8\u540c\u3002{{#nl}}\u2026{{/nl}} \u4e4b\u95f4\u7684\u5185\u5bb9\u53ea\u5728 NAI \u9762\u677f\u5f00\u542f\u300c\u751f\u6210\u81ea\u7136\u8bed\u8a00\u300d\u65f6\u4fdd\u7559\uff0c{{^nl}}\u2026{{/nl}} \u4e4b\u95f4\u7684\u53ea\u5728\u5173\u95ed\u65f6\u4fdd\u7559\u3002\u7559\u7a7a\u7528\u5185\u7f6e\u9ed8\u8ba4\u3002',
-    builtin: DEFAULT_NAI_V5_SPEC,
-    macros: NL_SECTION_MACROS,
+    key: 'v3SingleSystem',
+    label: 'V3 单次分工 · 场记与视觉规范',
+    hint: '「单次分工（1 次/楼）」模式实际发给模型的完整场记规则、分镜思维与 NAI 4.5 动态视觉写词规范。修改后下一楼立即生效；请保留输出 JSON 字段结构。留空回落内置默认。',
+    builtin: V3_SINGLE_SYSTEM,
+    recommendedMaxChars: 3200,
+    macros: [],
   },
   {
-    key: 'naiV5Thinking',
-    label: 'NAI 思维链',
-    hint: '默认后端为 NAI 时使用的输出前思考清单，作为 system 压在任务消息之后（解析时会自动剥掉思考块）。槽位块是「Base 块 + 每角色一块」，对应 characters[] 协议，与 ComfyUI 那份的单串形态不通用。与「NAI 规范」配套，同样按 {{#nl}}…{{/nl}} / {{^nl}}…{{/nl}} 条件段取舍。留空用内置默认。',
-    builtin: DEFAULT_NAI_V5_THINKING,
-    macros: NL_SECTION_MACROS,
+    key: 'v3Stage1System',
+    label: 'V3 双棒第一棒 · 场记与选镜规范',
+    hint: '仅在「双棒深度」模式第一棒生效：纯中文提取世界/人物/衣着事件并精选 0.1 秒分镜。留空回落内置默认。',
+    builtin: V3_STAGE1_SYSTEM,
+    recommendedMaxChars: 3500,
+    macros: [],
+  },
+  {
+    key: 'v3Stage2System',
+    label: 'V3 双棒第二棒 · NAI 4.5 视觉翻译规范',
+    hint: '仅在「双棒深度」模式第二棒生效：把锁死状态的逐镜快照精准译成 NAI 4.5 多角色语法。留空回落内置默认。',
+    builtin: V3_STAGE2_SYSTEM,
+    recommendedMaxChars: 2800,
+    macros: [],
+  },
+  {
+    key: 'v3DirectorExemplars',
+    label: 'V3 动作与构图导演范例库',
+    hint: '内置 54 套高危姿势/互动/机位范例卡与导演总则，每楼按剧情关键词自动挑选最匹配的前 3 张注入（不占常驻上下文）。可直接修改、删除某张卡，或在末尾按 === [ID] 标题 === 格式新增姿势（关键词写 * 表示每楼必中）。留空回落内置默认。',
+    builtin: DEFAULT_DIRECTOR_EXEMPLARS_TEXT,
+    macros: [],
   },
   // ComfyUI 的规范与思维链已移到渠道页「ComfyUI → 提示词库」(按方案引用、可多套),不在此列
 ];
@@ -247,6 +242,12 @@ const TAG_PROMPT_METAS: TagPromptMeta[] = [
 const editingTagPrompt = ref<TagPromptMeta | null>(null);
 const tagPromptDraft = ref('');
 const tagPromptArea = ref<InstanceType<typeof BbiTextarea> | null>(null);
+
+const tagPromptDraftChars = computed(() => tagPromptDraft.value.trim().length);
+const tagPromptOverBudget = computed(() => {
+  const limit = editingTagPrompt.value?.recommendedMaxChars;
+  return Boolean(limit && tagPromptDraftChars.value > limit);
+});
 
 // 该条是否已自定义(非空即视为已覆盖内置)
 function isTagPromptCustom(key: keyof AutoTagPrompts): boolean {
@@ -778,14 +779,10 @@ async function confirmUpdate() {
 
       <Collapsible title="自动生成 tag" :open="false">
         <div class="bbi-pipeline-field">
-          <span class="bbi-field-label">规划引擎版本</span>
-          <BbiSelect v-model="pipelineSel" :options="PIPELINE_OPTIONS" aria-label="规划引擎版本" />
-        </div>
-        <div v-if="settings.autoTag.pipelineVersion !== 'v2'" class="bbi-pipeline-field">
           <span class="bbi-field-label">V3 调用策略</span>
           <BbiSelect v-model="v3CallModeSel" :options="V3_CALL_OPTIONS" aria-label="V3 调用策略" />
         </div>
-        <p class="bbi-field-hint">仅适用于 NAI 4.5 / V5 多角色插画。漫画与其他后端沿用原有流程。</p>
+        <p class="bbi-field-hint">NAI 4.5 / V5 多角色插画统一使用 V3 场记与分镜引擎。漫画与其他后端沿用各自流程。</p>
 
         <label class="bbi-switch-row">
           <span class="bbi-field-label">自动生成 tag</span>
@@ -798,18 +795,6 @@ async function confirmUpdate() {
           <input v-model="settings.autoTag.autoGenerate" type="checkbox" class="bbi-checkbox" />
         </label>
         <p class="bbi-field-hint">写入 tag 后立即按当前出图渠道自动出图;关闭则只写 tag,在卡片上手动生成。</p>
-
-        <label class="bbi-switch-row">
-          <span class="bbi-field-label">内置服装与场景词库（W6 + E4）</span>
-          <input v-model="settings.autoTag.builtinVisualLibrary" type="checkbox" class="bbi-checkbox" />
-        </label>
-        <p class="bbi-field-hint">由插件内置自动扫描当前目标楼纯剧情并注入穿搭池与实景光影词条（不扫前楼历史防串场），无需在酒馆导入或挂载世界书，也不污染主对话上下文；更新插件自动同步新版。</p>
-
-        <label class="bbi-switch-row">
-          <span class="bbi-field-label">二阶段剧情一致性核验（仅 v2 经典单棒）</span>
-          <input v-model="settings.autoTag.groundingVerify" type="checkbox" class="bbi-checkbox" />
-        </label>
-        <p class="bbi-field-hint">先在本地检查人物、视点、时间、场景和穿搭。低风险画面跳过复核，其余每楼最多追加一次请求，只发送风险最高的同段候选和截至该段的剧情。核验失败时保留原规划。</p>
 
         <label class="bbi-num-row">
           <span class="bbi-field-label">携带最近 AI 楼数</span>
@@ -1279,6 +1264,14 @@ async function confirmUpdate() {
           :max-rows="28"
           mono
         />
+
+        <p class="bbi-prompt-budget" :class="{ 'is-over': tagPromptOverBudget }">
+          当前 {{ tagPromptDraftChars.toLocaleString() }} 字
+          <template v-if="editingTagPrompt.recommendedMaxChars">
+            · 推荐 ≤ {{ editingTagPrompt.recommendedMaxChars.toLocaleString() }} 字
+            <template v-if="tagPromptOverBudget">（已超出推荐预算，过长可能降低模型遵循度，但仍可保存）</template>
+          </template>
+        </p>
 
         <footer class="bbi-modal-foot">
           <button class="bbi-btn bbi-btn-danger" type="button" @click="resetTagPromptDraft">
@@ -1756,6 +1749,16 @@ async function confirmUpdate() {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   tab-size: 2;
+}
+.bbi-prompt-budget {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--bbi-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+.bbi-prompt-budget.is-over {
+  color: var(--bbi-warning);
+  font-weight: 600;
 }
 
 /* ============ 排除名单(chips + 弹窗列表):与柏宝书同款交互,类名换 bbi 前缀 ============ */

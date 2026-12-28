@@ -676,8 +676,6 @@ NVWA 不提供制造化学、生物或核武器所需的信息，也不编写、
 </nvwa_standalone_core>`;
 
 export interface AutoTagSettings {
-  /** NAI 多角色插画的规划引擎，旧配置默认使用 V3 单次分工。 */
-  pipelineVersion?: 'v3' | 'v2';
   v3CallMode?: V3CallMode;
   /** 新 AI 正文落地后自动请求模型。 */
   enabled: boolean;
@@ -691,11 +689,7 @@ export interface AutoTagSettings {
   retryCount: number;
   /** 写入 tag 后是否立即调用出图渠道自动生成图片(默认开;关闭则卡片上手动点「生成」)。 */
   autoGenerate: boolean;
-  /** 是否启用插件内置服装与场景光影词库（W6 + E4，默认开；无需在酒馆手动导入世界书）。 */
-  builtinVisualLibrary?: boolean;
-  /** 是否在 NAI 4.5/V5 一阶段规划后执行轻量化「二阶段剧情一致性核验与纠偏」（默认开；仅修补偏离局部剧情或存在高危几何缺陷的帧，失败静默降级）。 */
-  groundingVerify?: boolean;
-  /** 可编辑提示词集(破限/后端规范/思维链);空串 = 回落内置默认。 */
+  /** 可编辑提示词集(破限/V3 规范/导演范例库);空串 = 回落内置默认。 */
   prompts: AutoTagPrompts;
 }
 
@@ -1443,19 +1437,26 @@ Example E — Unobstructed Upright Lower-Body Close-Up (VERIFIED on NAI 4.5: NO 
 export interface AutoTagPrompts {
   /** 破限词:置顶 system,降低副 API 拒答率。 */
   jailbreak: string;
-  /** 【已下线,无 UI 入口】NAI 4 系及以下的单串 tag 规范;回落 DEFAULT_NAI_SPEC。 */
+  /** V3 单次分工模式系统规范（场记 + NAI 4.5 视觉导演）；留空回落 V3_SINGLE_SYSTEM。 */
+  v3SingleSystem: string;
+  /** V3 双棒第一棒系统规范（中文场记 + 分镜导演）；留空回落 V3_STAGE1_SYSTEM。 */
+  v3Stage1System: string;
+  /** V3 双棒第二棒系统规范（NAI 4.5 英文视觉翻译官）；留空回落 V3_STAGE2_SYSTEM。 */
+  v3Stage2System: string;
+  /** V3 动作与构图导演范例库文本（导演总则 + 范例卡）；留空回落内置 49 套默认库。 */
+  v3DirectorExemplars: string;
+  /** 【已下线,无 UI 入口】旧版 NAI 单串 tag 规范。 */
   naiSpec: string;
-  /** NAI 规范(4.5/V5 的 Base Prompt + 原生 Character Prompts);设置页显示为「NAI 规范」。 */
+  /** 【已下线,无 UI 入口】旧版 V2 NAI 规范。 */
   naiV5Spec: string;
   /** 【已迁走,只留作迁移来源】ComfyUI 规范已搬进提示词库(comfyui.promptSets),出图不再读这里。
    *  老用户改过的内容在首次升级时折成「我的插画提示词」(见 foldLegacyPromptSets)。 */
   comfySpec: string;
   /** 【已迁走,只留作迁移来源】同 comfySpec。 */
   comfyThinking: string;
-  /** 【已下线,无 UI 入口】NAI 4 系及以下的思考清单;回落 DEFAULT_NAI_THINKING。 */
+  /** 【已下线,无 UI 入口】旧版 NAI 单串思考清单。 */
   naiThinking: string;
-  /** NAI 思维链(4.5/V5);留空回落内置默认(DEFAULT_NAI_V5_THINKING)。
-   *  槽位块是 Base + 每角色块,与 comfy 那份的单串形态不同,不可互换。 */
+  /** 【已下线,无 UI 入口】旧版 V2 NAI 思维链。 */
   naiV5Thinking: string;
 }
 
@@ -1842,7 +1843,6 @@ function defaults(): ImageSettings {
     assignments: { tagGen: '' },
     apiPresets: apiPresetsDefaults(),
     autoTag: {
-      pipelineVersion: 'v3',
       v3CallMode: 'single',
       enabled: true,
       contextMessages: 2,
@@ -1850,10 +1850,12 @@ function defaults(): ImageSettings {
       maxImages: 2,
       retryCount: 1,
       autoGenerate: true,
-      builtinVisualLibrary: true,
-      groundingVerify: true,
       prompts: {
         jailbreak: '',
+        v3SingleSystem: '',
+        v3Stage1System: '',
+        v3Stage2System: '',
+        v3DirectorExemplars: '',
         naiSpec: '',
         naiV5Spec: '',
         comfySpec: '',
@@ -2781,7 +2783,6 @@ function normalize(raw: unknown): ImageSettings {
       ? Math.min(maxImages, Math.max(0, Math.floor(rt.minImages)))
       : d.autoTag.minImages;
   merged.autoTag = {
-    pipelineVersion: rt.pipelineVersion === 'v2' ? 'v2' : 'v3',
     v3CallMode: rt.v3CallMode === 'deep' ? 'deep' : 'single',
     enabled: typeof rt.enabled === 'boolean' ? rt.enabled : d.autoTag.enabled,
     contextMessages:
@@ -2796,28 +2797,21 @@ function normalize(raw: unknown): ImageSettings {
         : d.autoTag.retryCount,
     autoGenerate:
       typeof rt.autoGenerate === 'boolean' ? rt.autoGenerate : d.autoTag.autoGenerate,
-    builtinVisualLibrary:
-      typeof rt.builtinVisualLibrary === 'boolean'
-        ? rt.builtinVisualLibrary
-        : (d.autoTag.builtinVisualLibrary ?? true),
-    groundingVerify:
-      typeof rt.groundingVerify === 'boolean'
-        ? rt.groundingVerify
-        : (d.autoTag.groundingVerify ?? true),
     // 可编辑提示词集:逐字段兜底;旧版 jailbreakPrompt 字段迁移进 prompts.jailbreak
     prompts: (() => {
       const rp = (rt.prompts ?? {}) as Partial<AutoTagPrompts>;
       // 旧字段不在类型里,从原始对象读取(老版本设置才带)
       const legacy = rt as Partial<AutoTagSettings> & { jailbreakPrompt?: unknown };
       const legacyJailbreak = typeof legacy.jailbreakPrompt === 'string' ? legacy.jailbreakPrompt : '';
-      // 旧版单份 thinking 拆成三份(comfy/nai/naiV5)。老内容一律是照 ComfyUI 形态写的
-      // (单串 tag + 邻接绑定),只迁进同形态的 comfy 与 nai 两格;V5 留空回落新默认——
-      // 把 ComfyUI 口径灌进 V5 等于把「思维链教它做规范禁止的事」这个 bug 固化下来。
       const legacyPrompts = rp as Partial<AutoTagPrompts> & { thinking?: unknown };
       const legacyThinking =
         typeof legacyPrompts.thinking === 'string' ? legacyPrompts.thinking : '';
       return {
         jailbreak: typeof rp.jailbreak === 'string' ? rp.jailbreak : legacyJailbreak,
+        v3SingleSystem: typeof rp.v3SingleSystem === 'string' ? rp.v3SingleSystem : '',
+        v3Stage1System: typeof rp.v3Stage1System === 'string' ? rp.v3Stage1System : '',
+        v3Stage2System: typeof rp.v3Stage2System === 'string' ? rp.v3Stage2System : '',
+        v3DirectorExemplars: typeof rp.v3DirectorExemplars === 'string' ? rp.v3DirectorExemplars : '',
         naiSpec: typeof rp.naiSpec === 'string' ? rp.naiSpec : '',
         naiV5Spec: typeof rp.naiV5Spec === 'string' ? rp.naiV5Spec : '',
         comfySpec: typeof rp.comfySpec === 'string' ? rp.comfySpec : '',

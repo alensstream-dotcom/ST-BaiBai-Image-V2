@@ -36,20 +36,26 @@ describe('自动 tag 图片数量范围迁移', () => {
     expect(autoTag.maxImages).toBe(5);
   });
 
-  it('新装默认范围为 0～2', async () => {
+  it('新装默认范围为 0～2 且默认 V3 单次分工', async () => {
     const autoTag = await hydrateWithAutoTag(undefined);
-    expect(autoTag.pipelineVersion).toBe('v3');
     expect(autoTag.v3CallMode).toBe('single');
     expect(autoTag.minImages).toBe(0);
     expect(autoTag.maxImages).toBe(2);
+    expect(autoTag.prompts.v3SingleSystem).toBe('');
+    expect(autoTag.prompts.v3Stage1System).toBe('');
+    expect(autoTag.prompts.v3Stage2System).toBe('');
+    expect(autoTag.prompts.v3DirectorExemplars).toBe('');
   });
 
-  it.each([[undefined, 'v3'], ['v3', 'v3'], ['old', 'v3'], ['v2', 'v2']])(
-    '规划引擎从 %s 迁移到 %s', async (pipelineVersion, expected) => {
-      const autoTag = await hydrateWithAutoTag({ pipelineVersion });
-      expect(autoTag.pipelineVersion).toBe(expected);
-    },
-  );
+  it('旧配置残留的 pipelineVersion=v2 迁移后平滑忽略，保留用户自定义 V3 提示词', async () => {
+    const autoTag = await hydrateWithAutoTag({
+      pipelineVersion: 'v2',
+      prompts: { v3SingleSystem: '自定义单次规范', v3DirectorExemplars: '自定义范例' },
+    });
+    expect(autoTag.v3CallMode).toBe('single');
+    expect(autoTag.prompts.v3SingleSystem).toBe('自定义单次规范');
+    expect(autoTag.prompts.v3DirectorExemplars).toBe('自定义范例');
+  });
 
   it.each([[undefined, 'single'], ['old', 'single'], ['single', 'single'], ['deep', 'deep']])(
     'V3 调用策略从 %s 迁移到 %s', async (v3CallMode, expected) => {

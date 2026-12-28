@@ -95,7 +95,7 @@ export function buildStage1Messages(options: Stage1PromptOptions): ChatMsg[] {
   if (!options.usePreset && options.jailbreakPrompt?.trim()) {
     msgs.push({ role: 'system', content: options.jailbreakPrompt.trim() });
   }
-  msgs.push({ role: 'system', content: V3_STAGE1_SYSTEM });
+  msgs.push({ role: 'system', content: options.stage1SystemPrompt?.trim() || V3_STAGE1_SYSTEM });
 
   const sections: string[] = [];
   if (options.memoryBlock.trim()) {
@@ -137,7 +137,7 @@ export function buildStage2Messages(options: Stage2PromptOptions): ChatMsg[] {
   if (!options.usePreset && options.jailbreakPrompt?.trim()) {
     msgs.push({ role: 'system', content: options.jailbreakPrompt.trim() });
   }
-  msgs.push({ role: 'system', content: V3_STAGE2_SYSTEM });
+  msgs.push({ role: 'system', content: options.stage2SystemPrompt?.trim() || V3_STAGE2_SYSTEM });
 
   const extraRules: string[] = [];
   if (!options.nlOn) {
@@ -209,7 +209,7 @@ export function buildSingleCallMessages(options: SingleCallPromptOptions): ChatM
   if (!options.usePreset && options.jailbreakPrompt?.trim()) {
     msgs.push({ role: 'system', content: options.jailbreakPrompt.trim() });
   }
-  msgs.push({ role: 'system', content: V3_SINGLE_SYSTEM });
+  msgs.push({ role: 'system', content: options.singleSystemPrompt?.trim() || V3_SINGLE_SYSTEM });
 
   const sections: string[] = [];
   if (options.memoryBlock.trim()) {

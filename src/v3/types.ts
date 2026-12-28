@@ -245,6 +245,8 @@ export interface Stage1PromptOptions {
   maxShots: number;
   usePreset: boolean;
   jailbreakPrompt?: string;
+  /** 可选自定义 V3 第一棒系统提示词（留空回落内置 V3_STAGE1_SYSTEM）。 */
+  stage1SystemPrompt?: string;
   bookMemoryText?: string;
   userNote?: string;
   /** 选段/单槽局部任务说明 */
@@ -256,6 +258,8 @@ export interface Stage2PromptOptions {
   snapshots: Stage2ShotPayload[];
   usePreset: boolean;
   jailbreakPrompt?: string;
+  /** 可选自定义 V3 第二棒系统提示词（留空回落内置 V3_STAGE2_SYSTEM）。 */
+  stage2SystemPrompt?: string;
   directorExemplarsText?: string;
   nlOn: boolean;
   lockedSize: Orientation | null;
@@ -288,6 +292,8 @@ export interface SingleCallOutput extends Stage1Output {
 }
 
 export interface SingleCallPromptOptions extends Stage1PromptOptions {
+  /** 可选自定义 V3 单次分工系统提示词（留空回落内置 V3_SINGLE_SYSTEM）。 */
+  singleSystemPrompt?: string;
   directorExemplarsText?: string;
   nlOn: boolean;
   lockedSize: Orientation | null;

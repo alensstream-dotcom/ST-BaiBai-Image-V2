@@ -26,6 +26,10 @@ import type { STContext } from '@/st/context';
 function prompts(overrides: Partial<AutoTagPrompts> = {}): AutoTagPrompts {
   return {
     jailbreak: '',
+    v3SingleSystem: '',
+    v3Stage1System: '',
+    v3Stage2System: '',
+    v3DirectorExemplars: '',
     naiSpec: '',
     naiV5Spec: '',
     comfySpec: '',

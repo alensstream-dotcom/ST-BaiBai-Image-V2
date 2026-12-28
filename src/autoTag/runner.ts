@@ -514,7 +514,8 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         shotPolicy.mode,
       ]);
     const profile = autoTagProfile();
-    const useV3 = !profile.comic && profile.naiCharPrompts && settings.autoTag.pipelineVersion !== 'v2';
+    // NAI 4.5 / V5 非漫画插画统一固定走 V3；ComfyUI / WebUI / 漫画走各自原有流程。
+    const useV3 = !profile.comic && profile.naiCharPrompts;
     const versionMatches = captureRunVersion(live, floor, readSeed, useV3);
     const current = (expectedDelta?: string) => {
       if (run.owns() && versionMatches(getContext(), expectedDelta)) return true;
@@ -622,6 +623,10 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         minShots: promptOptions.minImages, maxShots: promptOptions.maxImages,
         usePreset, jailbreakPrompt: channel || !usePreset
           ? (promptOptions.prompts?.jailbreak ?? '').trim() || DEFAULT_JAILBREAK_PROMPT : '',
+        singleSystemPrompt: promptOptions.prompts?.v3SingleSystem ?? '',
+        stage1SystemPrompt: promptOptions.prompts?.v3Stage1System ?? '',
+        stage2SystemPrompt: promptOptions.prompts?.v3Stage2System ?? '',
+        customDirectorExemplarsText: promptOptions.prompts?.v3DirectorExemplars ?? '',
         bookMemoryText: memory?.text, userNote: local ? undefined : opts.note?.trim(),
         taskMode: slot ? 'slot' : focusGroups ? 'focus' : 'whole', taskHint,
         nlOn: profile.nl, lockedSize: profile.lockedSize, protagonistName: live.name1,
@@ -1047,7 +1052,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           ...raw.lintHints,
           ...lintHints.filter((h) => !raw.lintHints.some((x) => x.index === h.index && x.code === h.code)),
         ];
-        const enabled = settings.autoTag.groundingVerify !== false && !slot;
+        const enabled = !slot;
         const review =
           tape && continuityPolicy.reviewPolicy
             ? chooseVerification(
@@ -1182,14 +1187,12 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         ]
           .filter(Boolean)
           .join('\n');
-        const directorExemplarsText =
-          settings.autoTag.builtinVisualLibrary !== false
-            ? scanDirectorExemplars({
-                targetStoryText: exemplarScanInput,
-                nlOn: profile.nl,
-                lockedSize: profile.lockedSize,
-              }).text
-            : '';
+        const directorExemplarsText = scanDirectorExemplars({
+          targetStoryText: exemplarScanInput,
+          nlOn: profile.nl,
+          lockedSize: profile.lockedSize,
+          customLibraryText: promptOptions.prompts?.v3DirectorExemplars,
+        }).text;
         // Model-facing indices always refer to the original plan, even if the
         // first candidate was dropped. Only eligible indices enter the window.
         const allowed = new Set(group.indices.map((i) => sourceIndices[i]));

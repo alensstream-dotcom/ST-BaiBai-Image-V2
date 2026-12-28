@@ -250,6 +250,12 @@ export interface V3FloorPipelineParams extends Omit<Stage1PromptOptions, 'memory
   nlOn: boolean;
   lockedSize: Orientation | null;
   protagonistName?: string;
+  /** 可选自定义 V3 单次分工系统提示词（留空回落内置默认）。 */
+  singleSystemPrompt?: string;
+  /** 可选自定义 V3 第二棒系统提示词（留空回落内置默认）。 */
+  stage2SystemPrompt?: string;
+  /** 可选自定义导演范例库文本（留空使用内置 49 套默认库）。 */
+  customDirectorExemplarsText?: string;
   /** 兼容旧调用方。V3 不使用 V2 的失败重试次数。 */
   retries?: number;
   /** 仅供显式测试旧补翻行为，生产路径关闭。 */
@@ -301,14 +307,14 @@ async function requestOnce<T>(
 
 function prepareFloor(params: V3FloorPipelineParams) {
   const {
-    segments, storeBefore, minShots, maxShots, usePreset, jailbreakPrompt,
+    segments, storeBefore, minShots, maxShots, usePreset, jailbreakPrompt, stage1SystemPrompt,
     bookMemoryText, userNote, taskMode = 'whole', taskHint,
   } = params;
   const segmented = buildV3SegmentedStory(segments);
   const memoryBlock = storeBefore.buildStage1Memory(undefined, segmented.formattedText, params.floor);
   const prompt = {
     memoryBlock, formattedStory: segmented.formattedText, minShots, maxShots, usePreset,
-    jailbreakPrompt, bookMemoryText, userNote, taskMode, taskHint,
+    jailbreakPrompt, stage1SystemPrompt, bookMemoryText, userNote, taskMode, taskHint,
   };
   return { segmented, prompt };
 }
@@ -370,11 +376,23 @@ function withSilentZeroGuard<T extends Stage1Output>(
 }
 
 export async function runV3SingleCallPipeline(params: V3FloorPipelineParams) {
-  const { segments, nlOn, lockedSize } = params;
+  const { segments, nlOn, lockedSize, singleSystemPrompt, customDirectorExemplarsText } = params;
   const { segmented, prompt } = prepareFloor(params);
   const targetStoryText = segments.map(s => s.text).join('\n');
-  const exemplars = scanDirectorExemplars({ targetStoryText, nlOn, lockedSize, maxExemplars: 3 });
-  const messages = buildSingleCallMessages({ ...prompt, directorExemplarsText: exemplars.text, nlOn, lockedSize });
+  const exemplars = scanDirectorExemplars({
+    targetStoryText,
+    nlOn,
+    lockedSize,
+    maxExemplars: 3,
+    ...(customDirectorExemplarsText?.trim() ? { customLibraryText: customDirectorExemplarsText } : {}),
+  });
+  const messages = buildSingleCallMessages({
+    ...prompt,
+    ...(singleSystemPrompt?.trim() ? { singleSystemPrompt } : {}),
+    directorExemplarsText: exemplars.text,
+    nlOn,
+    lockedSize,
+  });
   const parse = withSilentZeroGuard(parseSingleCallOutput, targetStoryText.length, params.maxShots);
   const output = await requestOnce(params, messages, 'V3单次分工', parse);
   const { result, shots, resolveRef } = applyPlan(params, output, segmented);
@@ -392,7 +410,10 @@ export async function runV3SingleCallPipeline(params: V3FloorPipelineParams) {
 }
 
 export async function runV3FloorPipeline(params: V3FloorPipelineParams) {
-  const { segments, usePreset, jailbreakPrompt, nlOn, lockedSize, signal, allowMissingRetry = false } = params;
+  const {
+    segments, usePreset, jailbreakPrompt, stage2SystemPrompt, customDirectorExemplarsText,
+    nlOn, lockedSize, signal, allowMissingRetry = false,
+  } = params;
   const { segmented, prompt } = prepareFloor(params);
   const floorStoryLength = segments.map(s => s.text).join('\n').length;
   const parseStage1 = withSilentZeroGuard(parseStage1Output, floorStoryLength, params.maxShots);
@@ -402,12 +423,20 @@ export async function runV3FloorPipeline(params: V3FloorPipelineParams) {
   if (!shots.length) return result;
 
   const targetStoryText = shots.map(s => [s.action, s.evidence].filter(Boolean).join('\n')).join('\n');
-  const exemplars = scanDirectorExemplars({ targetStoryText, nlOn, lockedSize, maxExemplars: 3 });
+  const exemplars = scanDirectorExemplars({
+    targetStoryText,
+    nlOn,
+    lockedSize,
+    maxExemplars: 3,
+    ...(customDirectorExemplarsText?.trim() ? { customLibraryText: customDirectorExemplarsText } : {}),
+  });
   stats.exemplarIds = exemplars.matchedIds;
   const found = new Map<string, Stage2ImageOutput>();
   const translate = async (batch: ShotSnapshot[], isRetryMissing: boolean) => {
     const messages = buildStage2Messages({
-      snapshots: buildStage2Payload(batch), usePreset, jailbreakPrompt, directorExemplarsText: exemplars.text,
+      snapshots: buildStage2Payload(batch), usePreset, jailbreakPrompt,
+      ...(stage2SystemPrompt?.trim() ? { stage2SystemPrompt } : {}),
+      directorExemplarsText: exemplars.text,
       nlOn, lockedSize, isRetryMissing,
     });
     try {

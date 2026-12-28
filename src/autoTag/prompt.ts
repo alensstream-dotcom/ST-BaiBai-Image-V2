@@ -18,7 +18,6 @@ import {
   fetchWorldInfo,
 } from '@/autoTag/context';
 import type { BookMemoryContext } from '@/autoTag/bookMemory';
-import { scanBuiltinVisualLibrary } from '@/autoTag/builtinVisualLibrary';
 import { scanDirectorExemplars } from '@/autoTag/directorExemplarLibrary';
 import { buildRecentWardrobeBlock } from '@/autoTag/wardrobe';
 import { isAiStoryMessage, isStoryMessage, type STContext } from '@/st/context';
@@ -496,25 +495,17 @@ ${comicSizeRule}
   if (charCard) messages.push({ role: 'system', content: buildCharCardSystem(charCard) });
   if (persona) messages.push({ role: 'system', content: buildPersonaSystem(persona) });
   if (worldInfo) messages.push({ role: 'system', content: buildWorldInfoSystem(worldInfo) });
-  // 插件内置服装与场景光影词库（W6 + E4）：独立与预设模式均生效，仅扫当前目标楼纯剧情
-  // （严禁扫前楼历史，防止上一楼层的泳衣/清晨/旧场景词条跨楼污染当前帧，即 A05 隔离；
-  // 跨楼服装延续由 wardrobeBlock 独立维护），且自动与外部酒馆世界书去重。
-  if (!profile.comic && options.builtinVisualLibrary !== false) {
+  // 非漫画 NAI 4.5 / V5 默认已由 V3 接管；此处仅保留兼容路径的导演范例按需注入。
+  if (!profile.comic && naiCharPromptsOn) {
     const targetPureText = preparedTarget.segments.map(s => s.text).join('\n');
-    const builtinHit = scanBuiltinVisualLibrary([targetPureText], worldInfo);
-    if (builtinHit.text) {
-      messages.push({ role: 'system', content: builtinHit.text });
-    }
-    // NAI 4.5 / V5 原生多角色插画：按本楼剧情戏码动态注入 Top-3 完整导演范例卡（严格门控不污染 ComfyUI / NAI3 / 漫画）
-    if (naiCharPromptsOn) {
-      const directorHit = scanDirectorExemplars({
-        targetStoryText: targetPureText,
-        nlOn,
-        lockedSize: profile.lockedSize,
-      });
-      if (directorHit.text) {
-        messages.push({ role: 'system', content: directorHit.text });
-      }
+    const directorHit = scanDirectorExemplars({
+      targetStoryText: targetPureText,
+      nlOn,
+      lockedSize: profile.lockedSize,
+      customLibraryText: options.prompts?.v3DirectorExemplars,
+    });
+    if (directorHit.text) {
+      messages.push({ role: 'system', content: directorHit.text });
     }
   }
   // 后端书写规范(ComfyUI/NAI)压在固定协议之前;无适用规范时不占消息位。

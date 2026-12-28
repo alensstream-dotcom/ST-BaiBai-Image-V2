@@ -164,7 +164,7 @@ export function collectRuntimeSnapshot(): ExportRuntimeSnapshot {
     backend,
     imageModel,
     orientationLock: activeOrientationLock(),
-    pipelineVersion: settings.autoTag.pipelineVersion ?? 'v3',
+    pipelineVersion: 'v3',
     v3CallMode: settings.autoTag.v3CallMode ?? 'single',
     minImages: settings.autoTag.minImages,
     maxImages: settings.autoTag.maxImages,

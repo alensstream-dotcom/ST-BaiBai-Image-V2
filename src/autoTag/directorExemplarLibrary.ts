@@ -900,6 +900,8 @@ export interface DirectorExemplarScanOptions {
   lockedSize: Orientation | null;
   /** 每楼最多注入几张完整范例卡（默认 3，硬上限防撑爆上下文） */
   maxExemplars?: number;
+  /** 用户在「自定义提示词」中编辑的范例库文本；留空则使用内置 49 套默认库。 */
+  customLibraryText?: string;
 }
 
 export interface DirectorExemplarScanResult {
@@ -907,13 +909,233 @@ export interface DirectorExemplarScanResult {
   text: string;
 }
 
+export const DEFAULT_DIRECTOR_PREAMBLE: readonly string[] = [
+  '【本楼按需导演范例参考（仅用于学习构图、物理受力、机位、全肢体预算与自然语言组织方式）】',
+  '⚠ 铁律：(1) 选帧隔离：先严格按正文 7 档剧情优先级选定要画的瞬间，再对照下方相符范例；未选中的动作直接忽略，绝不为了用范例而强行多选帧！',
+  '(2) 事实优先：永远服从正文 0.1 秒瞬时状态（悬停/未接触时留间隙）、角色固定外貌与锁定服装指纹，绝不照抄范例里的外貌、衣物或未发生的接触！',
+  '(3) 视角与景深双向权衡（优先 POV！）：凡男主在场直接面向/接触/压制/被侍奉于女主且 POV 看得清动作全貌的戏码（如俯视按双腕+揉胸、壁咚、仰视膝枕、汽车后座捧脸、花洒湿身壁咚、项圈牵绳俯视、玄关系领带、传教士/骑乘/后入/侍奉、两女 FFM 侍奉），优先使用第一人称 pov（天然消除男主躯干后背遮挡与近侧袖子串接，最大化代入感！）；仅当 POV 会看不全（双人唇吻/深吻、背后抱/背后挟持、背人公主抱扛肩、餐桌下切面、地板碎手机全景、侧角舔阴、正立私处特写）或旁观 2 名以上其他人互动作时，才果断切第三人称外部视角！',
+  '(4) 物理与全肢体核查：逐人核查重力贴合、左右双臂双腿零失踪零多余、武器握柄与停点不穿模、地面物件真实透视平面；举一反三组合新动作。',
+];
+
+function formatRegexToken(re: RegExp): string {
+  return `/${re.source}/${re.flags}`;
+}
+
+function escapeRegexLiteral(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function parseMatcherToken(raw: string): RegExp[] {
+  const s = raw.trim();
+  if (!s) return [];
+  if (s === '*' || s === '全部' || s === '始终') return [/[\s\S]/];
+  const regexMatch = s.match(/^\/([\s\S]+)\/([gimsuy]*)$/);
+  if (regexMatch) {
+    try {
+      return [new RegExp(regexMatch[1], regexMatch[2])];
+    } catch {
+      return [new RegExp(escapeRegexLiteral(regexMatch[1]), 'i')];
+    }
+  }
+  return s
+    .split(/[,，、]+/)
+    .map(part => part.trim())
+    .filter(Boolean)
+    .map(part => new RegExp(escapeRegexLiteral(part), 'i'));
+}
+
+/** 将内置导演总则与全部 49 套范例卡序列化为易读可编辑的纯文本格式（供设置页「自定义提示词」编辑）。 */
+export function serializeDirectorExemplarsToText(
+  exemplars: readonly DirectorExemplar[] = DIRECTOR_EXEMPLARS,
+  preamble: readonly string[] = DEFAULT_DIRECTOR_PREAMBLE,
+): string {
+  const blocks: string[] = [
+    '# 导演总则（每楼命中范例时自动附带在范例卡前面）',
+    ...preamble,
+    '',
+    '# 以下为按剧情关键词自动匹配的范例卡（每楼按命中分数最多注入前 3 张；可直接修改、删除，或按相同格式在末尾新增）',
+    '# 提示：关键词支持普通中文词（逗号分隔，如：公主抱, 横抱）、正则（如：/(?:公主抱|横抱)/）或写 * 表示每楼必中。',
+  ];
+
+  for (const ex of exemplars) {
+    blocks.push('');
+    blocks.push(`=== [${ex.id}] ${ex.title} ===`);
+    blocks.push(`优先级: ${ex.priority}`);
+    blocks.push(`画幅: ${ex.size}`);
+    for (const re of ex.anyMatchers) {
+      blocks.push(`关键词: ${formatRegexToken(re)}`);
+    }
+    for (const tuple of ex.cooccurMatchers ?? []) {
+      const parts = tuple.filter((r): r is RegExp => Boolean(r)).map(formatRegexToken);
+      if (parts.length >= 2) blocks.push(`共现: ${parts.join(' + ')}`);
+    }
+    blocks.push(`导演思路: ${ex.directorNote}`);
+    blocks.push(`Base.tag: ${ex.baseTag}`);
+    blocks.push(`Base.nl: ${ex.baseNl}`);
+    blocks.push('角色分工:');
+    for (const c of ex.chars) {
+      blocks.push(`- ${c}`);
+    }
+  }
+
+  return blocks.join('\n');
+}
+
+export const DEFAULT_DIRECTOR_EXEMPLARS_TEXT = serializeDirectorExemplarsToText();
+
+interface ParsedDirectorLibrary {
+  preamble: string[];
+  exemplars: DirectorExemplar[];
+  /** 用户删掉卡片格式、只写了自由纯文本参考时的兜底文本。 */
+  rawFallback?: string;
+}
+
+let cachedCustomText = '';
+let cachedParsedLibrary: ParsedDirectorLibrary | null = null;
+
+/** 解析用户在「自定义提示词」中编辑的导演范例库文本（高度容错，不抛异常）。 */
+export function parseDirectorExemplarsText(rawText: string): ParsedDirectorLibrary {
+  const source = String(rawText ?? '').replace(/\r\n/g, '\n').trim();
+  if (!source) {
+    return { preamble: [...DEFAULT_DIRECTOR_PREAMBLE], exemplars: [...DIRECTOR_EXEMPLARS] };
+  }
+  if (cachedParsedLibrary && cachedCustomText === source) return cachedParsedLibrary;
+
+  const lines = source.split('\n');
+  const preamble: string[] = [];
+  const exemplars: DirectorExemplar[] = [];
+  let current: {
+    id: string;
+    title: string;
+    priority: number;
+    size: Orientation;
+    anyMatchers: RegExp[];
+    cooccurMatchers: Array<[RegExp, RegExp, RegExp?]>;
+    directorNote: string;
+    baseTag: string;
+    baseNl: string;
+    chars: string[];
+  } | null = null;
+  let inChars = false;
+
+  const flush = () => {
+    if (!current) return;
+    if (current.directorNote || current.baseTag || current.chars.length) {
+      exemplars.push({
+        id: current.id,
+        title: current.title || current.id,
+        priority: current.priority,
+        anyMatchers: current.anyMatchers.length ? current.anyMatchers : [/[\s\S]/],
+        ...(current.cooccurMatchers.length ? { cooccurMatchers: current.cooccurMatchers } : {}),
+        size: current.size,
+        directorNote: current.directorNote,
+        baseTag: current.baseTag,
+        baseNl: current.baseNl,
+        chars: current.chars,
+      });
+    }
+    current = null;
+    inChars = false;
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+
+    const headMatch = line.match(/^===\s*(?:\[([^\]]+)\]\s*)?(.+?)\s*===$/);
+    if (headMatch) {
+      flush();
+      const id = (headMatch[1] || `custom_${exemplars.length + 1}`).trim();
+      const title = (headMatch[2] || id).trim();
+      current = {
+        id,
+        title,
+        priority: 7,
+        size: 'portrait',
+        anyMatchers: [],
+        cooccurMatchers: [],
+        directorNote: '',
+        baseTag: '',
+        baseNl: '',
+        chars: [],
+      };
+      continue;
+    }
+
+    if (!current) {
+      preamble.push(line);
+      continue;
+    }
+
+    const fieldMatch = line.match(/^(优先级|画幅|关键词|共现|导演思路|Base\.tag|Base\.nl|角色分工)\s*[:：]\s*(.*)$/i);
+    if (fieldMatch) {
+      const key = fieldMatch[1].toLowerCase();
+      const val = fieldMatch[2].trim();
+      inChars = key === '角色分工';
+      if (key === '优先级') {
+        const n = Number(val);
+        if (Number.isFinite(n)) current.priority = n;
+      } else if (key === '画幅') {
+        current.size = val === 'landscape' ? 'landscape' : 'portrait';
+      } else if (key === '关键词') {
+        current.anyMatchers.push(...parseMatcherToken(val));
+      } else if (key === '共现') {
+        const parts = val
+          .split(/\s+\+\s+/)
+          .map(p => parseMatcherToken(p)[0])
+          .filter((r): r is RegExp => Boolean(r));
+        if (parts.length >= 2) {
+          current.cooccurMatchers.push([parts[0], parts[1], parts[2]]);
+        }
+      } else if (key === '导演思路') {
+        current.directorNote = current.directorNote ? `${current.directorNote} ${val}` : val;
+      } else if (key === 'base.tag') {
+        current.baseTag = val;
+      } else if (key === 'base.nl') {
+        current.baseNl = val;
+      } else if (key === '角色分工' && val) {
+        current.chars.push(val.replace(/^-\s*/, '').trim());
+      }
+      continue;
+    }
+
+    if (inChars || line.startsWith('- ')) {
+      current.chars.push(line.replace(/^-\s*/, '').trim());
+      inChars = true;
+    } else if (current.directorNote) {
+      current.directorNote += ' ' + line;
+    }
+  }
+  flush();
+
+  const parsed: ParsedDirectorLibrary = exemplars.length
+    ? { preamble: preamble.length ? preamble : [...DEFAULT_DIRECTOR_PREAMBLE], exemplars }
+    : { preamble: [], exemplars: [], rawFallback: source };
+
+  cachedCustomText = source;
+  cachedParsedLibrary = parsed;
+  return parsed;
+}
+
 /**
  * 扫描当前目标楼层纯正文，按「同段/相邻段双词/三词语义共现 + 单规则命中 + 高危优先级」
- * 从 49 套单原型全库动态挑选最契合的 Top-K（默认 <=3）张完整导演范例卡，供 Pass-1 与 Pass-2 同源共享。
+ * 从全库动态挑选最契合的 Top-K（默认 <=3）张完整导演范例卡，供单次分工与双棒模式同源共享。
  */
 export function scanDirectorExemplars(options: DirectorExemplarScanOptions): DirectorExemplarScanResult {
   const cleaned = stripImageTags(options.targetStoryText || '').trim();
   if (!cleaned) return { matchedIds: [], text: '' };
+
+  const customRaw = options.customLibraryText?.trim() ?? '';
+  let activeExemplars: readonly DirectorExemplar[] = DIRECTOR_EXEMPLARS;
+  let activePreamble: readonly string[] = DEFAULT_DIRECTOR_PREAMBLE;
+  if (customRaw) {
+    const parsed = parseDirectorExemplarsText(customRaw);
+    if (parsed.rawFallback) {
+      return { matchedIds: ['custom_raw'], text: parsed.rawFallback };
+    }
+    activeExemplars = parsed.exemplars;
+    activePreamble = parsed.preamble;
+  }
 
   const paragraphs = cleaned
     .split(/\n+/)
@@ -929,7 +1151,7 @@ export function scanDirectorExemplars(options: DirectorExemplarScanOptions): Dir
   if (!windows.length) windows.push(cleaned);
 
   const scored: Array<{ ex: DirectorExemplar; score: number }> = [];
-  for (const ex of DIRECTOR_EXEMPLARS) {
+  for (const ex of activeExemplars) {
     let score = 0;
     for (const re of ex.anyMatchers) {
       if (re.test(cleaned)) {
@@ -955,13 +1177,7 @@ export function scanDirectorExemplars(options: DirectorExemplarScanOptions): Dir
   const limit = Math.max(1, Math.min(3, options.maxExemplars ?? 3));
   const picked = scored.slice(0, limit).map(item => item.ex);
 
-  const lines: string[] = [
-    '【本楼按需导演范例参考（仅用于学习构图、物理受力、机位、全肢体预算与自然语言组织方式）】',
-    '⚠ 铁律：(1) 选帧隔离：先严格按正文 7 档剧情优先级选定要画的瞬间，再对照下方相符范例；未选中的动作直接忽略，绝不为了用范例而强行多选帧！',
-    '(2) 事实优先：永远服从正文 0.1 秒瞬时状态（悬停/未接触时留间隙）、角色固定外貌与锁定服装指纹，绝不照抄范例里的外貌、衣物或未发生的接触！',
-    '(3) 视角与景深双向权衡（优先 POV！）：凡男主在场直接面向/接触/压制/被侍奉于女主且 POV 看得清动作全貌的戏码（如俯视按双腕+揉胸、壁咚、仰视膝枕、汽车后座捧脸、花洒湿身壁咚、项圈牵绳俯视、玄关系领带、传教士/骑乘/后入/侍奉、两女 FFM 侍奉），优先使用第一人称 pov（天然消除男主躯干后背遮挡与近侧袖子串接，最大化代入感！）；仅当 POV 会看不全（双人唇吻/深吻、背后抱/背后挟持、背人公主抱扛肩、餐桌下切面、地板碎手机全景、侧角舔阴、正立私处特写）或旁观 2 名以上其他人互动作时，才果断切第三人称外部视角！',
-    '(4) 物理与全肢体核查：逐人核查重力贴合、左右双臂双腿零失踪零多余、武器握柄与停点不穿模、地面物件真实透视平面；举一反三组合新动作。',
-  ];
+  const lines: string[] = [...activePreamble];
 
   picked.forEach((ex, idx) => {
     const sizeText = options.lockedSize ? `${options.lockedSize}（已按渠道画幅锁覆盖）` : ex.size;

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { DIRECTOR_EXEMPLARS, scanDirectorExemplars } from './directorExemplarLibrary';
+import {
+  DEFAULT_DIRECTOR_EXEMPLARS_TEXT,
+  DIRECTOR_EXEMPLARS,
+  parseDirectorExemplarsText,
+  scanDirectorExemplars,
+  serializeDirectorExemplarsToText,
+} from './directorExemplarLibrary';
 
 describe('directorExemplarLibrary', () => {
   it('ships 54 distinct single-prototype director exemplars with unique ids', () => {
@@ -144,5 +150,57 @@ describe('directorExemplarLibrary', () => {
     expect(deepKiss.matchedIds).toContain('D53_2p_deep_kiss');
     expect(deepKiss.matchedIds).not.toContain('D08_2p_kabedon_wall_kiss');
     expect(deepKiss.text).toContain('three-quarter view');
+  });
+
+  it('round-trips all 54 built-in exemplars via editable text and applies custom cards / wildcards / raw notes', () => {
+    expect(DEFAULT_DIRECTOR_EXEMPLARS_TEXT).toBe(serializeDirectorExemplarsToText());
+    const parsed = parseDirectorExemplarsText(DEFAULT_DIRECTOR_EXEMPLARS_TEXT);
+    expect(parsed.exemplars).toHaveLength(54);
+    expect(parsed.preamble.length).toBeGreaterThanOrEqual(4);
+
+    // 自定义新增一张姿势范例卡（支持普通中文词 + * 必中）
+    const customText = `
+【自定义导演总则】
+=== [C_CUSTOM_SPIN] 旋转托举 ===
+优先级: 10
+画幅: landscape
+关键词: 旋转托举, 空中转圈
+导演思路: 侧面中景展示双手稳托腰侧。
+Base.tag: 1girl, 1boy, lifting another, medium shot, from side
+Base.nl: He lifts her waist spinning in warm light.
+角色分工:
+- 男主: boy, hands on waist, source#lifting
+- 女主: girl, arms out, target#lifting
+
+=== [C_ALWAYS] 通用光影规范 ===
+优先级: 5
+画幅: portrait
+关键词: *
+导演思路: 永远保持柔和体积光。
+Base.tag: volumetric lighting
+Base.nl: Soft light fills the frame.
+角色分工:
+- 主体: girl, soft rim light
+`;
+    const hit = scanDirectorExemplars({
+      targetStoryText: '他在夕阳下把她旋转托举起来。',
+      nlOn: true,
+      lockedSize: null,
+      customLibraryText: customText,
+    });
+    expect(hit.matchedIds).toEqual(['C_CUSTOM_SPIN', 'C_ALWAYS']);
+    expect(hit.text).toContain('【自定义导演总则】');
+    expect(hit.text).toContain('lifting another');
+    expect(hit.text).toContain('volumetric lighting');
+
+    // 用户删掉卡片结构只写纯文本参考时，降级整段注入不报错
+    const rawOnly = scanDirectorExemplars({
+      targetStoryText: '两人并肩散步。',
+      nlOn: true,
+      lockedSize: null,
+      customLibraryText: '自定义纯文本构图提醒：多用三分法构图。',
+    });
+    expect(rawOnly.matchedIds).toEqual(['custom_raw']);
+    expect(rawOnly.text).toBe('自定义纯文本构图提醒：多用三分法构图。');
   });
 });
