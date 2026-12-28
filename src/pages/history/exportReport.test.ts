@@ -10,9 +10,12 @@ import {
   buildFloorDiagnosticReport,
   buildFloorZipArchive,
   buildHistoryBatchReport,
+  buildMultiFloorDiagnosticReport,
+  buildMultiFloorZipArchive,
   collectRuntimeSnapshot,
   extractFloorFromRecord,
   listExportableFloors,
+  parseFloorSelectionInput,
 } from './exportReport';
 
 function makeTag(tag: string, nl = '', chars: Array<{ name: string; tag: string; nl?: string }> = []): string {
@@ -248,5 +251,58 @@ describe('请求历史与单楼排错包导出', () => {
       now: new Date(2026, 11, 28, 20, 45),
     });
     expect(name).toBe('bbi-测试_书_名-F87-20261228-2045.zip');
+
+    expect(
+      buildExportFileName('multi_floor_json', {
+        floors: [12, 10, 11],
+        characterName: '测试书目',
+        now: new Date(2026, 11, 28, 20, 45),
+      }),
+    ).toBe('bbi-测试书目-F10-F12-20261228-2045.json');
+
+    expect(
+      buildExportFileName('multi_floor_zip', {
+        floors: [3, 7, 12],
+        characterName: '测试书目',
+        now: new Date(2026, 11, 28, 20, 45),
+      }),
+    ).toBe('bbi-测试书目-F3-F12-3floors-20261228-2045.zip');
+  });
+
+  it('解析多楼范围表达式并一次性导出多楼纯 JSON 与单包 ZIP', async () => {
+    expect(parseFloorSelectionInput('F3, 1-2、5~6，F2')).toEqual([1, 2, 3, 5, 6]);
+    expect(parseFloorSelectionInput('10-5, 20', 12)).toEqual([5, 6, 7, 8, 9, 10]);
+    expect(parseFloorSelectionInput('abc, -1')).toEqual([]);
+
+    const { ctx } = makeCtx();
+    const multi = buildMultiFloorDiagnosticReport({
+      ctx,
+      floors: [2, 1, 2],
+      historyRecords: sampleHistory,
+      userNote: '1-2 楼连查',
+    });
+    expect(multi.kind).toBe('multi_floor_diagnostic');
+    expect(multi.meta.floors).toEqual([1, 2]);
+    expect(multi.meta.floorCount).toBe(2);
+    expect(multi.meta.totalSlots).toBe(2);
+    expect(multi.meta.totalImages).toBe(2);
+    expect(multi.floors.map(f => f.meta.floor)).toEqual([1, 2]);
+
+    const fakePng = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const fakeJpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+    const { bytes, imageCount, failedCount } = await buildMultiFloorZipArchive(multi, async path =>
+      path.endsWith('.png') ? fakePng : fakeJpg,
+    );
+    expect(imageCount).toBe(2);
+    expect(failedCount).toBe(0);
+
+    const unpacked = unzipSync(bytes);
+    expect(Object.keys(unpacked).sort()).toEqual([
+      'README.txt',
+      'images/F2_0.png',
+      'images/F2_1.jpg',
+      'report.json',
+    ]);
+    expect(strFromU8(unpacked['README.txt'])).toContain('共 2 个楼层 [F1, F2]');
   });
 });

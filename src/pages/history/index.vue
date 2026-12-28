@@ -10,10 +10,13 @@ import {
   buildFloorDiagnosticReport,
   buildFloorZipArchive,
   buildHistoryBatchReport,
+  buildMultiFloorDiagnosticReport,
+  buildMultiFloorZipArchive,
   downloadJsonReport,
   downloadZipBytes,
   extractFloorFromRecord,
   listExportableFloors,
+  parseFloorSelectionInput,
   type ExportableFloorOption,
 } from './exportReport';
 import {
@@ -173,7 +176,8 @@ type ExportMode = 'floor' | 'batch';
 const exportOpen = ref(false);
 const exportMode = ref<ExportMode>('floor');
 const exportFloors = ref<ExportableFloorOption[]>([]);
-const exportFloor = ref<number>(0);
+const selectedFloors = ref<number[]>([]);
+const exportRangeInput = ref('');
 const exportIncludeImages = ref(true);
 const exportIncludeMessages = ref(true);
 const exportNote = ref('');
@@ -192,22 +196,68 @@ function openExportModal(presetFloor?: number): void {
   const ctx = getContext();
   const list = listExportableFloors(ctx, records);
   exportFloors.value = list;
+  exportRangeInput.value = '';
   if (typeof presetFloor === 'number' && Number.isInteger(presetFloor) && presetFloor >= 0) {
-    exportFloor.value = presetFloor;
+    selectedFloors.value = [presetFloor];
     exportMode.value = 'floor';
   } else if (list.length > 0) {
-    exportFloor.value = list[0].floor;
+    selectedFloors.value = [list[0].floor];
     exportMode.value = 'floor';
   } else {
+    selectedFloors.value = [];
     exportMode.value = 'batch';
   }
   exportNote.value = '';
   exportOpen.value = true;
 }
 
-const selectedFloorMeta = computed(() =>
-  exportFloors.value.find(item => item.floor === exportFloor.value) ?? null,
+const sortedSelectedFloors = computed(() =>
+  [...new Set(selectedFloors.value.filter(n => Number.isInteger(n) && n >= 0))].sort((a, b) => a - b),
 );
+
+const selectedSummary = computed(() => {
+  const byFloor = new Map(exportFloors.value.map(item => [item.floor, item]));
+  let tags = 0;
+  let images = 0;
+  for (const f of sortedSelectedFloors.value) {
+    const meta = byFloor.get(f);
+    if (meta) {
+      tags += meta.tagCount;
+      images += meta.imageCount;
+    }
+  }
+  return { floors: sortedSelectedFloors.value.length, tags, images };
+});
+
+function toggleFloorSelection(floor: number): void {
+  const set = new Set(selectedFloors.value);
+  if (set.has(floor)) set.delete(floor);
+  else set.add(floor);
+  selectedFloors.value = [...set];
+}
+
+function selectRecentFloors(count: number): void {
+  selectedFloors.value = exportFloors.value.slice(0, count).map(item => item.floor);
+}
+
+function selectAllFloors(): void {
+  selectedFloors.value = exportFloors.value.map(item => item.floor);
+}
+
+function clearSelectedFloors(): void {
+  selectedFloors.value = [];
+}
+
+function applyFloorRangeInput(): void {
+  const maxFloor = Math.max(0, (getContext()?.chat?.length ?? 1) - 1);
+  const parsed = parseFloorSelectionInput(exportRangeInput.value, maxFloor);
+  if (!parsed.length) {
+    notify('warning', '未识别到有效楼层号，支持如 72, 73 或 121-130');
+    return;
+  }
+  selectedFloors.value = parsed;
+  notify('info', `已按范围选中 ${parsed.length} 个楼层`);
+}
 
 async function doExportFloor(
   floor: number,
@@ -233,7 +283,45 @@ async function doExportFloor(
   } else {
     const filename = buildExportFileName('floor_json', { floor, characterName: charName });
     downloadJsonReport(report, filename);
-    notify('success', `已导出第 ${floor} 楼诊断 JSON（${report.slots.length} 帧）`);
+    notify('success', `已导出第 ${floor} 楼纯文字诊断 JSON（${report.slots.length} 帧，不含图片）`);
+  }
+}
+
+async function doExportMultipleFloors(
+  floors: readonly number[],
+  includeImages: boolean,
+  includeMessages: boolean,
+  note = '',
+): Promise<void> {
+  if (floors.length === 1) {
+    await doExportFloor(floors[0], includeImages, includeMessages, note);
+    return;
+  }
+  const ctx = getContext();
+  const report = buildMultiFloorDiagnosticReport({
+    ctx,
+    floors,
+    historyRecords: records,
+    includeLlmMessages: includeMessages,
+    userNote: note,
+  });
+  const charName = report.meta.characterName;
+  if (includeImages) {
+    const { bytes, imageCount, failedCount } = await buildMultiFloorZipArchive(report);
+    const filename = buildExportFileName('multi_floor_zip', { floors: report.meta.floors, characterName: charName });
+    downloadZipBytes(bytes, filename);
+    const failTip = failedCount ? `（${failedCount} 张图读取失败已记入日志）` : '';
+    notify(
+      'success',
+      `已导出 ${report.meta.floorCount} 个楼层排错包（共 ${report.meta.totalSlots} 帧 / ${imageCount} 张图）${failTip}`,
+    );
+  } else {
+    const filename = buildExportFileName('multi_floor_json', { floors: report.meta.floors, characterName: charName });
+    downloadJsonReport(report, filename);
+    notify(
+      'success',
+      `已导出 ${report.meta.floorCount} 个楼层纯文字诊断 JSON（共 ${report.meta.totalSlots} 帧，不含图片）`,
+    );
   }
 }
 
@@ -242,12 +330,22 @@ async function runModalExport(): Promise<void> {
   exporting.value = true;
   try {
     if (exportMode.value === 'floor') {
-      const floor = Number(exportFloor.value);
-      if (!Number.isInteger(floor) || floor < 0) {
-        notify('warning', '请输入有效的楼层号（≥ 0 的整数）');
+      let targetFloors = sortedSelectedFloors.value;
+      // 若用户手输了区间但忘记先点「应用」，直接帮他解析应用
+      if (!targetFloors.length && exportRangeInput.value.trim()) {
+        const maxFloor = Math.max(0, (getContext()?.chat?.length ?? 1) - 1);
+        targetFloors = parseFloorSelectionInput(exportRangeInput.value, maxFloor);
+      }
+      if (!targetFloors.length) {
+        notify('warning', '请至少选择或输入 1 个楼层');
         return;
       }
-      await doExportFloor(floor, exportIncludeImages.value, exportIncludeMessages.value, exportNote.value);
+      await doExportMultipleFloors(
+        targetFloors,
+        exportIncludeImages.value,
+        exportIncludeMessages.value,
+        exportNote.value,
+      );
       exportOpen.value = false;
     } else {
       const target = shown.value;
@@ -466,30 +564,53 @@ function exportSingleRecord(record: HistoryRecord): void {
 
           <template v-if="exportMode === 'floor'">
             <p class="bbi-field-hint">
-              一次性打包该楼剧情原文、前楼衔接、每张图提示词、V3 角色前后档案与关联请求记录；刷新页面清空历史后仍可按楼层导出。
+              支持单楼或多楼一次导出（剧情原文、前楼衔接、每张图提示词、V3 角色前后档案与关联请求）；刷新清空内存历史后仍可按楼层导出。
             </p>
 
-            <label class="bbi-export-field">
-              <span class="bbi-export-label">选择楼层</span>
-              <select
-                v-if="exportFloors.length"
-                v-model.number="exportFloor"
-                class="bbi-input"
-              >
-                <option v-for="item in exportFloors" :key="item.floor" :value="item.floor">
-                  第 {{ item.floor }} 楼 · {{ item.tagCount }} 帧 / {{ item.imageCount }} 图{{ item.preview ? ` · ${item.preview}` : '' }}
-                </option>
-              </select>
-              <input
-                v-else
-                v-model.number="exportFloor"
-                type="number"
-                min="0"
-                step="1"
-                class="bbi-input"
-                placeholder="输入楼层号（如 87）"
-              />
-            </label>
+            <div class="bbi-export-field">
+              <div class="bbi-export-label-row">
+                <span class="bbi-export-label">
+                  选择楼层（已选 {{ selectedSummary.floors }} 楼 · {{ selectedSummary.tags }} 帧 · {{ selectedSummary.images }} 图）
+                </span>
+              </div>
+
+              <div v-if="exportFloors.length" class="bbi-export-quick">
+                <button class="bbi-chip-btn" type="button" @click="selectRecentFloors(1)">最新 1 楼</button>
+                <button class="bbi-chip-btn" type="button" @click="selectRecentFloors(5)">最近 5 楼</button>
+                <button class="bbi-chip-btn" type="button" @click="selectRecentFloors(10)">最近 10 楼</button>
+                <button class="bbi-chip-btn" type="button" @click="selectAllFloors()">全选</button>
+                <button class="bbi-chip-btn" type="button" @click="clearSelectedFloors()">清空</button>
+              </div>
+
+              <div class="bbi-export-range">
+                <input
+                  v-model="exportRangeInput"
+                  type="text"
+                  class="bbi-input"
+                  placeholder="范围或散选，如：121-130 或 72, 73, 95"
+                  @keydown.enter.prevent="applyFloorRangeInput"
+                />
+                <button class="bbi-btn bbi-btn-sm" type="button" @click="applyFloorRangeInput">选中</button>
+              </div>
+
+              <div v-if="exportFloors.length" class="bbi-floor-checklist" role="group" aria-label="可导出楼层列表">
+                <label
+                  v-for="item in exportFloors"
+                  :key="item.floor"
+                  class="bbi-floor-item"
+                  :class="{ 'is-checked': selectedFloors.includes(item.floor) }"
+                >
+                  <input
+                    type="checkbox"
+                    :checked="selectedFloors.includes(item.floor)"
+                    @change="toggleFloorSelection(item.floor)"
+                  />
+                  <span class="bbi-floor-no">F{{ item.floor }}</span>
+                  <span class="bbi-floor-meta">{{ item.tagCount }}帧/{{ item.imageCount }}图</span>
+                  <span class="bbi-floor-prev">{{ item.preview || '（无正文预览）' }}</span>
+                </label>
+              </div>
+            </div>
 
             <label class="bbi-export-field">
               <span class="bbi-export-label">问题备注（可选，方便快速定位）</span>
@@ -497,21 +618,26 @@ function exportSingleRecord(record: HistoryRecord): void {
                 v-model="exportNote"
                 type="text"
                 class="bbi-input"
-                placeholder="例如：第 2 张裙子颜色不对、第 4 张多了一只手"
+                placeholder="例如：F72 漏图、F120 第 2 张衣服不对"
               />
             </label>
 
             <label class="bbi-export-check">
               <input v-model="exportIncludeImages" type="checkbox" />
               <span>
-                同时打包该楼已生成图片（导出 <code>.zip</code>，最方便发给 AI 看图对照）
-                <template v-if="selectedFloorMeta"> — 当前楼共 {{ selectedFloorMeta.imageCount }} 张</template>
+                同时打包已生成图片（导出 <code>.zip</code>；取消勾选则导出轻量纯文本 <code>.json</code>）
               </span>
             </label>
+            <p
+              v-if="exportIncludeImages && selectedSummary.images >= 20"
+              class="bbi-field-hint"
+            >
+              提示：当前已选 {{ selectedSummary.images }} 张图，ZIP 文件会比较大；如果只需排查剧情/提示词/人物档案，取消勾选图片即可极速导出纯 JSON。
+            </p>
 
             <label class="bbi-export-check">
               <input v-model="exportIncludeMessages" type="checkbox" />
-              <span>附带本楼副 API 完整提示词与原始返回</span>
+              <span>附带所选楼层的副 API 完整提示词与原始返回</span>
             </label>
           </template>
 
@@ -532,13 +658,21 @@ function exportSingleRecord(record: HistoryRecord): void {
           <button
             class="bbi-btn bbi-btn-primary"
             type="button"
-            :disabled="exporting || (exportMode === 'batch' && !shown.length)"
+            :disabled="exporting || (exportMode === 'batch' && !shown.length) || (exportMode === 'floor' && !selectedSummary.floors && !exportRangeInput.trim())"
             @click="runModalExport"
           >
             <Icon name="download" />
             <template v-if="exporting">打包中…</template>
             <template v-else-if="exportMode === 'floor'">
-              导出第 {{ exportFloor }} 楼 ({{ exportIncludeImages ? '.zip' : '.json' }})
+              <template v-if="selectedSummary.floors === 1">
+                导出第 {{ sortedSelectedFloors[0] }} 楼 ({{ exportIncludeImages ? '.zip' : '.json' }})
+              </template>
+              <template v-else-if="selectedSummary.floors > 1">
+                导出 {{ selectedSummary.floors }} 个楼层 ({{ exportIncludeImages ? '.zip' : '.json' }})
+              </template>
+              <template v-else>
+                导出楼层 ({{ exportIncludeImages ? '.zip' : '.json' }})
+              </template>
             </template>
             <template v-else>导出历史 (.json)</template>
           </button>
@@ -797,6 +931,87 @@ function exportSingleRecord(record: HistoryRecord): void {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--bbi-ink-soft);
+}
+.bbi-export-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bbi-export-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bbi-chip-btn {
+  border: 1px solid var(--bbi-line);
+  border-radius: var(--bbi-radius-pill);
+  background: var(--bbi-surface-2);
+  color: var(--bbi-ink-soft);
+  padding: 3px 10px;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color var(--bbi-dur) var(--bbi-ease), color var(--bbi-dur) var(--bbi-ease);
+}
+.bbi-chip-btn:hover {
+  border-color: var(--bbi-accent);
+  color: var(--bbi-ink);
+}
+.bbi-export-range {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bbi-export-range .bbi-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.bbi-floor-checklist {
+  max-height: 190px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--bbi-line);
+  border-radius: var(--bbi-radius-sm);
+  background: var(--bbi-surface-2);
+}
+.bbi-floor-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--bbi-radius-sm);
+  font-size: 12px;
+  color: var(--bbi-ink);
+  cursor: pointer;
+}
+.bbi-floor-item:hover {
+  background: var(--bbi-surface);
+}
+.bbi-floor-item.is-checked {
+  background: var(--bbi-accent-soft);
+}
+.bbi-floor-no {
+  flex: 0 0 auto;
+  font-family: var(--bbi-font-mono);
+  font-weight: 600;
+  min-width: 4ch;
+}
+.bbi-floor-meta {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--bbi-ink-muted);
+  white-space: nowrap;
+}
+.bbi-floor-prev {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--bbi-ink-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .bbi-export-check {
   display: flex;

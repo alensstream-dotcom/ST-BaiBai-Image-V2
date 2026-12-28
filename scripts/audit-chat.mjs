@@ -99,6 +99,30 @@ async function loadNormalizedChat(filePath) {
     };
   }
   const parsed = JSON.parse(content);
+  // 兼容从插件请求历史页导出的单楼/多楼排错 JSON（floor_diagnostic / multi_floor_diagnostic）
+  if (parsed?.kind === 'floor_diagnostic' || parsed?.kind === 'multi_floor_diagnostic') {
+    const list = parsed.kind === 'multi_floor_diagnostic' ? (parsed.floors || []) : [parsed];
+    return {
+      chatId: parsed.meta?.chatId || parsed.meta?.characterName || path.basename(filePath, path.extname(filePath)),
+      floors: list.map(fr => {
+        const mes = String(fr?.story?.rawText ?? '');
+        const rawTags = [...mes.matchAll(/<bbi_image\b[^>]*>([\s\S]*?)<\/bbi_image>/g)].map((match, seq) => ({
+          seq,
+          full: match[0],
+          inner: match[1],
+        }));
+        return {
+          floor: Number(fr?.meta?.floor ?? 0),
+          is_user: false,
+          mesLen: mes.length,
+          mes,
+          tagCount: rawTags.length,
+          rawTags,
+          v3State: fr?.v3State?.after ?? fr?.v3State?.before ?? null,
+        };
+      }),
+    };
+  }
   return {
     chatId: parsed.chatId || path.basename(filePath, path.extname(filePath)),
     floors: (parsed.floors || []).map(f => ({

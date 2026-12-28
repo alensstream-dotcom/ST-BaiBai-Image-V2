@@ -104,6 +104,26 @@ export interface FloorDiagnosticReport {
   imageFetchErrors?: Array<{ seq: number; path: string; error: string }>;
 }
 
+export interface MultiFloorDiagnosticReport {
+  schemaVersion: typeof EXPORT_SCHEMA_VERSION;
+  kind: 'multi_floor_diagnostic';
+  meta: {
+    exportedAt: string;
+    pluginVersion: string;
+    chatId: string;
+    characterName: string;
+    floors: number[];
+    floorCount: number;
+    totalSlots: number;
+    totalImages: number;
+    totalFloors: number;
+    userNote: string;
+    runtime: ExportRuntimeSnapshot;
+  };
+  floors: FloorDiagnosticReport[];
+  imageFetchErrors?: Array<{ floor: number; seq: number; path: string; error: string }>;
+}
+
 export interface HistoryBatchReport {
   schemaVersion: typeof EXPORT_SCHEMA_VERSION;
   kind: 'history_batch' | 'single_record';
@@ -168,15 +188,61 @@ function timestampStamp(date = new Date()): string {
 }
 
 export function buildExportFileName(
-  kind: 'floor_zip' | 'floor_json' | 'history_json' | 'record_json',
-  opts: { floor?: number; recordId?: number; characterName?: string; now?: Date } = {},
+  kind: 'floor_zip' | 'floor_json' | 'multi_floor_zip' | 'multi_floor_json' | 'history_json' | 'record_json',
+  opts: { floor?: number; floors?: readonly number[]; recordId?: number; characterName?: string; now?: Date } = {},
 ): string {
   const stamp = timestampStamp(opts.now);
   const charPart = opts.characterName ? `${safeFileSegment(opts.characterName, 'chat')}-` : '';
   if (kind === 'floor_zip') return `bbi-${charPart}F${opts.floor ?? 0}-${stamp}.zip`;
   if (kind === 'floor_json') return `bbi-${charPart}F${opts.floor ?? 0}-${stamp}.json`;
+  if (kind === 'multi_floor_zip' || kind === 'multi_floor_json') {
+    const ext = kind === 'multi_floor_zip' ? 'zip' : 'json';
+    const sorted = [...new Set((opts.floors ?? []).filter(n => Number.isInteger(n) && n >= 0))].sort((a, b) => a - b);
+    if (sorted.length <= 1) {
+      return `bbi-${charPart}F${sorted[0] ?? opts.floor ?? 0}-${stamp}.${ext}`;
+    }
+    const first = sorted[0];
+    const last = sorted[sorted.length - 1];
+    const isContiguous = last - first + 1 === sorted.length;
+    const rangePart = isContiguous ? `F${first}-F${last}` : `F${first}-F${last}-${sorted.length}floors`;
+    return `bbi-${charPart}${rangePart}-${stamp}.${ext}`;
+  }
   if (kind === 'record_json') return `bbi-record-${opts.recordId ?? 0}-${stamp}.json`;
   return `bbi-${charPart}history-${stamp}.json`;
+}
+
+/**
+ * 解析用户手输的楼层范围表达式（支持单楼、区间、中英文分隔符混写），如：
+ * "72, 73, 95" / "121-130" / "50、70~73，120"。返回去重升序的合法楼层号数组。
+ */
+export function parseFloorSelectionInput(expr: string, maxFloor?: number): number[] {
+  const out = new Set<number>();
+  const tokens = String(expr ?? '')
+    .split(/[,，、;；\s]+/)
+    .map(s => s.trim())
+    .filter(Boolean);
+  for (const token of tokens) {
+    const rangeMatch = token.match(/^F?(\d+)\s*[-~～到至]\s*F?(\d+)$/i);
+    if (rangeMatch) {
+      let a = Number(rangeMatch[1]);
+      let b = Number(rangeMatch[2]);
+      if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b)) continue;
+      if (a > b) [a, b] = [b, a];
+      const upper = maxFloor !== undefined ? Math.min(b, maxFloor) : b;
+      // 防止误输超大区间卡死，单段最多展开 2000 楼
+      const cap = Math.min(upper, a + 2000);
+      for (let f = Math.max(0, a); f <= cap; f++) out.add(f);
+      continue;
+    }
+    const singleMatch = token.match(/^F?(\d+)$/i);
+    if (singleMatch) {
+      const n = Number(singleMatch[1]);
+      if (Number.isSafeInteger(n) && n >= 0 && (maxFloor === undefined || n <= maxFloor)) {
+        out.add(n);
+      }
+    }
+  }
+  return [...out].sort((a, b) => a - b);
 }
 
 function countFloorImages(message: STMessage): number {
@@ -368,6 +434,63 @@ export function buildFloorDiagnosticReport(opts: BuildFloorDiagnosticOptions): F
   };
 }
 
+export interface BuildMultiFloorDiagnosticOptions {
+  ctx: STContext | null;
+  floors: readonly number[];
+  historyRecords: readonly HistoryRecord[];
+  includeLlmMessages?: boolean;
+  userNote?: string;
+  runtime?: ExportRuntimeSnapshot;
+  now?: Date;
+}
+
+/** 一次性组装多个楼层的排错诊断报告（按楼层号升序，兼顾单楼细节与跨楼连贯排查）。 */
+export function buildMultiFloorDiagnosticReport(
+  opts: BuildMultiFloorDiagnosticOptions,
+): MultiFloorDiagnosticReport {
+  const {
+    ctx,
+    historyRecords,
+    includeLlmMessages = true,
+    userNote = '',
+    runtime = collectRuntimeSnapshot(),
+    now = new Date(),
+  } = opts;
+  const sortedFloors = [...new Set(opts.floors.filter(n => Number.isInteger(n) && n >= 0))].sort((a, b) => a - b);
+  const floorReports = sortedFloors.map(floor =>
+    buildFloorDiagnosticReport({
+      ctx,
+      floor,
+      historyRecords,
+      includeLlmMessages,
+      userNote: '',
+      runtime,
+      now,
+    }),
+  );
+  const totalSlots = floorReports.reduce((sum, r) => sum + r.slots.length, 0);
+  const totalImages = floorReports.reduce((sum, r) => sum + r.slots.filter(s => !!s.image?.path).length, 0);
+
+  return {
+    schemaVersion: EXPORT_SCHEMA_VERSION,
+    kind: 'multi_floor_diagnostic',
+    meta: {
+      exportedAt: now.toISOString(),
+      pluginVersion: runtime.pluginVersion,
+      chatId: ctx?.getCurrentChatId?.() ?? '',
+      characterName: ctx?.name2 ?? '',
+      floors: sortedFloors,
+      floorCount: floorReports.length,
+      totalSlots,
+      totalImages,
+      totalFloors: ctx?.chat?.length ?? 0,
+      userNote: userNote.trim(),
+      runtime,
+    },
+    floors: floorReports,
+  };
+}
+
 export function buildHistoryBatchReport(opts: {
   ctx: STContext | null;
   records: readonly HistoryRecord[];
@@ -472,6 +595,77 @@ export async function buildFloorZipArchive(
   files['report.json'] = strToU8(JSON.stringify(cloned, null, 2));
 
   // PNG/JPG 本身已压缩，level: 0 避免移动端大体积重压缩卡顿。
+  const bytes = zipSync(files, { level: 0 });
+  return { bytes, imageCount, failedCount: errors.length };
+}
+
+function buildMultiFloorReadmeText(report: MultiFloorDiagnosticReport, imageCount: number): string {
+  const { meta, floors, imageFetchErrors } = report;
+  const floorListText = floors
+    .map(f => {
+      const imgs = f.slots.filter(s => !!s.image?.path).length;
+      return `  - 第 ${f.meta.floor} 楼：${f.slots.length} 帧 / ${imgs} 张图 / ${f.historyRecords.llm.length} 条副API / ${f.historyRecords.image.length} 条生图`;
+    })
+    .join('\n');
+  const lines = [
+    `柏宝绘 V2 多楼层排错诊断包 (v${meta.pluginVersion})`,
+    `========================================`,
+    `导出时间：${meta.exportedAt}`,
+    `角色/书名：${meta.characterName || '(未知)'}`,
+    `聊天 ID：${meta.chatId || '(未知)'}`,
+    `导出范围：共 ${meta.floorCount} 个楼层 [${meta.floors.map(f => 'F' + f).join(', ')}]`,
+    `运行环境：后端=${meta.runtime.backend}(${meta.runtime.imageModel}) | 管线=${meta.runtime.pipelineVersion}/${meta.runtime.v3CallMode} | 副API=${meta.runtime.tagGenChannelName}(${meta.runtime.tagGenModel || '主API'})`,
+    ...(meta.userNote ? [`用户备注：${meta.userNote}`] : []),
+    ``,
+    `各楼层明细：`,
+    floorListText || '  (无)',
+    ``,
+    `包内内容：`,
+    `- report.json：全部 ${meta.floorCount} 个楼层的完整剧情、前楼衔接、逐槽提示词、V3 前后场记快照与关联请求记录`,
+    `- images/：已打包图片共 ${imageCount} 张（按 images/F{楼层}_{序号}.{ext} 命名）`,
+    ...(imageFetchErrors?.length ? [`- 注意：有 ${imageFetchErrors.length} 张图片拉取失败（详情见 report.json 的 imageFetchErrors）`] : []),
+    ``,
+    `直接把本压缩包或 report.json 发给 AI / 开发者即可一站式排查多楼图文不符与跨楼连贯问题。`,
+  ];
+  return lines.join('\n') + '\n';
+}
+
+/** 将多楼诊断报告与所有已生成图片打包为单个 ZIP（level 0 零压缩秒打）。 */
+export async function buildMultiFloorZipArchive(
+  report: MultiFloorDiagnosticReport,
+  fetchBytes: ImageBytesFetcher = defaultFetchImageBytes,
+): Promise<{ bytes: Uint8Array; imageCount: number; failedCount: number }> {
+  const cloned: MultiFloorDiagnosticReport = JSON.parse(JSON.stringify(report));
+  const files: Record<string, Uint8Array> = {};
+  const errors: Array<{ floor: number; seq: number; path: string; error: string }> = [];
+  let imageCount = 0;
+
+  for (const floorReport of cloned.floors) {
+    for (const slot of floorReport.slots) {
+      const imgPath = slot.image?.path;
+      if (!imgPath || !slot.image) continue;
+      try {
+        const bytes = await fetchBytes(imgPath);
+        const ext = imageExtFromPath(imgPath);
+        const zipFile = `images/F${floorReport.meta.floor}_${slot.seq}.${ext}`;
+        files[zipFile] = bytes;
+        slot.image.zipFile = zipFile;
+        imageCount++;
+      } catch (err) {
+        errors.push({
+          floor: floorReport.meta.floor,
+          seq: slot.seq,
+          path: imgPath,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
+  if (errors.length) cloned.imageFetchErrors = errors;
+  files['README.txt'] = strToU8(buildMultiFloorReadmeText(cloned, imageCount));
+  files['report.json'] = strToU8(JSON.stringify(cloned, null, 2));
+
   const bytes = zipSync(files, { level: 0 });
   return { bytes, imageCount, failedCount: errors.length };
 }
