@@ -31,6 +31,13 @@ import {
   previewFloor,
 } from './frameDecision';
 import { requestCompletion, requestViaMainApi, requestViaPreset } from '@/api/client';
+import {
+  getRememberedOuterFilterTier,
+  isContentFilterError,
+  rememberOuterFilterTier,
+  sanitizeMessagesForOuterFilter,
+  type OuterFilterTier,
+} from '@/api/outerFilter';
 import { runV3FloorPipeline, runV3SingleCallPipeline, type V3FloorPipelineParams } from '@/v3/pipeline';
 import { BBI_V3_STATE_EXTRA_KEY, makeV3FloorStateExtra, readV3StoreBeforeFloor } from '@/v3/storyStore';
 import type { V3CallMode, V3FloorStateExtra } from '@/v3/types';
@@ -541,15 +548,35 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       ? buildPresetWorldInfoScanPrompts(live, floor, promptOptions.contextMessages)
       : undefined;
     const channel = getTagGenChannel();
+    const filterScopeKey = `${chatId}|${channel ? `${channel.url}|${channel.model}` : tagGenMode}`;
     const callLlm: V3FloorPipelineParams['callLlm'] = async (input, source, validate) => {
-      budget.planning++;
-      const options = { signal: controller.signal, source, onHistoryId, validate };
-      if (usePreset) {
-        return requestViaPreset(input, {
-          ...options, presetName, channel: channel ?? undefined, worldInfoScanPrompts: wiScanPrompts,
-        });
+      let tier: OuterFilterTier = getRememberedOuterFilterTier(filterScopeKey);
+      for (;;) {
+        budget.planning++;
+        const effectiveInput = tier > 0 ? sanitizeMessagesForOuterFilter(input, tier) : input;
+        const effectiveSource = tier > 0 ? `${source} · 防外审T${tier}` : source;
+        const options = { signal: controller.signal, source: effectiveSource, onHistoryId, validate };
+        try {
+          const reply = usePreset
+            ? await requestViaPreset(effectiveInput, {
+                ...options, presetName, channel: channel ?? undefined, worldInfoScanPrompts: wiScanPrompts,
+              })
+            : channel
+              ? await requestCompletion(channel, effectiveInput, options)
+              : await requestViaMainApi(effectiveInput, options);
+          if (tier > 0) rememberOuterFilterTier(filterScopeKey, tier);
+          return reply;
+        } catch (err) {
+          if (isContentFilterError(err) && tier < 2 && !controller.signal.aborted && current()) {
+            // 外审拦截/安全拒答未进入有效产出：回退一次计数并自动升级防外审自然脱敏补投，
+            // 成功后记住当前聊天的生效档位，后续楼层直接一次过不再白撞。
+            budget.planning = Math.max(0, budget.planning - 1);
+            tier = (tier + 1) as OuterFilterTier;
+            continue;
+          }
+          throw err;
+        }
       }
-      return channel ? requestCompletion(channel, input, options) : requestViaMainApi(input, options);
     };
     const qualify = !useV3 && shotsEnabled() && !profile.comic && !opts.legacyRequest;
     const checkCommittedTag = qualify || useV3;

@@ -1,4 +1,5 @@
 import type { ChatMsg } from '@/api/client';
+import { createContentFilterError, detectContentFilter, detectSafetyRefusal, detectSoftRefusalPrefix } from '@/api/outerFilter';
 import type { TargetSegment } from '@/autoTag/clean';
 import { scanDirectorExemplars } from '@/autoTag/directorExemplarLibrary';
 import { lintAndFixFrame, type CharChange, type ImageInsertion, type ImagePlan } from '@/autoTag/protocol';
@@ -56,6 +57,11 @@ export function extractJsonObject(raw: string): Row {
     // 前言可能带 [1] 等序号。跳过完整数组，不能将它内部的对象认作顶层结果。
     if (!Array.isArray(parsed)) return object(parsed, 'V3 回复');
   }
+  const blocked = detectContentFilter(raw);
+  if (blocked) throw createContentFilterError(`上游内容审核拦截 (${blocked})`, raw);
+  if (detectSafetyRefusal(raw)) {
+    throw createContentFilterError('模型安全拒答（未输出分镜 JSON）', raw);
+  }
   throw new Error('未找到有效的 V3 JSON 对象');
 }
 
@@ -101,7 +107,11 @@ function patches<T>(value: unknown, normalize: (input: Row) => T): Record<string
 }
 
 export function parseStage1Output(raw: string): Stage1Output {
-  return parseStage1Object(extractJsonObject(raw));
+  const plan = parseStage1Object(extractJsonObject(raw));
+  if (!plan.shots?.length && detectSoftRefusalPrefix(raw)) {
+    throw createContentFilterError('模型软拒答（跳过分镜）', raw);
+  }
+  return plan;
 }
 
 function parseStage1Object(data: Row): Stage1Output {
@@ -164,7 +174,16 @@ function recoverSingleCall(raw: string): Row {
       }
     }
   }
-  if (root < 0 || planEnd < 0) throw new Error('单次分工计划不完整');
+  if (root < 0) {
+    const blocked = detectContentFilter(raw);
+    if (blocked) throw createContentFilterError(`上游内容审核拦截 (${blocked})`, raw);
+    if (detectSafetyRefusal(raw)) {
+      throw createContentFilterError('模型安全拒答（未输出分镜 JSON）', raw);
+    }
+    const snippet = raw.replace(/\s+/g, ' ').trim().slice(0, 60);
+    throw new Error(snippet ? `模型未返回有效 JSON（${snippet}）` : '模型未返回有效 JSON');
+  }
+  if (planEnd < 0) throw new Error('单次分工计划不完整');
   // 只闭合容器，计划和每一条完整镜头仍须通过 JSON.parse 和正常协议校验。
   const prefix = visualEnd >= 0 ? source.slice(root, visualEnd) + ']}' : source.slice(root, planEnd) + '}';
   const data = object(JSON.parse(prefix), '单次分工');
@@ -182,6 +201,9 @@ export function parseSingleCallOutput(raw: string): SingleCallOutput {
   try { data = extractJsonObject(raw); }
   catch { data = recoverSingleCall(raw); }
   const plan = parseStage1Object(data);
+  if (!plan.shots?.length && detectSoftRefusalPrefix(raw)) {
+    throw createContentFilterError('模型软拒答（跳过分镜）', raw);
+  }
   const visual = rows(data.visual === undefined ? [] : data.visual, 'visual').map((row): SingleVisualShot => {
     const shotId = text(row.shotId);
     if (!shotId) throw new Error('visual 缺少 shotId');

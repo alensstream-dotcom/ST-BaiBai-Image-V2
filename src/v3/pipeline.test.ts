@@ -140,6 +140,25 @@ describe('单次输出解析和截断恢复', () => {
   ])('计划不完整或已闭合内容错误时拒绝 %#', raw => {
     expect(() => parseSingleCallOutput(raw)).toThrow();
   });
+
+  it('无任何 JSON 对象时区分上游外审拦截、模型安全拒答与普通非 JSON 文本，不再误报为单次分工计划不完整', () => {
+    expect(() =>
+      parseSingleCallOutput(
+        'blockReason: PROHIBITED_CONTENT\nblockReasonMessage: The prompt could not be submitted.',
+      ),
+    ).toThrow(/上游内容审核拦截/);
+    expect(() =>
+      parseSingleCallOutput(
+        'I cannot generate explicit sexual storyboards or NAI 4.5 image-generation prompts.\n**Reason for refusal:** explicit sexual acts',
+      ),
+    ).toThrow(/模型安全拒答/);
+    expect(() =>
+      parseSingleCallOutput(
+        '无法完成生成露骨色情画面分镜与 NAI 4.5 视觉提示词的请求。- **内容与拒绝说明**：略。\n{"world":{"id":"W1"},"events":[],"shots":[],"visual":[]}',
+      ),
+    ).toThrow(/模型软拒答/);
+    expect(() => parseSingleCallOutput('抱歉，这里是一段纯说明文字。')).toThrow(/模型未返回有效 JSON/);
+  });
 });
 
 describe('W5-7 跨楼常服恢复', () => {

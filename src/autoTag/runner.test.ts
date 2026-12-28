@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cancelFloorTags, requestFloorTags, requestFocusedFloorTags, requestSlotTag } from './runner';
 import { requestCompletion, requestViaPreset } from '@/api/client';
+import { clearOuterFilterMemory, createContentFilterError } from '@/api/outerFilter';
 import { BBI_V3_STATE_EXTRA_KEY, readV3FloorState } from '@/v3/storyStore';
 import { clearAutoGenerateFlags, consumeAutoGenerate } from '@/floor/autoGenerate';
 import { beginLlm, records, resetHistory, type LlmRecord } from '@/state/history';
@@ -89,6 +90,7 @@ beforeEach(() => {
   ask.mockReset();
   build.mockClear();
   clearAutoGenerateFlags();
+  clearOuterFilterMemory();
   hydrateCharTags();
 });
 afterEach(() => {
@@ -206,6 +208,30 @@ describe('V3 runner 集成', () => {
         characters: [{ name: '林雪', tag: 'girl, black hair, white shirt, waving', nl: 'She waves.' }],
       });
       expect(flag(0)).toBe('auto');
+    });
+
+    it('遇到上游外审拦截后自动升档防外审脱敏补投，成功记住本聊天档位，下楼一次直发不再白撞', async () => {
+      ctx.chat[0] = message('华老师看着穿校服的16岁少女站在教室门口。');
+      ctx.chat[1] = message('华老师又叫住了16岁少女。');
+      ask
+        .mockRejectedValueOnce(createContentFilterError('上游内容审核拦截 (PROHIBITED_CONTENT)', 'blockReason: PROHIBITED_CONTENT'))
+        .mockResolvedValueOnce(single())
+        .mockResolvedValueOnce(single('night'));
+
+      await requestFloorTags(0);
+      expect(ask).toHaveBeenCalledTimes(2);
+      // 第一次原文直发，第二次自动脱敏 T1
+      expect(ask.mock.calls[0][0].at(-1)?.content).toContain('华老师');
+      expect(ask.mock.calls[1][0].at(-1)?.content).not.toMatch(/老师|16岁|校服|少女/);
+      expect(budgets()).toMatchObject([{ planning: 1, limit: 1, total: 1 }]);
+      expect(ctx.saveChat).toHaveBeenCalledTimes(1);
+
+      // 下一楼记住 T1 档位，直接一次脱敏直发过审，不再先撞一次
+      await requestFloorTags(1);
+      expect(ask).toHaveBeenCalledTimes(3);
+      expect(ask.mock.calls[2][0].at(-1)?.content).not.toMatch(/老师|16岁|少女/);
+      expect((records[0] as LlmRecord).source).toContain('防外审T1');
+      expect(ctx.saveChat).toHaveBeenCalledTimes(2);
     });
 
     it('跨楼重映射同一身份，往返两界时分别注入本界发色和具体衣物，不覆盖首档', async () => {

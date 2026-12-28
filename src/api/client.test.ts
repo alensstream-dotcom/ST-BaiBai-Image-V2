@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiChannel } from '@/state/settings';
-import { buildRequestBody, extractContent, readSseContent, requestCompletion } from './client';
+import {
+  ApiError,
+  buildRequestBody,
+  extractContent,
+  isContentFilterError,
+  readSseContent,
+  requestCompletion,
+} from './client';
 
 /** 历史层全部 mock 掉:这里要断的正是「什么时候记成功/失败」 */
 const h = vi.hoisted(() => ({
@@ -262,6 +269,25 @@ describe('readSseContent:流式', () => {
       readSseContent(jsonResponse({ error: { message: '模型过载' } })),
     ).rejects.toThrow('模型过载');
   });
+
+  it('SSE 返回 HTTP 200 + finish_reason=content_filter / PROHIBITED_CONTENT 时抛 CONTENT_FILTER 并保留原始返回', async () => {
+    const blockedMsg =
+      'blockReason: PROHIBITED_CONTENT\nblockReasonMessage: The prompt could not be submitted.';
+    const sse = `data: ${JSON.stringify({
+      choices: [{ delta: { content: blockedMsg }, finish_reason: 'content_filter' }],
+    })}\n\ndata: [DONE]\n\n`;
+    let caught: unknown;
+    try {
+      await readSseContent(
+        new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+      );
+    } catch (e) {
+      caught = e;
+    }
+    expect(isContentFilterError(caught)).toBe(true);
+    expect((caught as ApiError).message).toContain('PROHIBITED_CONTENT');
+    expect((caught as ApiError).rawResponse).toContain('blockReason: PROHIBITED_CONTENT');
+  });
 });
 
 describe('validate:历史「成功」= 调用方验收通过', () => {
@@ -296,9 +322,9 @@ describe('validate:历史「成功」= 调用方验收通过', () => {
     expect(h.finishLlm).toHaveBeenCalledTimes(1);
   });
 
-  it('验收抛错 → 请求按失败抛出,历史记失败而非成功', async () => {
-    // 这是「HTTP 成功但协议解析不过」的场景:必须 failLlm,否则重试会在历史里
-    // 留下两条绿色成功记录,看历史的人会误以为成功也重复调用。
+  it('验收抛错 → 请求按失败抛出,历史记失败并保留模型原始返回', async () => {
+    // 这是「HTTP 成功但协议解析不过」的场景:必须 failLlm 并带上原始回复,
+    // 否则历史面板看不到「返回」正文,无法排查是外审拦截还是格式错误。
     await expect(
       requestCompletion(channel, messages, {
         validate: () => {
@@ -307,7 +333,30 @@ describe('validate:历史「成功」= 调用方验收通过', () => {
       }),
     ).rejects.toThrow('协议不合法');
     expect(h.finishLlm).not.toHaveBeenCalled();
-    expect(h.failLlm).toHaveBeenCalledWith(1, '协议不合法', false);
+    expect(h.failLlm).toHaveBeenCalledWith(1, '协议不合法', false, '答案文本');
+  });
+
+  it('非流式 HTTP 200 返回 content_filter / PROHIBITED_CONTENT 时记失败并保留拦截原文', async () => {
+    const blockedText =
+      'blockReason: PROHIBITED_CONTENT\nblockReasonMessage: The prompt could not be submitted.';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse({
+          choices: [{ message: { content: blockedText }, finish_reason: 'content_filter' }],
+        }),
+      ),
+    );
+    const validate = vi.fn();
+    let caught: unknown;
+    try {
+      await requestCompletion(channel, messages, { validate });
+    } catch (e) {
+      caught = e;
+    }
+    expect(isContentFilterError(caught)).toBe(true);
+    expect(validate).not.toHaveBeenCalled();
+    expect(h.failLlm).toHaveBeenCalledWith(1, '上游内容审核拦截 (PROHIBITED_CONTENT)', false, blockedText);
   });
 
   it('HTTP 失败时 validate 根本不该被调用', async () => {

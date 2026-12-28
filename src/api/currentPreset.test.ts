@@ -474,7 +474,7 @@ describe('ST 当前预设生成（酒馆助手实验适配）', () => {
       }),
     });
 
-    await expect(requestViaPreset('任务', { channel })).rejects.toThrow('空回复');
+    await expect(requestViaPreset('任务', { channel })).rejects.toThrow('上游内容审核拦截 (CONTENT_FILTER)');
     const failArg = h.failLlm.mock.calls[0][3] as string;
     expect(JSON.parse(failArg)).toMatchObject({
       stream: true,

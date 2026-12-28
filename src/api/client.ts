@@ -1,6 +1,8 @@
 import { getContext } from '@/st/context';
 import { randomUuid } from '@/randomUuid';
 import type { ApiChannel } from '@/state/settings';
+import { detectContentFilter, isContentFilterError } from './outerFilter';
+export { isContentFilterError };
 import {
   beginLlm,
   failLlm,
@@ -282,8 +284,15 @@ export function isStPresetAvailable(name: string): boolean | null {
   return readStPresetNames()?.includes(name) ?? null;
 }
 
+export type ApiErrorCode = 'CONTENT_FILTER' | 'EMPTY';
+
 export class ApiError extends Error {
-  constructor(message: string, readonly status?: number) {
+  constructor(
+    message: string,
+    readonly status?: number,
+    readonly code?: ApiErrorCode,
+    readonly rawResponse?: string,
+  ) {
     super(message);
     this.name = 'ApiError';
   }
@@ -586,6 +595,7 @@ async function requestCompletionAtUrl(
   );
   if (historyId !== null) safeHistory(() => opts.onHistoryId?.(historyId));
 
+  let rawResponse = '';
   try {
     const result = await withTimeout(timeoutSec, opts.signal, '副 API 请求', async signal => {
       const resp = await fetch(GENERATE_URL, {
@@ -603,7 +613,7 @@ async function requestCompletionAtUrl(
       // 流式:按 SSE 增量拼接;非流式:直接解析 JSON。
       if (stream) {
         const streamed = await readSseContent(resp);
-        if (!streamed) throw new ApiError('空回复');
+        if (!streamed) throw new ApiError('空回复', undefined, 'EMPTY');
         // 流式无 usage:ST 构造上游请求体是字段白名单,不含 stream_options,
         // 没法让上游在末尾回 usage chunk。只能事后本地估算。
         return { content: streamed, usage: { prompt: null, completion: null } };
@@ -615,11 +625,21 @@ async function requestCompletionAtUrl(
       }
 
       const parsed = extractContent(data);
-      if (!parsed) throw new ApiError('空回复');
+      const finishReasons =
+        typeof data?.choices?.[0]?.finish_reason === 'string' && data.choices[0].finish_reason
+          ? [data.choices[0].finish_reason]
+          : [];
+      const blockedReason = detectContentFilter(parsed, finishReasons);
+      if (blockedReason) {
+        const diagText = parsed || JSON.stringify(data).slice(0, 1500);
+        throw new ApiError(`上游内容审核拦截 (${blockedReason})`, 200, 'CONTENT_FILTER', diagText);
+      }
+      if (!parsed) throw new ApiError('空回复', undefined, 'EMPTY');
       // ST 代理非流式分支是 response.send(json) 原样透传,故 usage 是上游真值。
       return { content: parsed, usage: readUsage(data) };
     });
 
+    rawResponse = result.content;
     // 验收在记历史之前:验收不过 → 落进 catch 记失败,不给「HTTP 成功」的假象
     opts.validate?.(result.content);
 
@@ -640,7 +660,8 @@ async function requestCompletionAtUrl(
   } catch (e) {
     if (historyId !== null) {
       const aborted = e instanceof DOMException && e.name === 'AbortError';
-      safeHistory(() => failLlm(historyId, e instanceof Error ? e.message : String(e), aborted));
+      const failResponse = rawResponse || (e instanceof ApiError ? e.rawResponse ?? '' : '');
+      safeHistory(() => failLlm(historyId, e instanceof Error ? e.message : String(e), aborted, failResponse));
     }
     throw e;
   } finally {
@@ -672,6 +693,7 @@ export async function readSseContent(resp: Response): Promise<string> {
   let seenDataLine = false;
   let out = '';
   let reasoningOut = '';
+  const finishReasons: string[] = [];
 
   const processLine = (line: string) => {
     const t = line.trim();
@@ -689,6 +711,9 @@ export async function readSseContent(resp: Response): Promise<string> {
       const reasoningPiece =
         textOf(src?.reasoning) || textOf(src?.reasoning_content) || textOf(src?.thinking);
       if (reasoningPiece) reasoningOut += reasoningPiece;
+      if (typeof choice?.finish_reason === 'string' && choice.finish_reason) {
+        finishReasons.push(choice.finish_reason);
+      }
     } catch (e) {
       if (e instanceof ApiError) throw e;
       // 单行解析失败忽略(可能是注释行/心跳)
@@ -714,6 +739,15 @@ export async function readSseContent(resp: Response): Promise<string> {
   if (buf) processLine(buf);
 
   const streamed = out.trim() || reasoningOut.trim();
+  const blockedReason = detectContentFilter(streamed, finishReasons);
+  if (blockedReason) {
+    throw new ApiError(
+      `上游内容审核拦截 (${blockedReason})`,
+      200,
+      'CONTENT_FILTER',
+      streamed || `finish_reason=${finishReasons.join(',')}`,
+    );
+  }
   if (streamed) return streamed;
 
   // 未收到任何 SSE `data:` 行时,兼容「要流式却回了非流式 JSON」的上游中转站。
@@ -727,7 +761,18 @@ export async function readSseContent(resp: Response): Promise<string> {
         // 非 JSON 文本忽略
       }
       if (json?.error) throw new ApiError(json.error.message || '副 API 返回错误');
-      if (json) return extractContent(json);
+      if (json) {
+        const extracted = extractContent(json);
+        const nonStreamReasons =
+          typeof json?.choices?.[0]?.finish_reason === 'string' && json.choices[0].finish_reason
+            ? [json.choices[0].finish_reason]
+            : [];
+        const nonStreamBlocked = detectContentFilter(extracted, nonStreamReasons);
+        if (nonStreamBlocked) {
+          throw new ApiError(`上游内容审核拦截 (${nonStreamBlocked})`, 200, 'CONTENT_FILTER', extracted || trimmed.slice(0, 1500));
+        }
+        return extracted;
+      }
     }
   }
   return '';
@@ -806,9 +851,15 @@ export async function requestViaMainApi(messages: ChatMsg[], opts: RequestOption
   );
   if (historyId !== null) safeHistory(() => opts.onHistoryId?.(historyId));
 
+  let rawResponse = '';
   try {
     const content = (await ctx.generateRaw({ prompt: messages, responseLength: MAIN_API_RESPONSE_LENGTH }))?.trim();
-    if (!content) throw new ApiError('空回复');
+    if (!content) throw new ApiError('空回复', undefined, 'EMPTY');
+    rawResponse = content;
+    const blockedReason = detectContentFilter(content);
+    if (blockedReason) {
+      throw new ApiError(`上游内容审核拦截 (${blockedReason})`, 200, 'CONTENT_FILTER', content);
+    }
     // 与副 API 同口径:验收不过记失败,不记「成功」
     opts.validate?.(content);
     if (historyId !== null) {
@@ -826,7 +877,8 @@ export async function requestViaMainApi(messages: ChatMsg[], opts: RequestOption
   } catch (e) {
     if (historyId !== null) {
       const aborted = e instanceof DOMException && e.name === 'AbortError';
-      safeHistory(() => failLlm(historyId, e instanceof Error ? e.message : String(e), aborted));
+      const failResponse = rawResponse || (e instanceof ApiError ? e.rawResponse ?? '' : '');
+      safeHistory(() => failLlm(historyId, e instanceof Error ? e.message : String(e), aborted, failResponse));
     }
     throw e;
   }
@@ -1276,9 +1328,17 @@ export async function requestViaPreset(
     // 兜底:部分中转站会忽略 stream:true 直接返回非流式 JSON,导致酒馆助手的 EventSourceStream
     // 读不到任何 SSE 块而返回空串;此时从克隆的原始上游非流式 JSON 响应中兜底提取正文。
     const content = extractPresetResultContent(result) || extractPresetRawApiFallback(rawApiResult);
+    const presetFinishReasons =
+      rawApiResult && typeof rawApiResult === 'object' && Array.isArray((rawApiResult as { finish_reasons?: unknown }).finish_reasons)
+        ? ((rawApiResult as { finish_reasons: unknown[] }).finish_reasons.filter((x): x is string => typeof x === 'string'))
+        : [];
+    const presetBlocked = detectContentFilter(content, presetFinishReasons);
+    if (presetBlocked) {
+      throw new ApiError(`上游内容审核拦截 (${presetBlocked})`, 200, 'CONTENT_FILTER', content);
+    }
     if (!content) {
       console.warn('[柏宝绘] 预设请求的正文与 reasoning 均为空', result);
-      throw new ApiError('空回复');
+      throw new ApiError('空回复', undefined, 'EMPTY');
     }
     opts.validate?.(content);
     if (historyId !== null) {
