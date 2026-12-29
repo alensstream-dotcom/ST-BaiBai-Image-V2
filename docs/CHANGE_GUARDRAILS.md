@@ -9,7 +9,7 @@
 
 ### `src/v3/prompts.ts` & `src/v3/appearancePool.ts` & `src/v3/wardrobePool.ts`（提示词预算与外貌/穿搭双池）
 - 严守 `src/v3/promptBudget.test.ts`：`V3_SINGLE_SYSTEM <= 4000` 字 / `<= 2500` 估算 tokens、`V3_STAGE1_SYSTEM <= 4200` 字 / `<= 2600` tokens、`V3_STAGE2_SYSTEM <= 2800` 字 / `<= 1900` tokens。
-- 能用确定性 TypeScript 逻辑兜底的规则，**一律不写进系统提示词**；日漫 8 维外貌特征库（`appearancePool.ts`，**不受世界观时代限制**）与 44 套分时代穿搭原型库（`wardrobePool.ts`，**严格守世界观时代**）均作为独立 `user` 上下文块按需注入，绝不塞进常驻系统提示词。
+- 能用确定性 TypeScript 逻辑兜底的规则，**一律不写进系统提示词**；日漫 8 维外貌特征库（`appearancePool.ts`，**不受世界观时代限制**）与 184 套分时代 × 分场合 × 分季节穿搭原型库（`wardrobePool.ts`，**严格守世界观时代与季节**）均作为独立 `user` 上下文块按需注入（单次仅吐 2~3 套不撞色推荐），绝不塞进常驻系统提示词。
 - 建档三大原则：**原文优先**（原文明写外貌绝对采用）→ **4 槽零留白**（`hair/eyes/body/extra` 全部填满防生图自由发挥）→ **老角色锁定**（已建档角色绝不重发或篡改 `body`）。
 
 ### `src/v3/storyStore.ts`（身份、固定外貌与衣橱状态）
@@ -81,4 +81,4 @@
 - [x] **P1-3 固化历史车祸博物馆单测与全历史体检探针**（`v3.2.3` → `v3.3.1`）：`src/v3/regressionMuseum.test.ts` 扩充至 26 条跨版本用例，`scripts/audit-chat.mjs` 扩充至 34 项自动体检探针。
 - [x] **v3.3.0 老版 V2 清理 + 5 份 V3 提示词可编辑暴露**：移除 NAI V2 冗余管线与老世界书（包体减 305 KB），设置页「自定义提示词」开放 5 份现役 V3 提示词（含 54 套导演范例库双向编辑）。
 - [x] **v3.3.1 14+ 女角防撞脸、8 维日漫特征池与跨楼外貌死锁**：新增 `src/v3/appearancePool.ts`（日漫 8 维特征库 + 动态去重建议池 + 维度保留合并），`storyStore.ts` 成熟 `explicit` 死锁与 `inferred -> explicit` 升级不丢维度，`composer.ts` 发长/眼色/肤色单帧防漂移 + `at left/right` 排序 + `wheat-tan -> tanned` 归一，已通过酒馆 14 女角 / 14 楼 / 20 张 NAI 4.5 真图全链路验收。
-- [x] **v3.4.0 系统级服装一致性架构（命名衣橱 × 三层分离 × 遮挡裁剪 × 全通道清洗）**：取消外貌世界观时代限制（仅服装与场景守时代）；新增 `src/v3/wardrobePool.ts`（44 套四时代防撞衫参考穿搭池）与 `src/v3/clothingCompiler.ts`（闭合遮挡 `PARTIAL` 露领口、逐角色背影剥离正面细节、特写去裙长腰带、单件污损可见性绑定、四通道冲突清洗、`WardrobeFrameDiagnostic` 导出诊断）；`storyStore.ts` 落地 `closets` 命名套装复用、`wear` 持久穿戴态、`slotConditions` 脱衣不传染、`add/removeAccessory`、`observe` 补全与旧快照幂等迁移；已通过 24 楼黄金单测 + `regressionMuseum` 34/34 与酒馆 `pg-gemini-helium` 12 楼 / 13+1 张 NAI 4.5 真图全链路验收。
+- [x] **v3.4.0 / v3.4.1 系统级服装一致性架构（命名衣橱 × 三层分离 × 遮挡裁剪 × 全通道清洗 × 184 套四季防撞衫池）**：取消外貌世界观时代限制（仅服装与场景守时代）；新增 `src/v3/wardrobePool.ts`（吸收旧 W6 风格池精华并扩容至 184 套四时代 × 10 场合 × 四季感知防撞衫池，单次仅吐 2~3 套零 token 膨胀）与 `src/v3/clothingCompiler.ts`（闭合遮挡 `PARTIAL` 露领口、逐角色背影剥离正面细节、特写去裙长腰带、单件污损可见性绑定、四通道冲突清洗、`WardrobeFrameDiagnostic` 导出诊断）；`storyStore.ts` 落地 `closets` 命名套装复用、`wear` 持久穿戴态、`slotConditions` 脱衣不传染、`add/removeAccessory`、`observe` 补全与旧快照幂等迁移；已通过 24 楼黄金单测 + `regressionMuseum` 34/34 与酒馆 `pg-gemini-helium` 12 楼 / 13+1 张 NAI 4.5 真图全链路验收。
