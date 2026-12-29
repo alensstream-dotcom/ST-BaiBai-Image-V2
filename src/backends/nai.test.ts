@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
+  analyzeQualityTags,
   applyPreciseRefs,
   applyVibes,
   buildNaiParameters,
@@ -8,6 +9,7 @@ import {
   BUILTIN_NAI_ARTISTS,
   fullNegativePrompt,
   fullPositivePrompt,
+  generateNaiImage,
   isBuiltinNaiArtist,
   naiArtistPrompt,
   naiDefaultQualityTags,
@@ -215,6 +217,146 @@ describe('画师串拼装', () => {
   });
 });
 
+describe('fullPositivePrompt scene order', () => {
+  const artist: NaiArtistPreset = {
+    id: 'art_a',
+    name: 'A',
+    prompt: ' artist:a ',
+    quality: '15::best_quality::',
+    negative: '',
+  };
+
+  it.each(['nai-diffusion-4-5-full', 'nai-diffusion-5-full'] as const)(
+    '%s keeps scene tags and prose together before custom quality tags',
+    model => {
+      const settings = nai({ model, artist });
+      expect(fullPositivePrompt(settings, ' 1girl, classroom ', '  A girl waves  ')).toBe(
+        'artist:a, 1girl, classroom. A girl waves, 15::best_quality::',
+      );
+      expect(fullPositivePrompt(settings, '1girl, classroom', ' \n ')).toBe(
+        'artist:a, 1girl, classroom, 15::best_quality::',
+      );
+    },
+  );
+
+  it.each([
+    ['A girl waves.,  ', 'A girl waves. '],
+    ['A girl waves!', 'A girl waves! '],
+    ['Does she wave?', 'Does she wave? '],
+    ['A girl waves, , ', 'A girl waves, '],
+  ])('separates quality tags cleanly after %j', (nl, scene) => {
+    expect(fullPositivePrompt(nai({ artist }), '1girl', nl)).toBe(
+      `artist:a, 1girl. ${scene}15::best_quality::`,
+    );
+  });
+
+  it('appends built-in quality tags when no artist is selected', () => {
+    expect(fullPositivePrompt(nai(), '1girl', 'A girl waves.')).toBe(
+      '1girl. A girl waves. location, very aesthetic, masterpiece, no text',
+    );
+  });
+
+  it('starts with prose when there are no artist or scene tags', () => {
+    expect(fullPositivePrompt(nai(), '', 'A girl waves.')).toBe(
+      'A girl waves. location, very aesthetic, masterpiece, no text',
+    );
+  });
+
+  it('omits the quality separator for a model variant with no default or custom quality', () => {
+    const model = 'nai-diffusion-5-test' as NaiModel;
+    expect(fullPositivePrompt(nai({ model }), '1girl', 'A girl waves')).toBe('1girl. A girl waves');
+  });
+
+  it('keeps NAI3 tag-only even when prose is supplied', () => {
+    const settings = nai({ model: 'nai-diffusion-3', artist });
+    expect(fullPositivePrompt(settings, '1girl', 'A girl waves.')).toBe('artist:a, 1girl, 15::best_quality::');
+  });
+
+  it.each([
+    ['nai-diffusion-4-5-full', 'artist:a, 1girl. A girl waves. 15::best_quality::'],
+    ['nai-diffusion-5-full', 'artist:a, 1girl. A girl waves. 15::best_quality::'],
+    ['nai-diffusion-3', 'artist:a, 1girl, 15::best_quality::'],
+  ] as const)('%s records the same positive prompt it sends', async (model, positive) => {
+    const zipped = zipSync({ 'image_0.png': strToU8('fake-png-bytes') });
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(zipped.buffer as ArrayBuffer));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const { usage } = await generateNaiImage(
+        nai({ model, artist }),
+        { prompt: '1girl', nl: 'A girl waves.', seed: 1 },
+      );
+      const body = JSON.parse(fetchMock.mock.calls[0][1]?.body as string);
+      expect(body.input).toBe(positive);
+      expect(usage.positive).toBe(positive);
+      if (model !== 'nai-diffusion-3') {
+        expect(body.parameters.v4_prompt.caption.base_caption).toBe(positive);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('analyzeQualityTags', () => {
+  it.each([
+    ['15::best_quality::', 'danger', 'extreme_weight'],
+    ['+8::best_quality::', 'danger', 'extreme_weight'],
+    ['7.99::masterpiece::', 'warn', 'high_weight'],
+    ['5::masterpiece::', 'warn', 'high_weight'],
+    ['4.5::masterpiece::', 'warn', 'high_weight'],
+    ['4::masterpiece::', 'warn', 'high_weight'],
+  ])('reports the weight severity for %s', (quality, level, code) => {
+    expect(analyzeQualityTags(quality)).toEqual([{ level, code, message: expect.any(String) }]);
+  });
+
+  it.each([
+    '',
+    ' \n ',
+    '-3::artist_collaboration::',
+    '-15::best_quality::, -0.8::feet::',
+    '2::best quality::, 3.99::masterpiece::',
+    '1::artist:example15::',
+  ])('does not warn for %j', quality => {
+    expect(analyzeQualityTags(quality)).toEqual([]);
+  });
+
+  it('warns above 40 English words and excludes weight syntax from the count', () => {
+    const fortyWords = 'fine detail '.repeat(20).trim();
+    expect(analyzeQualityTags(`1.5::${fortyWords}::`)).toEqual([]);
+    expect(analyzeQualityTags(`1.5::${fortyWords}, artwork::`)).toEqual([
+      { level: 'warn', code: 'verbose_quality', message: expect.stringContaining('512') },
+    ]);
+  });
+
+  it('warns about an odd delimiter count across weight blocks', () => {
+    expect(analyzeQualityTags('1.5::best quality::, 2::masterpiece')).toEqual([
+      { level: 'warn', code: 'unclosed_weight', message: expect.stringContaining('::') },
+    ]);
+  });
+
+  it('reports each applicable warning once', () => {
+    expect(analyzeQualityTags('15::best quality::, 8::detail::, 5::masterpiece').map(w => w.code)).toEqual([
+      'extreme_weight', 'high_weight', 'unclosed_weight',
+    ]);
+  });
+
+  const models: Record<NaiModel, true> = {
+    'nai-diffusion-5-full': true,
+    'nai-diffusion-5-full-medium': true,
+    'nai-diffusion-5-curated': true,
+    'nai-diffusion-4-5-full': true,
+    'nai-diffusion-4-5-curated': true,
+    'nai-diffusion-4-full': true,
+    'nai-diffusion-4-curated-preview': true,
+    'nai-diffusion-3': true,
+  };
+  it.each(Object.keys(models))('does not warn for the %s built-in quality tags', model => {
+    const quality = naiDefaultQualityTags(model);
+    expect(quality).not.toBe('');
+    expect(analyzeQualityTags(quality)).toEqual([]);
+  });
+});
+
 describe('画师串正/负面词', () => {
   const preset: NaiArtistPreset = {
     id: 'art_a',
@@ -351,7 +493,7 @@ describe('NAI V5 support', () => {
       caption: { char_captions: Array<{ char_caption: string; centers: unknown[] }> };
     };
     expect(positive.caption.base_caption).toBe(
-      'artist:test, 2girls, classroom, sunset, very aesthetic. Two girls in a sunset classroom.',
+      'artist:test, 2girls, classroom, sunset. Two girls in a sunset classroom. very aesthetic',
     );
     expect(positive.caption.char_captions).toEqual([
       { char_caption: 'girl, black hair, white dress. On the left, waving.', centers: [{ x: 0.5, y: 0.5 }] },
@@ -401,8 +543,9 @@ describe('NAI V5 support', () => {
         model,
         ['girl, black hair, white dress. On the left.'],
       ]);
-      // nl 拼接同样开放到 4.5:句点分隔接在 tag 串之后
-      expect([model, caption.base_caption.endsWith('. Two girls in a classroom.')]).toEqual([model, true]);
+      expect(caption.base_caption).toBe(
+        `2girls, classroom. Two girls in a classroom. ${naiDefaultQualityTags(model)}`,
+      );
     }
 
     // 原版 NAI4 保持单串形态:角色提示与 nl 都不发

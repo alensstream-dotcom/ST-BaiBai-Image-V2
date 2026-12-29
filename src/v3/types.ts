@@ -249,6 +249,12 @@ export interface ActorWardrobeDiagnostic {
   removedActorNlConflicts: string[];
   finalClothingTags: string[];
   estimatedClothingTokens: number;
+  captionWordsBefore?: number;
+  captionWordsAfter?: number;
+  /** 本帧角色标签中核心动作的起始词位（从 1 开始，无动作则省略）。 */
+  motionFirstWord?: number;
+  budgetTrimmed?: string[];
+  budgetOverflow?: boolean;
 }
 
 export interface WardrobeFrameDiagnostic {

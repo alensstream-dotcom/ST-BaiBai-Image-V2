@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { matchArtist, planArtistRemoval } from '@/backends/naiArtistLib';
-import { BUILTIN_NAI_ARTISTS } from '@/backends/nai';
+import { analyzeQualityTags, BUILTIN_NAI_ARTISTS } from '@/backends/nai';
 import BbiTextarea from '@/components/BbiTextarea.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import Icon from '@/components/Icon.vue';
@@ -97,6 +97,7 @@ const editName = ref('');
 const editPrompt = ref('');
 const editQuality = ref('');
 const editNegative = ref('');
+const qualityWarnings = computed(() => analyzeQualityTags(editQuality.value));
 /** 刚点「新建」建出来的:取消 = 连条目一起撤掉,不在库里留一条空的「画师串 N」。 */
 const editIsNew = ref(false);
 
@@ -436,6 +437,14 @@ function planNames(plans: NaiPlan[]): string {
           :readonly="editItem.builtin"
           placeholder="留空 = 使用当前模型的官方质量词"
         />
+        <p
+          v-for="warning in qualityWarnings"
+          :key="warning.code"
+          class="quality-warning"
+          :class="{ 'is-danger': warning.level === 'danger' }"
+        >
+          {{ warning.message }}
+        </p>
       </div>
 
       <div class="bbi-modal-field">
@@ -507,6 +516,21 @@ function planNames(plans: NaiPlan[]): string {
 </template>
 
 <style scoped>
+.quality-warning {
+  margin: 0;
+  padding: 4px 8px;
+  border-inline-start: 2px solid var(--bbi-warning);
+  border-radius: var(--bbi-radius-sm);
+  background: var(--bbi-warning-soft);
+  color: var(--bbi-ink);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.quality-warning.is-danger {
+  border-inline-start-color: var(--bbi-danger);
+  background: var(--bbi-danger-soft);
+}
+
 .al-search {
   margin-bottom: 8px;
   padding: 6px 10px;

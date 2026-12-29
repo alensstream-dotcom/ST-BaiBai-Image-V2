@@ -397,24 +397,41 @@ function mergeSlotConditions(
   return Object.keys(next).length ? next : undefined;
 }
 
+// 只合并有明确中心名词的同一件配饰，不把不同颜色、左右侧或不同种类的饰品吞掉。
+const ACCESSORY_NOUN = /\b(scarf|scarves|gloves?|belts?|wristwatch|watch|necktie|tie|choker|necklace|earrings?|ring|bracelet|brooch|headband|hairpin|hair clip|hair ribbon|backpack|handbag|shoulder bag|tote bag|bag|glasses|sunglasses|hat|cap)$/;
+const ACCESSORY_COLOR = /\b(black|white|grey|gray|red|blue|green|orange|pink|purple|yellow|brown|tan|navy|beige|cream|silver|gold|golden)\b/;
+
+function sameAccessory(a: string, b: string) {
+  const noun = (s: string) => s.match(ACCESSORY_NOUN)?.[1]?.replace(/^scarves$/, 'scarf')
+    .replace(/^wristwatch$/, 'watch').replace(/^(glove|belt|earring)s$/, '$1');
+  const kind = noun(a);
+  if (!kind || kind !== noun(b)) return false;
+  if (a.match(/\b(?:left|right)\b/)?.[0] !== b.match(/\b(?:left|right)\b/)?.[0]) return false;
+  const color = (s: string) => s.match(ACCESSORY_COLOR)?.[0].replace('golden', 'gold').replace('gray', 'grey');
+  if (color(a) && color(b) && color(a) !== color(b)) return false;
+  // 可叠戴的小物件须有更强证据，避免仅凭名词合并不同设计。
+  if (/^(?:earring|ring|bracelet|brooch|necklace|hairpin|hair clip|hair ribbon|bag)$/.test(kind)) {
+    return a.split(' ').every(w => b.split(' ').includes(w)) || b.split(' ').every(w => a.split(' ').includes(w));
+  }
+  return true;
+}
+
 function applyAccessoryDelta(current: string, add?: string[], remove?: string[]): string {
   let items = splitVisualTags(current);
   if (remove?.length) {
     const needles = remove.map(r => words(r)).filter(Boolean);
     items = items.filter(item => {
       const k = words(item);
-      return !needles.some(needle => k === needle || k.includes(needle));
+      return !needles.some(needle => (' ' + k + ' ').includes(' ' + needle + ' '));
     });
   }
   if (add?.length) {
-    const seen = new Set(items.map(tokenKey));
     for (const raw of add) {
       for (const tag of splitVisualTags(raw).filter(isStableTag)) {
-        const key = tokenKey(tag);
-        if (!seen.has(key)) {
-          seen.add(key);
-          items.push(tag);
-        }
+        const key = words(tag);
+        const index = items.findIndex(item => words(item) === key || sameAccessory(words(item), key));
+        if (index < 0) items.push(tag);
+        else if (key.split(' ').length >= words(items[index]).split(' ').length) items[index] = tag;
       }
     }
   }
@@ -627,6 +644,15 @@ export function mergeWardrobe(
   floor: number,
   closet?: readonly OutfitPreset[],
 ) {
+  return mergeWardrobeDetails(old, patch, floor, closet).outfit;
+}
+
+type ObservedSlots = Partial<Record<typeof SLOTS[number], string>>;
+
+function mergeWardrobeDetails(
+  old: WardrobeRecord | undefined, patch: WardrobePatchInput, floor: number, closet?: readonly OutfitPreset[],
+) {
+  const observed: ObservedSlots = {};
   const effectiveMode = patch.mode ?? (trim(patch.usePreset) ? 'use_preset' : 'patch');
   const previous = old && clothingHistory(old, old.lastClothed);
 
@@ -636,7 +662,7 @@ export function mergeWardrobe(
       state: [], updatedAt: floor,
     };
     if (previous) bare.lastClothed = { ...previous };
-    return bare;
+    return { outfit: bare, observed };
   }
 
   if (
@@ -703,6 +729,11 @@ export function mergeWardrobe(
   const inner: string[] = [];
   const incomingRank = SOURCE_RANK[patch.source ?? (resolvedMode === 'observe' ? 'explicit' : 'inferred')];
   const existingRank = SOURCE_RANK[next.source ?? 'inferred'];
+  const observe = (slot: typeof SLOTS[number], garment: string) => {
+    if (isGenericGarment(garment) || (next[slot] && incomingRank < existingRank)) return;
+    next[slot] = garment;
+    observed[slot] = garment;
+  };
 
   for (const key of SLOTS) {
     const value = patch[key];
@@ -714,16 +745,15 @@ export function mergeWardrobe(
         const { bottom, legwear } = splitBottom(parts);
         if (legwear.length && (resolvedMode !== 'replace_all' || bottom.length)) {
           // legwear 在 bottom 之后处理，明写的袜装或清空指令仍优先。
-          next.legwear = legwear.join(', ');
+          if (resolvedMode === 'observe') observe('legwear', legwear.join(', '));
+          else next.legwear = legwear.join(', ');
           parts = bottom;
         }
       }
       const garment = parts.join(', ');
       if (!garment) continue;
       if (resolvedMode === 'observe') {
-        if (isGenericGarment(garment)) continue;
-        if (next[key] && incomingRank < existingRank) continue;
-        next[key] = garment;
+        observe(key, garment);
         continue;
       }
       if (resolvedMode === 'patch' && next[key]) {
@@ -817,7 +847,7 @@ export function mergeWardrobe(
   if (next.stateUpdatedAt === floor) delete next.stateUpdatedAt;
   const daily = clothingHistory(next, previous);
   if (daily) next.lastClothed = { ...daily };
-  return next;
+  return { outfit: next, observed };
 }
 
 function clip(value: string, limit: number) {
@@ -967,6 +997,7 @@ function upsertClosetPreset(
   key: string,
   outfit: WardrobeRecord,
   patch: WardrobePatchInput,
+  observed: ObservedSlots,
 ): OutfitPreset | undefined {
   const effectiveMode = patch.mode ?? (trim(patch.usePreset) ? 'use_preset' : 'patch');
   const existing = (closetMap.get(key) ?? []).map(clonePreset);
@@ -988,20 +1019,35 @@ function upsertClosetPreset(
     if (!hasCore) return undefined;
   }
 
-  // 2) observe 后期正文补全细节：若当前激活有套装，直接把新细节回写进该套装
+  // 2) 仅回写通过来源与具体性检查的揭晓项，不把当前穿着或增量配饰当作套装设计。
   if (effectiveMode === 'observe' && outfit.activePresetId) {
     const target = existing.find(p => p.id === outfit.activePresetId);
-    if (target) {
-      for (const slot of SLOTS) {
-        if (outfit[slot]) target[slot] = outfit[slot];
-      }
-      if (outfit.wear) target.wear = { ...outfit.wear };
-      if (outfit.source && SOURCE_RANK[outfit.source] >= SOURCE_RANK[target.source]) {
-        target.source = outfit.source;
-      }
-      closetMap.set(key, existing);
-      return target;
+    if (!target) return undefined;
+    const source = patch.source ?? 'explicit';
+    let changed = false;
+    for (const slot of SLOTS) {
+      const value = observed[slot];
+      if (!value || !outfit[slot] || (target[slot] && SOURCE_RANK[source] < SOURCE_RANK[target.source])) continue;
+      target[slot] = value;
+      changed = true;
     }
+    const wear = cleanWearState(patch.wear);
+    if (wear && SOURCE_RANK[source] >= SOURCE_RANK[target.source]) {
+      target.wear = { ...target.wear, ...wear };
+      changed = true;
+    }
+    if (changed) {
+      if (SOURCE_RANK[source] >= SOURCE_RANK[target.source]) target.source = source;
+      closetMap.set(key, existing);
+    }
+    return target;
+  }
+  let design = outfit;
+  if (effectiveMode === 'observe') {
+    // 首次建档也只用本次揭晓的具体衣物，避免用当前快照整套覆盖旧预设。
+    if (existing.length || !DAILY_CORE.some(slot => observed[slot])) return undefined;
+    design = { ...outfit, wear: cleanWearState(patch.wear) };
+    for (const slot of SLOTS) design[slot] = observed[slot] ?? '';
   }
 
   // 3) patch 模式：保护原有套装不被临时脱外套破坏！仅在衣柜为空且首次凑齐具体衣槽时建 O01，
@@ -1013,6 +1059,7 @@ function upsertClosetPreset(
     if (current) {
       let changed = false;
       for (const slot of SLOTS) {
+        if (slot === 'accessory' && (!patch.accessory || patch.addAccessory?.length || patch.removeAccessory?.length)) continue;
         if (!current[slot] && outfit[slot] && isSpecificGarment(outfit[slot])) {
           current[slot] = outfit[slot];
           changed = true;
@@ -1036,21 +1083,21 @@ function upsertClosetPreset(
   if (!hasCore) return undefined;
 
   const tpl = requestedPreset ? getWardrobeTemplateById(requestedPreset) : undefined;
-  const presetName = inferPresetName(outfit, patch.presetName ?? tpl?.name, patch.occasion ?? tpl?.occasion, existing.length);
-  const occasion = inferPresetOccasion(outfit, patch.occasion ?? tpl?.occasion);
-  const source: WardrobeSource = outfit.source ?? (tpl ? 'template' : patch.source ?? 'inferred');
+  const presetName = inferPresetName(design, patch.presetName ?? tpl?.name, patch.occasion ?? tpl?.occasion, existing.length);
+  const occasion = inferPresetOccasion(design, patch.occasion ?? tpl?.occasion);
+  const source: WardrobeSource = design.source ?? (tpl ? 'template' : patch.source ?? 'inferred');
 
   // 若已有同名或核心 4 槽完全相同的套装，原地更新并复用 ID（防止重复刷出一堆一模一样的 O01..O12）
   const same = existing.find(p =>
     (trim(patch.presetName) && p.name.toLowerCase() === presetName.toLowerCase())
-    || samePresetSignature(p, outfit),
+    || samePresetSignature(p, design),
   );
   if (same) {
-    for (const slot of SLOTS) same[slot] = outfit[slot];
+    for (const slot of SLOTS) same[slot] = design[slot];
     same.name = presetName;
     same.occasion = occasion;
     same.source = SOURCE_RANK[source] >= SOURCE_RANK[same.source] ? source : same.source;
-    if (outfit.wear) same.wear = { ...outfit.wear };
+    if (design.wear) same.wear = { ...design.wear };
     else delete same.wear;
     outfit.activePresetId = same.id;
     closetMap.set(key, existing);
@@ -1063,15 +1110,15 @@ function upsertClosetPreset(
     name: presetName,
     occasion,
     source,
-    outer: outfit.outer,
-    dress: outfit.dress,
-    top: outfit.top,
-    bottom: outfit.bottom,
-    legwear: outfit.legwear,
-    footwear: outfit.footwear,
-    innerwear: outfit.innerwear,
-    accessory: outfit.accessory,
-    ...(outfit.wear && { wear: { ...outfit.wear } }),
+    outer: design.outer,
+    dress: design.dress,
+    top: design.top,
+    bottom: design.bottom,
+    legwear: design.legwear,
+    footwear: design.footwear,
+    innerwear: design.innerwear,
+    accessory: design.accessory,
+    ...(design.wear && { wear: { ...design.wear } }),
   };
   const updated = [...existing, created];
   // 超过衣橱上限时淘汰最旧的非激活套装，保留 O01 核心套装优先
@@ -1511,13 +1558,13 @@ export class V3StoryStore {
         // mergeWardrobe 会丢弃否定词。仅给本事件的镜头保留摘镜信号，不写入跨楼状态。
         if (!patch.clearState && !patch.clearSlots?.includes('state') && patch.mode !== 'undress_all'
           && patch.state?.flatMap(visualFragments).some(isAbsentEyewear)) eyewearOff.add(key);
-        const outfit = mergeWardrobe(old, patch, floor, currentCloset);
+        const { outfit, observed } = mergeWardrobeDetails(old, patch, floor, currentCloset);
         // 缺档表示未知，首次仅有占位的补丁不能被投影成已脱衣。
         if (old || patch.mode === 'undress_all' || hasOutfitDetails(outfit)) {
           if (!eventClosets.has(key) && currentCloset) {
             eventClosets.set(key, currentCloset.map(clonePreset));
           }
-          upsertClosetPreset(eventClosets, key, outfit, patch);
+          upsertClosetPreset(eventClosets, key, outfit, patch, observed);
           // 若当前无 lastClothed 或当前为非日常特殊服，尝试从衣橱找到最近日常套装兜底，防止公共场景回穿残缺
           const updatedCloset = eventClosets.get(key) ?? currentCloset;
           if (!outfit.lastClothed && updatedCloset?.length) {

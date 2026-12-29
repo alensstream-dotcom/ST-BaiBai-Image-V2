@@ -1440,3 +1440,50 @@ describe('历史真坑回归博物馆', () => {
     expect(backSolo.characters[0].tag).not.toContain('bright red ribbon bow tie');
   });
 });
+
+describe('v3.4.3 逐镜动作与衣橱隔离', () => {
+  it('[v3.4.3-R01] 具体双手动作裁掉拥抱后，场景残词与动作提升都不能让它复活', () => {
+    const { frame } = composeOne(new V3StoryStore(), 1, {
+      world: { id: 'W1' },
+      identityUpdates: [
+        { id: 'C01', canonical: '甲', gender: 'girl' },
+        { id: 'C02', canonical: '乙', gender: 'boy' },
+      ],
+      events: [{ id: 'e1', actors: ['C01', 'C02'] }],
+      shots: [{ id: 's1', eventId: 'e1', visible: ['C01', 'C02'], pos: 'P1.1', shotSize: 'full body' }],
+    }, {
+      scene: ['hug', 'indoors'], actors: [
+        { ref: 'C01', motion: ['source#hug', 'left hand on shoulder', 'right hand holding bag'] },
+        { ref: 'C02', motion: ['target#hug'] },
+      ],
+    });
+    expect([frame.tag, ...frame.characters.map(c => c.tag)].join()).not.toContain('hug');
+    expect(frame.characters[0].tag).toContain('left hand on shoulder');
+  });
+
+  it('[v3.4.3-R02] 临时手套不随 observe 写入套装，百楼后仍能还原主衣与长描述中的动作', () => {
+    const store = new V3StoryStore();
+    const body = {
+      hair: 'long silver hair, high ponytail', eyes: 'blue eyes, star-shaped pupils',
+      body: 'young woman, fair skin, refined delicate oval face, balanced proportions, slender athletic build, defined cheekbones',
+      extra: 'pearl earrings, gold hairpin, round glasses, silver necklace', source: 'explicit' as const,
+    };
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [{ id: 'C01', canonical: '甲', gender: 'girl', body }],
+      events: [
+        { id: 'e1', wardrobePatch: { C01: { mode: 'replace_all', top: 'white blouse', bottom: 'blue skirt' } } },
+        { id: 'e2', wardrobePatch: { C01: { addAccessory: ['winter gloves'] } } },
+        { id: 'e3', wardrobePatch: { C01: { mode: 'observe', bottom: 'blue pleated skirt' } } },
+      ],
+    });
+    const { frame } = composeOne(store, 105, {
+      events: [{ id: 'e4', wardrobePatch: { C01: { mode: 'use_preset', usePreset: 'O01' } } }],
+      shots: [{ id: 's1', eventId: 'e4', visible: ['C01'], pos: 'P1.1', shotSize: 'full body' }],
+    }, { scene: ['forest'], actors: [{ ref: 'C01', motion: ['running', 'holding sword'] }] });
+    expect(frame.tag).toContain('full body, running, holding sword, forest');
+    expect(frame.characters[0].tag).toContain('star-shaped pupils, running, holding sword, white blouse, blue pleated skirt');
+    expect(frame.characters[0].tag).not.toContain('gloves');
+    expect(store.bodies.get('C01@W1')).toEqual(body);
+  });
+});

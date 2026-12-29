@@ -362,7 +362,7 @@ function contactVerb(word: string) {
 }
 
 // 只归一明确的接触动作，保留方向、对象、左右等限定词以及首个原始标签。
-function contactKey(tag: string) {
+export function contactKey(tag: string) {
   const match = tokenKey(tag).match(/^(source|target)#(.+)$/);
   if (!match) return;
   const [, role, action] = match;
@@ -376,6 +376,7 @@ function contactKey(tag: string) {
 }
 
 function pruneRedundantActions(chars: { tags: string[] }[]) {
+  let prunedHug = false;
   for (const [i, ch] of chars.entries()) {
     const seen = new Set<string>();
     // 两侧的被动词可能先于主动词出现。只在同一方向、同一部位有主动词时去掉倒写的咬痕动作。
@@ -397,6 +398,7 @@ function pruneRedundantActions(chars: { tags: string[] }[]) {
     const right = keys.some(key => /^(?:source#)?right hand /.test(key));
     const waist = keys.some(key => /^source#arms? around (?:(?:another['’]s|her|his|their|the) )?waist$/.test(key));
     if (!(both || (left && right) || (waist && (left || right)))) continue;
+    prunedHug = true;
     ch.tags = ch.tags.filter(tag => !hug.test(tokenKey(tag)));
     // 多人帧无法确定被抱的是谁，不能跨角色猜测。
     if (chars.length === 2) {
@@ -404,6 +406,7 @@ function pruneRedundantActions(chars: { tags: string[] }[]) {
       partner.tags = partner.tags.filter(tag => !/^target#hug(?: from behind)?$/.test(tokenKey(tag)));
     }
   }
+  return prunedHug;
 }
 
 // 正面 POV 的拍肩配对容易在目标背后补出第二个人。只移除关系标签，保留前景手部动作。
@@ -447,10 +450,11 @@ function prunePovMassagePairs(chars: { tags: string[] }[]) {
     );
     return hasMassageSource && hasHandsDetail;
   });
-  if (!hasExplicitPovMassageHands) return;
+  if (!hasExplicitPovMassageHands) return false;
   for (const ch of chars) {
     ch.tags = ch.tags.filter(tag => !massageAction.test(key(tag)));
   }
+  return true;
 }
 
 // 清理畸形整句型/自反型 source#/target#/mutual# 伪标签、solo 单人帧残余前缀，以及多人帧中零 source 的孤立 target#。
@@ -932,10 +936,16 @@ export function lintAndFixFrame(
     syncPair(b, a);
   }
   // 配对完成后再去重，否则另一方的孤立标签会把已删动作补回来。
-  pruneRedundantActions(chars);
+  const prunedHug = pruneRedundantActions(chars);
+  // 仅同步删除因手位冗余被裁掉的全局动作，保留多人帧另一组仍有效的拥抱。
+  if (prunedHug && !chars.some(ch => ch.tags.some(t => /^(?:source|mutual)#hug(?: from behind)?$/.test(tokenKey(t))))) {
+    baseTags = baseTags.filter(t => !/^(?:(?:source|target|mutual)#)?hug(?: from behind)?$/.test(tokenKey(t)));
+  }
   if (stillPov) {
     prunePovShoulderPairs(chars);
-    prunePovMassagePairs(chars);
+    if (prunePovMassagePairs(chars)) {
+      baseTags = baseTags.filter(t => !/^(?:(?:source|target|mutual)#)?(?:[\w-]+ )?massage$/.test(tokenKey(t)));
+    }
   }
   pruneUnpairedOrMalformedActions(baseTags, chars);
   baseTags = pruneRepeatedProps(baseTags, chars);

@@ -1030,3 +1030,76 @@ describe('记忆与持久化', () => {
     expect(isKinshipClonePhrase('twin of C01')).toBe(true);
   });
 });
+
+describe('衣柜设计与当下配饰隔离', () => {
+  it('首次由 observe 建档仅写入新揭晓的主衣，当前配饰不进入新套装', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: town, identityUpdates: [hero],
+      events: [
+        { id: 'e1', wardrobePatch: { C77: { addAccessory: ['silver ring'] } } },
+        { id: 'e2', wardrobePatch: { C77: { mode: 'observe', top: 'blue blouse' } } },
+      ],
+    });
+    expect(store.wardrobes.get('C77@W4')).toMatchObject({ activePresetId: 'O01', accessory: 'silver ring' });
+    expect(store.closets.get('C77@W4')![0]).toMatchObject({ top: 'blue blouse', accessory: '' });
+  });
+
+  it.each(['', 'pearl earrings'])('补揭裙子不回写临时配饰、上衣或穿戴态（原配饰 %s）', accessory => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: town, identityUpdates: [hero],
+      events: [{ id: 'e1', wardrobePatch: { C77: {
+        mode: 'replace_all', top: 'white blouse', bottom: 'blue skirt', accessory,
+      } } }],
+    });
+    store.applyStage1Delta(2, {
+      events: [{ id: 'e2', wardrobePatch: { C77: {
+        top: 'pink blouse', addAccessory: ['red wool scarf'], wear: { sleeves: 'rolled' },
+      } } }],
+    });
+    store.applyStage1Delta(3, {
+      events: [{ id: 'e3', wardrobePatch: { C77: {
+        mode: 'observe', bottom: 'blue pleated skirt', addAccessory: ['leather gloves'],
+      } } }],
+    });
+    const key = 'C77@W4';
+    expect(store.wardrobes.get(key)?.accessory).toContain('red wool scarf, leather gloves');
+    const preset = store.closets.get(key)![0];
+    expect(preset).toMatchObject({ top: 'white blouse', bottom: 'blue pleated skirt', accessory });
+    expect(preset.wear).toBeUndefined();
+    store.applyStage1Delta(104, {
+      events: [{ id: 'e4', wardrobePatch: { C77: { mode: 'use_preset', usePreset: 'O01' } } }],
+    });
+    expect(store.wardrobes.get(key)).toMatchObject({ top: 'white blouse', bottom: 'blue pleated skirt', accessory });
+  });
+
+  it('明确补揭配饰本身可回写，拒绝的低优先级槽不能绕道写回', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: town, identityUpdates: [hero],
+      events: [
+        { id: 'e1', wardrobePatch: { C77: { mode: 'replace_all', source: 'explicit', top: 'blue shirt', accessory: 'silver necklace' } } },
+        { id: 'e2', wardrobePatch: { C77: { mode: 'patch', top: 'green shirt' } } },
+        { id: 'e3', wardrobePatch: { C77: { mode: 'observe', source: 'template', top: 'grey shirt' } } },
+        { id: 'e4', wardrobePatch: { C77: { mode: 'observe', accessory: 'silver pendant necklace', addAccessory: ['red scarf'] } } },
+      ],
+    });
+    expect(store.closets.get('C77@W4')![0]).toMatchObject({ top: 'blue shirt', accessory: 'silver pendant necklace' });
+    expect(store.wardrobes.get('C77@W4')?.accessory).toBe('silver pendant necklace, red scarf');
+  });
+
+  it('去重同物异述，保留左右、不同颜色和叠戴饰品，隔百楼仍保留围巾手套腰带', () => {
+    const initial = mergeWardrobe(undefined, {
+      top: 'grey shirt', accessory: 'wool scarf, black gloves, leather belt, left bracelet, pearl necklace',
+    }, 1);
+    const next = mergeWardrobe(initial, { addAccessory: [
+      'red wool scarf', 'red scarf', 'black leather gloves', 'brown leather belt',
+      'right bracelet', 'silver necklace', 'blue scarf',
+    ] }, 2);
+    expect(mergeWardrobe(next, {}, 103).accessory).toBe(
+      'red wool scarf, black leather gloves, brown leather belt, left bracelet, pearl necklace, right bracelet, silver necklace, blue scarf',
+    );
+    expect(mergeWardrobe(next, { removeAccessory: ['blue scarf'] }, 104).accessory).toContain('red wool scarf');
+  });
+});

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  contactKey,
   injectImageTags,
   lintAndFixFrame,
   parseComicPlan,
@@ -1829,4 +1830,34 @@ it('[W-07] 同一物件冲突交付及自己给自己', () => {
 
 it('[W-08] 规划声称已做但正文明确否定', () => {
   expect(eventsRun([hand4], '甲方没有把相机交给乙方。').end.props).toHaveLength(0);
+});
+
+describe('全局接触动作同步清理', () => {
+  const person = (tag: string) => ({ name: '', tag, nl: '' });
+
+  it('共享主动、被动与加权接触词干，并保留左右和方向', () => {
+    expect(contactKey('1.2::source#holding_hands::')).toBe('source#hold hands');
+    expect(contactKey('target#hands held')).toBe('target#hold hands');
+    expect(contactKey('target#left ear pinched')).toBe('target#pinch left ear');
+    expect(contactKey('source#pinching right ear')).toBe('source#pinch right ear');
+    expect(contactKey('holding hands')).toBeUndefined();
+  });
+
+  it('已有左右手接触时同步移除加权拥抱，未触发裁剪则保留', () => {
+    const frame = (detail: string) => lintAndFixFrame('1girl, 1boy, 1.2::hug::, hug from behind, indoors', '', [
+      person('girl, source#hug, left hand on shoulder' + detail), person('boy, target#hug'),
+    ], 'portrait');
+    expect(frame(', right hand on waist').tag).not.toMatch(/hug/);
+    expect(frame('').tag).toContain('1.2::hug::');
+  });
+
+  it('POV 具体按压手位移除 Base 中宽泛按摩，不删地点', () => {
+    const result = lintAndFixFrame('1girl, 1boy, pov, massage, shoulder massage, massage room', '', [
+      person('girl, target#shoulder massage'), person('boy, head out of frame, pov hands, source#shoulder massage'),
+    ], 'landscape');
+    expect(result.tag.split(', ')).toContain('massage room');
+    expect(result.tag.split(', ')).not.toContain('massage');
+    expect(result.tag).not.toContain('shoulder massage');
+    expect(result.characters.map(c => c.tag).join()).not.toContain('#shoulder massage');
+  });
 });

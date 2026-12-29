@@ -60,7 +60,7 @@ export const V3_STAGE2_SYSTEM = `你是专精 NovelAI V4.5 Full 多角色语法�
    - 必须把快照的 \`location / lighting / action\` 里的场地物件、承托面、核心道具、动作接触点、各人手位与情绪 100% 翻全，严禁丢道具、擅自换姿势或缩水成泛泛站桩词；中世纪/西幻/古代武侠禁现代词（car seat, skyscraper, monitor, jeans, t-shirt）。
    - 严格沿用快照的 fixedLook 与 currentOutfit（保留具体颜色款式）；nude/topless 配 close-up/portrait/upper body 必写 \`bare shoulders\` 防脑补白衬衫。
 3. **Tag 与 Base.nl 明确分工（同源一致）**：
-   - \`tag\` 与角色块写离散事实（景别、环境与关键道具、核心姿势、表情、\`source#/target#\`）；\`Base.nl\`（1～2 句简洁平实英文，禁整句套双引号）**专职写清 Tag 表达不清的剧情灵魂**：空间高低前后、谁对谁施加动作、道具在谁手里/放在哪、动作方向力度与不对称状态（禁空泛氛围废话，发色衣着与角色块完全一致）。
+   - \`tag\` 写全局主动作/姿势、景别、环境与关键道具，角色块写个人姿势、表情与成对 \`source#/target#\`；\`Base.nl\`（1～2 句简洁平实英文，禁整句套双引号）**专职写清 Tag 表达不清的剧情灵魂**：空间高低前后、谁对谁施加动作、道具在谁手里/放在哪、动作方向力度与不对称状态（禁空泛氛围废话，发色衣着与角色块完全一致）。
 4. **POV vs 第三人称清晰边界**：
    - camera="pov"：Base 写 \`pov\`（有手加 \`pov hands\`，有下身加 \`pov crotch\`，禁 \`full body\`）；观察者男块极简 \`boy, head out of frame, ...\`，禁写男方发型与全身。
    - camera="third_person"：禁 \`pov / pov hands / pov crotch\`；深吻/舔脚/吮乳/抚额/捏脸用 \`from side / three-quarter view\` 配男方 \`profile\`，让嘴/手与目标真实分离接触。
@@ -203,19 +203,19 @@ export const V3_SINGLE_SYSTEM = `你是「长篇小说场记 + NAI 4.5 视觉导
 ### 下半场（visual）：NAI 4.5 忠实直译与动态视觉铁律
 6. **1:1 忠实直译 shots（禁缩水掉包）**：shotId按S1,S2...一一对应，actors[].ref填visible的charId。必须把shots.location/lighting/action里的场地物件、承托面、核心道具、接触点、手位与情绪**100%翻全**，禁丢道具、擅换姿势或缩水成站桩词；无范例时按「0.1秒峰值→承托面与接触点→四肢落点→机位景别」自主拆解，范例仅借契合镜机位动作。
 7. **Tag 与 nl 分工（只写动态不抄静态）**：
-   - scene(英文短词)：机位景别、时代环境与**关键剧情道具**、光影(古风/西幻禁现代词；固定人数加-1::extra people, crowd::；轻微落红禁bloodstain on bedsheets)。
+   - scene(英文短词)：机位景别、全局主动作/姿势、时代环境、**关键剧情道具**、光影(古风/西幻禁现代词；固定人数加-1::extra people, crowd::；轻微落红禁bloodstain on bedsheets)。
    - actors[].motion(英文短词)：姿势、承托、双手落点、朝向视线、表情、衣物动态与source#/target#/mutual#；多人按左中右锚位；2女1男用cooperative fellatio；leg lock不与spread legs同写。
    - pov男块极简["head out of frame","pov hands",...]；third_person吻/舔脚/吮乳/摸脸用from side/three-quarter view配男方profile。
-   - nl(1~2句平实英文，禁套双引号)：**专写Tag表达不清的剧情灵魂**——空间高低前后、谁对谁动作、道具在谁手里/哪儿、动作力度与不对称状态(禁空泛废话，禁默写/篡改已锁发瞳衣色)。
+   - nl(1~2句平实英文，禁套双引号)：**专写Tag表达不清的剧情灵魂**——空间高低前后、谁对谁动作、道具在谁手里/哪儿、动作力度与不对称状态(禁空泛废话和篡改发瞳衣色)。
 
-### 输出JSON结构（顶层字段须保序）
+### 输出JSON（顶层字段保序）
 {
   "world": {"id":"W1","name":"世界名","era":"modern|medieval_fantasy|ancient_wuxia|scifi","dressCode":"时代服饰"},
   "sceneEnd": {"location":"楼末地点","timeOfDay":"时段","summary":"30字现状"},
   "identityUpdates": [{"id":"C01","canonical":"规范名","aliases":["简称"],"gender":"girl|boy","body":{"hair":"发色+长度+发型+刘海","eyes":"瞳色+眼型+瞳孔","body":"年龄+肤色+脸型+体型","extra":"常驻发饰+面饰","source":"explicit|inferred"}}],
   "events": [{"id":"E1","pos":"P12.2","world":"W1","timeline":"present","type":"outfit_change|interaction|scene_change|state_change","actors":["C01"],"wardrobePatch":{"C01":{"mode":"patch|replace_all|use_preset|observe|undress_all","usePreset":"O01","presetName":"中文短名","source":"explicit|inferred","outer":"外套","dress":"连衣裙","top":"上衣","bottom":"下装","legwear":"袜装","footwear":"鞋靴","innerwear":"内衣","accessory":"配饰","addAccessory":[],"removeAccessory":[],"wear":{"outerClosure":"open|closed","outerPlacement":"worn|draped|waist|held","sleeves":"normal|rolled","collar":"normal|open"},"slotConditions":{"outer":["wet"]},"clearSlots":[],"state":[]}},"summary":"20字事件","evidence":"原文≤40字"}],
   "shots": [{"id":"S1","eventId":"E1","pos":"P12.2","location":"地点","lighting":"光影","visible":["C01","C02"],"camera":"pov|third_person","shotSize":"close-up|upper body|cowboy shot|medium shot|full body","size":"portrait|landscape","action":"承托面+唯一动作接触点+关键道具+各人手位+表情视线","evidence":"原文1句"}],
-  "visual": [{"shotId":"S1","scene":["three-quarter view","indoors","warm bedside lamp"],"nl":"1-2句英文写清空间位置/谁对谁动作/道具归属/光影","actors":[{"ref":"C01","motion":["sitting on left","blush","source#hug"],"nl":""}]}]
+  "visual": [{"shotId":"S1","scene":["from side","hug","lamp"],"nl":"1-2句英文写清空间/动作归属/道具/光影","actors":[{"ref":"C01","motion":["on left","source#hug"],"nl":""},{"ref":"C02","motion":["on right","target#hug"],"nl":""}]}]
 }`;
 
 export function buildSingleCallMessages(options: SingleCallPromptOptions): ChatMsg[] {

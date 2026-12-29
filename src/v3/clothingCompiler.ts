@@ -1,4 +1,5 @@
 import { tokenKey } from '@/autoTag/visibilityMask';
+import { groupWeightedTags } from './captionBudget';
 import type {
   ConditionSlot,
   SlotVisibilityEntry,
@@ -272,6 +273,8 @@ export interface CompileWardrobeFrameInput {
 
 export interface CompileWardrobeFrameResult {
   tags: string[];
+  accessories: string[];
+  budgetTrimmed: string[];
   visibility: SlotVisibilityEntry[];
   estimatedTokens: number;
 }
@@ -307,6 +310,7 @@ export function compileWardrobeForFrame(input: CompileWardrobeFrameInput): Compi
   const visibility: SlotVisibilityEntry[] = [];
   const highPriorityTags: string[] = [];
   const lowPriorityTags: string[] = [];
+  const accessories: string[] = [];
   const conditionTags: string[] = [];
   let hasVisibleUpper = false;
 
@@ -421,7 +425,8 @@ export function compileWardrobeForFrame(input: CompileWardrobeFrameInput): Compi
     }
 
     if (slot === 'innerwear') {
-      lowPriorityTags.push(...rawItems);
+      // 内衣为唯一主衣时同样保底。
+      (highPriorityTags.length ? lowPriorityTags : highPriorityTags).push(...rawItems);
       visibility.push({ slot, level: 'FULL', compiled: rawItems.join(', ') });
       continue;
     }
@@ -456,7 +461,7 @@ export function compileWardrobeForFrame(input: CompileWardrobeFrameInput): Compi
       if (!items.length) {
         visibility.push({ slot, level: 'HIDDEN', reason: reason ?? 'filtered' });
       } else {
-        lowPriorityTags.push(...items);
+        accessories.push(...items);
         visibility.push({
           slot,
           level: items.length < rawItems.length ? 'PARTIAL' : 'FULL',
@@ -468,16 +473,19 @@ export function compileWardrobeForFrame(input: CompileWardrobeFrameInput): Compi
   }
 
   const wearModifiers = compileWearModifiers(wear, hasVisibleUpper, highPriorityTags, motionCues);
-  const allOrdered = [...highPriorityTags, ...wearModifiers, ...conditionTags, ...lowPriorityTags];
+  const primary = groupWeightedTags([...highPriorityTags, ...wearModifiers]);
+  const allOrdered = [...primary, ...groupWeightedTags([...conditionTags, ...lowPriorityTags, ...accessories])];
 
   // 单角色服装软预算控制（防多人同框时服装词挤爆 NAI 512 T5 窗口）
   const tokenBudget = castCount >= 3 ? 28 : castCount === 2 ? 38 : 54;
   const finalTags: string[] = [];
+  const budgetTrimmed: string[] = [];
   let usedTokens = 0;
   for (const tag of allOrdered) {
     const cost = estimateT5Tokens([tag]);
     // 核心高优先级槽（主衣+穿戴态）保底输出，仅在低优先级尾部配饰/鞋袜超出预算时裁剪
-    if (finalTags.length >= highPriorityTags.length && usedTokens + cost > tokenBudget) {
+    if (finalTags.length >= primary.length && usedTokens + cost > tokenBudget) {
+      budgetTrimmed.push(tag);
       continue;
     }
     finalTags.push(tag);
@@ -486,6 +494,8 @@ export function compileWardrobeForFrame(input: CompileWardrobeFrameInput): Compi
 
   return {
     tags: finalTags,
+    accessories: groupWeightedTags(accessories).filter(tag => finalTags.includes(tag) && !primary.includes(tag)),
+    budgetTrimmed,
     visibility,
     estimatedTokens: usedTokens,
   };

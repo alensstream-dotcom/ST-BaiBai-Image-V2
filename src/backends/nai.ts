@@ -428,16 +428,52 @@ export function naiUndesiredContent(nai: NaiRunConfig): string {
   return nai.artist?.negative.trim() || naiDefaultUndesired(nai.model);
 }
 
-/**
- * 正向完整 prompt:画师串在最前,画面 tag 居中,质量词在最后。
- * - 画师串 = 方案引用的条目(未选则无)。放最前是因为它决定整幅画的画风基调,
- *   NAI 对靠前 tag 的权重更高;
- * - 质量词 = 当前画师串里的值,留空则按模型取官方词(见 naiQualityTags)。
- *
- * ⚠ 本函数在 buildNaiParameters(v4_prompt 的来源)与 generateNaiImage 的顶层 input
- * 字段处各调一次,两处必须同源。拼装改动一律留在本函数内部——在某个调用点单独加料会让
- * NAI3(读 input)与 NAI4/4.5(读 v4_prompt)拿到不同的提示词,且只在 NAI3 上暴露。
- */
+export interface QualityTagWarning {
+  level: 'warn' | 'danger';
+  code: 'extreme_weight' | 'high_weight' | 'verbose_quality' | 'unclosed_weight';
+  message: string;
+}
+
+/** 检查质量词的权重、长度与闭合情况，供编辑界面提示。 */
+export function analyzeQualityTags(quality: string): QualityTagWarning[] {
+  const warnings: QualityTagWarning[] = [];
+  const weights = Array.from(
+    quality.matchAll(/(?<![\w.+-])([+-]?(?:\d+(?:\.\d*)?|\.\d+))::/g),
+    match => Number(match[1]),
+  );
+  if (weights.some(weight => weight >= 8)) {
+    warnings.push({
+      level: 'danger',
+      code: 'extreme_weight',
+      message: '极高的正权重（如 15::）可能盖过 NAI V4.5 的场景动作，让不同角色看起来更相似。',
+    });
+  }
+  if (weights.some(weight => weight >= 4 && weight < 8)) {
+    warnings.push({
+      level: 'warn',
+      code: 'high_weight',
+      message: '较高的正权重可能让画面偏离剧情动作和角色设定。',
+    });
+  }
+  const words = quality.match(/[a-z]+(?:['’-][a-z]+)*/gi) ?? [];
+  if (words.length > 40) {
+    warnings.push({
+      level: 'warn',
+      code: 'verbose_quality',
+      message: '质量词超过 40 个英文单词，会占用 NAI V4.5 的 512 token 提示词预算。',
+    });
+  }
+  const delimiters = quality.match(/::/g) ?? [];
+  if (delimiters.length % 2 !== 0) {
+    warnings.push({
+      level: 'warn',
+      code: 'unclosed_weight',
+      message: '有未闭合的 :: 权重块，权重可能延伸到后续标签。',
+    });
+  }
+  return warnings;
+}
+
 /**
  * 修复 NovelAI 权重语法里的「数字结尾紧跟 ::」炸图坑（v5-field-corrections §3）：
  * 当画师名或 tag 以字母/下划线+数字结尾并紧跟 `::`（如 `0.7::artist:na_tarapisu153::`），
@@ -463,12 +499,20 @@ export function stripExtraCharactersFromUc(uc: string, charCount: number): strin
     .trim();
 }
 
+/** 顶层 input、v4_prompt 与生成记录共用的正向提示词，场景 tag 和自然语言相邻。 */
 export function fullPositivePrompt(nai: NaiRunConfig, prompt: string, nl = ''): string {
   const artist = sanitizeNaiWeightSyntax(naiArtistPrompt(nai));
   const quality = sanitizeNaiWeightSyntax(naiQualityTags(nai));
   const cleanPrompt = sanitizeNaiWeightSyntax(prompt.trim());
-  const tags = [artist, cleanPrompt, quality].filter(Boolean).join(', ');
-  return naiSupportsCharacterPrompts(nai.model) && nl.trim() ? `${tags}. ${nl.trim()}` : tags;
+  const nlClean = nl.replace(/[,\s]+$/, '').trimStart();
+  if (!naiSupportsCharacterPrompts(nai.model) || !nlClean) {
+    return [artist, cleanPrompt, quality].filter(Boolean).join(', ');
+  }
+  const head = [artist, cleanPrompt].filter(Boolean).join(', ');
+  const scene = head ? `${head}. ${nlClean}` : nlClean;
+  if (!quality) return scene;
+  const separator = /[.!?]$/.test(nlClean) ? ' ' : ', ';
+  return `${scene}${separator}${quality}`;
 }
 
 function characterCaption(
@@ -996,6 +1040,7 @@ export async function generateNaiImage(
   // 画师串在发请求时解析一次，快照下来随图落盘：事后配方被删/改名也不丢。
   const artist = naiArtistUsage(nai);
   const params = buildNaiParameters(nai, values);
+  const positive = fullPositivePrompt(nai, values.prompt, values.nl);
 
   // 1) 精准参考(Precise Reference):先加载并按模型预处理图片
   const prCaps = naiPreciseRefCaps(nai.model);
@@ -1060,7 +1105,7 @@ export async function generateNaiImage(
   }
 
   const body: JsonObject = {
-    input: fullPositivePrompt(nai, values.prompt, values.nl),
+    input: positive,
     model: nai.model,
     action: 'generate',
     parameters: params,
@@ -1095,7 +1140,7 @@ export async function generateNaiImage(
     result,
     usage: {
       // positive 即顶层 input / v4_prompt 里那份全文（含画师串与质量词）
-      positive: fullPositivePrompt(nai, values.prompt, values.nl),
+      positive,
       negative: fullNegativePrompt(nai),
       width: params.width as number,
       height: params.height as number,

@@ -7,75 +7,86 @@ export interface AppearanceTrait {
   readonly keys: readonly string[];
 }
 
+export interface HairColorTrait extends AppearanceTrait {
+  readonly hue: 'dark' | 'warm' | 'light' | 'vivid';
+}
+
+export interface SkinToneTrait extends AppearanceTrait {
+  readonly tone: 'fair' | 'natural' | 'tan' | 'bronze';
+}
+
 export interface HairStyleTrait extends AppearanceTrait {
+  readonly silhouette: 'straight' | 'layered' | 'drills' | 'ponytail' | 'twintails' | 'bun' | 'braid'
+    | 'half-up' | 'bob' | 'flipped' | 'pixie' | 'waves' | 'curls';
   readonly length: 'short' | 'medium' | 'long';
 }
 
 export interface PupilStyleTrait extends AppearanceTrait {
+  readonly visibility: 'low' | 'medium' | 'high';
   readonly tier: 'realistic' | 'anime';
 }
 
-export const HAIR_COLORS_MODERN: readonly AppearanceTrait[] = [
-  { tag: 'jet black hair', zh: '乌黑', keys: ['jet black', 'black'] },
-  { tag: 'soft charcoal black hair', zh: '柔炭黑', keys: ['charcoal black', 'charcoal'] },
-  { tag: 'espresso brown hair', zh: '浓咖啡棕', keys: ['espresso brown', 'espresso'] },
-  { tag: 'dark brown hair', zh: '深棕', keys: ['dark brown'] },
-  { tag: 'chestnut brown hair', zh: '栗棕', keys: ['chestnut brown', 'chestnut'] },
-  { tag: 'caramel brown hair', zh: '焦糖棕', keys: ['caramel brown', 'caramel'] },
-  { tag: 'honey brown hair', zh: '蜂蜜棕', keys: ['honey brown', 'honey'] },
-  { tag: 'ash brown hair', zh: '冷灰棕', keys: ['ash brown', 'ashy brown'] },
-  { tag: 'dark auburn hair', zh: '深红褐', keys: ['dark auburn', 'auburn'] },
-  { tag: 'deep wine brown hair', zh: '酒红棕', keys: ['wine brown', 'burgundy brown', 'wine red'] },
-  { tag: 'tea-tinted black hair', zh: '茶墨黑', keys: ['tea-tinted black', 'tea black', 'tea brown'] },
-  { tag: 'dark chocolate brown hair', zh: '黑巧克力棕', keys: ['chocolate brown', 'dark chocolate'] },
+export const HAIR_COLORS_MODERN: readonly HairColorTrait[] = [
+  { tag: 'jet black hair', zh: '乌黑', hue: 'dark', keys: ['jet black', 'black'] },
+  { tag: 'soft charcoal black hair', zh: '柔炭黑', hue: 'dark', keys: ['charcoal black', 'charcoal'] },
+  { tag: 'espresso brown hair', zh: '浓咖啡棕', hue: 'dark', keys: ['espresso brown', 'espresso'] },
+  { tag: 'dark brown hair', zh: '深棕', hue: 'dark', keys: ['dark brown'] },
+  { tag: 'chestnut brown hair', zh: '栗棕', hue: 'dark', keys: ['chestnut brown', 'chestnut'] },
+  { tag: 'caramel brown hair', zh: '焦糖棕', hue: 'warm', keys: ['caramel brown', 'caramel'] },
+  { tag: 'honey brown hair', zh: '蜂蜜棕', hue: 'warm', keys: ['honey brown', 'honey'] },
+  { tag: 'ash brown hair', zh: '冷灰棕', hue: 'dark', keys: ['ash brown', 'ashy brown'] },
+  { tag: 'dark auburn hair', zh: '深红褐', hue: 'dark', keys: ['dark auburn', 'auburn'] },
+  { tag: 'deep wine brown hair', zh: '酒红棕', hue: 'dark', keys: ['wine brown', 'burgundy brown', 'wine red'] },
+  { tag: 'tea-tinted black hair', zh: '茶墨黑', hue: 'dark', keys: ['tea-black', 'tea-tinted black', 'tea black', 'tea brown'] },
+  { tag: 'dark chocolate brown hair', zh: '黑巧克力棕', hue: 'dark', keys: ['chocolate brown', 'dark chocolate'] },
 ];
 
-export const HAIR_COLORS_FANTASY: readonly AppearanceTrait[] = [
-  { tag: 'silver white hair', zh: '银白', keys: ['silver white', 'silver', 'white'] },
-  { tag: 'platinum blonde hair', zh: '铂金白', keys: ['platinum blonde', 'platinum'] },
-  { tag: 'golden blonde hair', zh: '灿金', keys: ['golden blonde', 'golden', 'blonde'] },
-  { tag: 'pastel pink hair', zh: '樱花粉', keys: ['pastel pink', 'light pink', 'pink'] },
-  { tag: 'lavender purple hair', zh: '薰衣草紫', keys: ['lavender', 'light purple', 'violet'] },
-  { tag: 'deep navy blue hair', zh: '深海蓝', keys: ['navy blue', 'dark blue', 'navy'] },
-  { tag: 'sky blue hair', zh: '晴空蓝', keys: ['sky blue', 'light blue', 'cyan'] },
-  { tag: 'emerald green hair', zh: '翡翠绿', keys: ['emerald green', 'emerald', 'green'] },
-  { tag: 'crimson red hair', zh: '绯红', keys: ['crimson red', 'crimson', 'red'] },
-  { tag: 'peach orange hair', zh: '蜜桃橙', keys: ['peach orange', 'peach', 'orange'] },
-  { tag: 'two-tone hair, black hair, red inner hair', zh: '黑发红内染', keys: ['two-tone hair', 'red inner hair', 'inner hair'] },
-  { tag: 'gradient hair, silver hair, blue tips', zh: '银蓝渐变', keys: ['silver-blue gradient', 'gradient hair', 'blue tips'] },
-  { tag: 'pastel mint green hair', zh: '薄荷绿', keys: ['mint green', 'mint', 'light green'] },
-  { tag: 'vivid magenta hair', zh: '玫红', keys: ['magenta', 'fuchsia', 'hot pink'] },
+export const HAIR_COLORS_FANTASY: readonly HairColorTrait[] = [
+  { tag: 'silver white hair', zh: '银白', hue: 'light', keys: ['silver white', 'silver', 'white'] },
+  { tag: 'platinum blonde hair', zh: '铂金白', hue: 'light', keys: ['platinum blonde', 'platinum'] },
+  { tag: 'golden blonde hair', zh: '灿金', hue: 'light', keys: ['golden blonde', 'golden', 'blonde'] },
+  { tag: 'pastel pink hair', zh: '樱花粉', hue: 'vivid', keys: ['pastel pink', 'light pink', 'pink'] },
+  { tag: 'lavender purple hair', zh: '薰衣草紫', hue: 'vivid', keys: ['lavender', 'light purple', 'violet'] },
+  { tag: 'deep navy blue hair', zh: '深海蓝', hue: 'dark', keys: ['deep navy', 'navy blue', 'dark blue', 'navy'] },
+  { tag: 'sky blue hair', zh: '晴空蓝', hue: 'vivid', keys: ['sky blue', 'light blue', 'cyan'] },
+  { tag: 'emerald green hair', zh: '翡翠绿', hue: 'vivid', keys: ['emerald green', 'emerald', 'green'] },
+  { tag: 'crimson red hair', zh: '绯红', hue: 'vivid', keys: ['crimson red', 'crimson', 'red'] },
+  { tag: 'peach orange hair', zh: '蜜桃橙', hue: 'vivid', keys: ['peach orange', 'peach', 'orange'] },
+  { tag: 'two-tone hair, black hair, red inner hair', zh: '黑发红内染', hue: 'dark', keys: ['two-tone hair', 'red inner hair', 'inner hair'] },
+  { tag: 'gradient hair, silver hair, blue tips', zh: '银蓝渐变', hue: 'light', keys: ['silver-blue gradient', 'gradient hair', 'blue tips'] },
+  { tag: 'pastel mint green hair', zh: '薄荷绿', hue: 'vivid', keys: ['mint green', 'mint', 'light green'] },
+  { tag: 'vivid magenta hair', zh: '玫红', hue: 'vivid', keys: ['magenta', 'fuchsia', 'hot pink'] },
 ];
 
 export const HAIR_STYLES: readonly HairStyleTrait[] = [
-  { tag: 'hime cut, long straight hair', zh: '姬发长直', length: 'long', keys: ['hime cut', 'princess cut'] },
-  { tag: 'wolf cut, medium hair, layered hair', zh: '中长狼尾', length: 'medium', keys: ['wolf cut', 'wolf haircut'] },
-  { tag: 'twin drills, long hair', zh: '双螺旋卷', length: 'long', keys: ['twin drills', 'twin drill'] },
-  { tag: 'high ponytail, long hair', zh: '高马尾', length: 'long', keys: ['high ponytail', 'high tied ponytail'] },
-  { tag: 'loose low ponytail, long hair', zh: '松散低马尾', length: 'long', keys: ['low ponytail', 'loose ponytail'] },
-  { tag: 'side ponytail, medium hair', zh: '单侧马尾', length: 'medium', keys: ['side ponytail', 'side tail'] },
-  { tag: 'high twintails, long hair', zh: '高双马尾', length: 'long', keys: ['high twintails', 'high twin tails'] },
-  { tag: 'low twintails, medium hair', zh: '低双马尾', length: 'medium', keys: ['low twintails', 'low twin tails'] },
-  { tag: 'neat low hair bun, sleek updo', zh: '端庄低盘发', length: 'medium', keys: ['low hair bun', 'low bun', 'sleek updo'] },
-  { tag: 'messy high bun, loose hair strands', zh: '蓬松高丸子头', length: 'medium', keys: ['messy bun', 'high bun', 'top bun'] },
-  { tag: 'double buns, symmetrical hair buns', zh: '对称双丸子头', length: 'medium', keys: ['double buns', 'twin buns', 'double hair bun'] },
-  { tag: 'single side bun, asymmetrical updo', zh: '单侧发髻', length: 'medium', keys: ['side bun', 'side hair bun', 'asymmetrical updo'] },
-  { tag: 'single thick braid, long hair', zh: '粗单麻花辫', length: 'long', keys: ['single braid', 'thick braid', 'side braid'] },
-  { tag: 'twin braids, long hair', zh: '双麻花辫', length: 'long', keys: ['twin braids', 'double braids', 'braided twintails'] },
-  { tag: 'crown braid, braided updo', zh: '环冠编发', length: 'long', keys: ['crown braid', 'halo braid', 'braided updo'] },
-  { tag: 'half updo, long flowing hair', zh: '半扎披发', length: 'long', keys: ['half updo', 'half-up hair', 'half up'] },
-  { tag: 'sleek short bob cut, straight hair', zh: '利落直短鲍伯', length: 'short', keys: ['short bob', 'sleek bob', 'straight bob'] },
-  { tag: 'wavy bob cut, shoulder-length hair', zh: '及肩波浪鲍伯', length: 'medium', keys: ['wavy bob', 'shoulder-length wavy', 'shoulder-length bob'] },
-  { tag: 'collarbone-length hair, flipped ends', zh: '锁骨外翘发', length: 'medium', keys: ['collarbone-length', 'flipped ends', 'outward curls'] },
-  { tag: 'pixie cut, very short hair', zh: '精灵短发', length: 'short', keys: ['pixie cut', 'very short hair'] },
-  { tag: 'asymmetrical bob cut, short hair', zh: '不对称短鲍伯', length: 'short', keys: ['asymmetrical bob', 'asymmetric bob', 'uneven bob'] },
-  { tag: 'boyish short hair, tousled hair', zh: '少年感碎短发', length: 'short', keys: ['boyish short', 'boyish hair', 'tomboy cut'] },
-  { tag: 'waist-length hair, straight hair', zh: '及腰长直发', length: 'long', keys: ['waist-length', 'waist length', 'very long straight'] },
-  { tag: 'long hair, voluminous loose waves', zh: '蓬松大波浪', length: 'long', keys: ['loose waves', 'voluminous waves', 'big waves', 'long wavy'] },
-  { tag: 'long hair, spiral ringlets', zh: '长螺旋卷发', length: 'long', keys: ['spiral ringlets', 'ringlets', 'spiral curls'] },
-  { tag: 'jellyfish cut, short outer hair, long inner hair', zh: '水母层次发', length: 'long', keys: ['jellyfish cut', 'jellyfish haircut', 'two-tiered hair'] },
-  { tag: 'short curly hair, fluffy hair', zh: '蓬松短卷发', length: 'short', keys: ['short curly', 'short curls', 'fluffy short'] },
-  { tag: 'bubble ponytail, long hair', zh: '灯笼泡泡马尾', length: 'long', keys: ['bubble ponytail', 'segmented ponytail'] },
+  { tag: 'hime cut, long straight hair', zh: '姬发长直', length: 'long', silhouette: 'straight', keys: ['hime cut', 'princess cut'] },
+  { tag: 'wolf cut, medium hair, layered hair', zh: '中长狼尾', length: 'medium', silhouette: 'layered', keys: ['layered hair', 'wolf cut', 'wolf haircut'] },
+  { tag: 'twin drills, long hair', zh: '双螺旋卷', length: 'long', silhouette: 'drills', keys: ['twin drills', 'twin drill'] },
+  { tag: 'high ponytail, long hair', zh: '高马尾', length: 'long', silhouette: 'ponytail', keys: ['ponytail', 'high ponytail', 'high tied ponytail'] },
+  { tag: 'loose low ponytail, long hair', zh: '松散低马尾', length: 'long', silhouette: 'ponytail', keys: ['low ponytail', 'loose ponytail'] },
+  { tag: 'side ponytail, medium hair', zh: '单侧马尾', length: 'medium', silhouette: 'ponytail', keys: ['side ponytail', 'side tail'] },
+  { tag: 'high twintails, long hair', zh: '高双马尾', length: 'long', silhouette: 'twintails', keys: ['twintails', 'twin tails', 'high twintails', 'high twin tails'] },
+  { tag: 'low twintails, medium hair', zh: '低双马尾', length: 'medium', silhouette: 'twintails', keys: ['low twintails', 'low twin tails'] },
+  { tag: 'neat low hair bun, sleek updo', zh: '端庄低盘发', length: 'medium', silhouette: 'bun', keys: ['bun', 'buns', 'low hair bun', 'low bun', 'sleek updo'] },
+  { tag: 'messy high bun, loose hair strands', zh: '蓬松高丸子头', length: 'medium', silhouette: 'bun', keys: ['messy bun', 'high bun', 'top bun'] },
+  { tag: 'double buns, symmetrical hair buns', zh: '对称双丸子头', length: 'medium', silhouette: 'bun', keys: ['double buns', 'twin buns', 'double hair bun'] },
+  { tag: 'single side bun, asymmetrical updo', zh: '单侧发髻', length: 'medium', silhouette: 'bun', keys: ['side bun', 'side hair bun', 'asymmetrical updo'] },
+  { tag: 'single thick braid, long hair', zh: '粗单麻花辫', length: 'long', silhouette: 'braid', keys: ['braid', 'single braid', 'thick braid', 'side braid'] },
+  { tag: 'twin braids, long hair', zh: '双麻花辫', length: 'long', silhouette: 'braid', keys: ['twin braids', 'double braids', 'braided twintails'] },
+  { tag: 'crown braid, braided updo', zh: '环冠编发', length: 'long', silhouette: 'braid', keys: ['crown braid', 'halo braid', 'braided updo'] },
+  { tag: 'half updo, long flowing hair', zh: '半扎披发', length: 'long', silhouette: 'half-up', keys: ['half updo', 'half-up hair', 'half up'] },
+  { tag: 'sleek short bob cut, straight hair', zh: '利落直短鲍伯', length: 'short', silhouette: 'bob', keys: ['bob', 'short bob', 'sleek bob', 'straight bob'] },
+  { tag: 'wavy bob cut, shoulder-length hair', zh: '及肩波浪鲍伯', length: 'medium', silhouette: 'bob', keys: ['wavy bob', 'shoulder-length wavy', 'shoulder-length bob'] },
+  { tag: 'collarbone-length hair, flipped ends', zh: '锁骨外翘发', length: 'medium', silhouette: 'flipped', keys: ['collarbone-length', 'flipped ends', 'outward curls'] },
+  { tag: 'pixie cut, very short hair', zh: '精灵短发', length: 'short', silhouette: 'pixie', keys: ['pixie cut', 'very short hair'] },
+  { tag: 'asymmetrical bob cut, short hair', zh: '不对称短鲍伯', length: 'short', silhouette: 'bob', keys: ['asymmetrical bob', 'asymmetric bob', 'uneven bob'] },
+  { tag: 'boyish short hair, tousled hair', zh: '少年感碎短发', length: 'short', silhouette: 'pixie', keys: ['boyish short', 'boyish hair', 'tomboy cut'] },
+  { tag: 'waist-length hair, straight hair', zh: '及腰长直发', length: 'long', silhouette: 'straight', keys: ['straight hair', 'waist-length', 'waist length', 'very long straight'] },
+  { tag: 'long hair, voluminous loose waves', zh: '蓬松大波浪', length: 'long', silhouette: 'waves', keys: ['wavy hair', 'loose waves', 'voluminous waves', 'big waves', 'long wavy'] },
+  { tag: 'long hair, spiral ringlets', zh: '长螺旋卷发', length: 'long', silhouette: 'curls', keys: ['curly hair', 'spiral ringlets', 'ringlets', 'spiral curls'] },
+  { tag: 'jellyfish cut, short outer hair, long inner hair', zh: '水母层次发', length: 'long', silhouette: 'layered', keys: ['jellyfish cut', 'jellyfish haircut', 'two-tiered hair'] },
+  { tag: 'short curly hair, fluffy hair', zh: '蓬松短卷发', length: 'short', silhouette: 'curls', keys: ['short curly', 'short curls', 'fluffy short'] },
+  { tag: 'bubble ponytail, long hair', zh: '灯笼泡泡马尾', length: 'long', silhouette: 'ponytail', keys: ['bubble ponytail', 'segmented ponytail'] },
 ];
 
 export const BANGS_STYLES: readonly AppearanceTrait[] = [
@@ -129,72 +140,72 @@ export const EYE_SHAPES: readonly AppearanceTrait[] = [
 ];
 
 export const PUPIL_STYLES: readonly PupilStyleTrait[] = [
-  { tag: 'clear glossy pupils, natural eye highlights', zh: '清透水润瞳', tier: 'realistic', keys: ['clear glossy pupils', 'glossy pupils', 'natural eye highlights'] },
-  { tag: 'thick dark eyelashes, bright eye highlights', zh: '浓睫高光瞳', tier: 'realistic', keys: ['thick dark eyelashes', 'thick eyelashes', 'bright eye highlights'] },
-  { tag: 'bright ringed irises, dark limbal rings', zh: '明亮轮廓环瞳', tier: 'realistic', keys: ['ringed irises', 'limbal rings'] },
-  { tag: 'detailed glowing crystalline irises, concentric rings, jewel-like eyes', zh: '璀璨晶环宝石瞳', tier: 'anime', keys: ['crystalline irises', 'concentric rings', 'jewel-like eyes'] },
-  { tag: 'star-shaped pupils', zh: '星形瞳', tier: 'anime', keys: ['star-shaped pupils', 'star pupils'] },
-  { tag: 'heart-shaped pupils', zh: '爱心瞳', tier: 'anime', keys: ['heart-shaped pupils', 'heart pupils'] },
-  { tag: 'vertical slit pupils, cat-like pupils', zh: '猫科竖瞳', tier: 'anime', keys: ['slit pupils', 'vertical slit'] },
-  { tag: 'cross-shaped highlights in pupils', zh: '十字星高光瞳', tier: 'anime', keys: ['cross-shaped highlights', 'cross highlights'] },
-  { tag: 'flower-shaped pupils', zh: '花朵瞳', tier: 'anime', keys: ['flower-shaped pupils', 'flower pupils', 'floral pupils'] },
-  { tag: 'diamond-shaped pupils', zh: '菱形瞳', tier: 'anime', keys: ['diamond-shaped pupils', 'diamond pupils'] },
-  { tag: 'multi-layered gradient irises', zh: '多层渐变虹膜', tier: 'anime', keys: ['gradient irises', 'layered irises', 'multicolored irises'] },
-  { tag: 'glowing vertical oval pupils', zh: '发光竖椭圆瞳', tier: 'anime', keys: ['vertical oval pupils', 'oval pupils'] },
+  { tag: 'glossy pupils', zh: '清透水润瞳', tier: 'realistic', visibility: 'low', keys: ['plain pupils', 'normal pupils', 'round pupils', 'plain highlights', 'natural highlights', 'simple highlights', 'eye highlights', 'clear pupils', 'clear glossy pupils', 'glossy pupils', 'natural eye highlights'] },
+  { tag: 'bright eye highlights', zh: '浓睫高光瞳', tier: 'realistic', visibility: 'low', keys: ['thick dark eyelashes', 'thick eyelashes', 'bright eye highlights'] },
+  { tag: 'ringed irises', zh: '明亮轮廓环瞳', tier: 'realistic', visibility: 'medium', keys: ['ringed irises', 'limbal rings'] },
+  { tag: 'crystalline irises, concentric rings', zh: '璀璨晶环宝石瞳', tier: 'anime', visibility: 'high', keys: ['crystalline irises', 'concentric rings', 'jewel-like eyes'] },
+  { tag: 'star-shaped pupils', zh: '星形瞳', tier: 'anime', visibility: 'high', keys: ['star-shaped pupils', 'star pupils'] },
+  { tag: 'heart-shaped pupils', zh: '爱心瞳', tier: 'anime', visibility: 'high', keys: ['heart-shaped pupils', 'heart pupils'] },
+  { tag: 'vertical slit pupils', zh: '猫科竖瞳', tier: 'anime', visibility: 'high', keys: ['slit pupils', 'vertical slit'] },
+  { tag: 'cross-shaped highlights', zh: '十字星高光瞳', tier: 'anime', visibility: 'medium', keys: ['cross-shaped highlights', 'cross highlights'] },
+  { tag: 'flower-shaped pupils', zh: '花朵瞳', tier: 'anime', visibility: 'high', keys: ['flower-shaped pupils', 'flower pupils', 'floral pupils'] },
+  { tag: 'diamond-shaped pupils', zh: '菱形瞳', tier: 'anime', visibility: 'high', keys: ['diamond-shaped pupils', 'diamond pupils'] },
+  { tag: 'gradient irises', zh: '多层渐变虹膜', tier: 'anime', visibility: 'medium', keys: ['gradient irises', 'layered irises', 'multicolored irises'] },
+  { tag: 'vertical oval pupils', zh: '发光竖椭圆瞳', tier: 'anime', visibility: 'high', keys: ['vertical oval pupils', 'oval pupils'] },
 ];
 
-export const SKIN_TONES: readonly AppearanceTrait[] = [
-  { tag: 'fair porcelain skin', zh: '瓷白肤', keys: ['porcelain skin', 'pale skin'] },
-  { tag: 'soft ivory skin', zh: '柔象牙白肤', keys: ['ivory skin', 'soft ivory'] },
-  { tag: 'warm light skin, natural complexion', zh: '自然暖白肤', keys: ['warm light skin', 'natural complexion', 'light skin'] },
-  { tag: 'rosy fair skin', zh: '粉嫩冷白肤', keys: ['rosy fair skin', 'rosy skin'] },
-  { tag: 'healthy sun-kissed skin', zh: '阳光浅麦肤', keys: ['sun-kissed', 'light tan'] },
-  { tag: 'athletic tanned skin', zh: '运动小麦肤', keys: ['athletic tanned', 'tanned skin', 'tan skin'] },
-  { tag: 'warm honey tan skin', zh: '暖蜜糖肤', keys: ['honey tan', 'honey skin', 'golden tan'] },
-  { tag: 'deep bronze skin, athletic complexion', zh: '深古铜肤', keys: ['bronze skin', 'deep bronze', 'dark tan'] },
+export const SKIN_TONES: readonly SkinToneTrait[] = [
+  { tag: 'fair porcelain skin', zh: '瓷白肤', tone: 'fair', keys: ['fair skin', 'fair complexion', 'porcelain skin', 'pale skin'] },
+  { tag: 'soft ivory skin', zh: '柔象牙白肤', tone: 'fair', keys: ['ivory skin', 'soft ivory'] },
+  { tag: 'warm light skin, natural complexion', zh: '自然暖白肤', tone: 'natural', keys: ['warm light skin', 'natural complexion', 'light skin'] },
+  { tag: 'rosy fair skin', zh: '粉嫩冷白肤', tone: 'fair', keys: ['rosy fair skin', 'rosy skin'] },
+  { tag: 'healthy sun-kissed skin', zh: '阳光浅麦肤', tone: 'tan', keys: ['sun-kissed', 'light tan'] },
+  { tag: 'athletic tanned skin', zh: '运动小麦肤', tone: 'tan', keys: ['athletic tanned', 'tanned skin', 'tan skin'] },
+  { tag: 'warm honey tan skin', zh: '暖蜜糖肤', tone: 'tan', keys: ['honey tan', 'honey skin', 'golden tan'] },
+  { tag: 'deep bronze skin, athletic complexion', zh: '深古铜肤', tone: 'bronze', keys: ['bronze skin', 'deep bronze', 'dark tan'] },
 ];
 
 export const FACE_SHAPES: readonly AppearanceTrait[] = [
-  { tag: 'slightly round cute face', zh: '可爱小圆脸', keys: ['round face', 'rounded face'] },
-  { tag: 'delicate oval face', zh: '精致鹅蛋脸', keys: ['oval face', 'delicate oval'] },
-  { tag: 'slender face, sharp jawline', zh: '纤长尖下颌', keys: ['slender face', 'sharp jawline'] },
-  { tag: 'refined aristocratic features, high nose bridge', zh: '典雅立体五官', keys: ['aristocratic features', 'high nose bridge'] },
-  { tag: 'soft full cheeks, rounded chin', zh: '饱满柔软脸颊', keys: ['full cheeks', 'soft cheeks'] },
-  { tag: 'defined cheekbones, sculpted facial features', zh: '高颧骨立体脸', keys: ['defined cheekbones', 'high cheekbones'] },
-  { tag: 'youthful heart-shaped face, tapered chin', zh: '清秀心形脸', keys: ['heart-shaped face', 'heart face'] },
-  { tag: 'cool angular face, defined jawline', zh: '清冷棱角脸', keys: ['angular face', 'angular features'] },
+  { tag: 'round face', zh: '可爱小圆脸', keys: ['round face', 'rounded face'] },
+  { tag: 'oval face', zh: '精致鹅蛋脸', keys: ['oval face', 'delicate oval'] },
+  { tag: 'sharp jawline', zh: '纤长尖下颌', keys: ['slender face', 'sharp jawline'] },
+  { tag: 'high nose bridge', zh: '典雅立体五官', keys: ['aristocratic features', 'high nose bridge'] },
+  { tag: 'full cheeks', zh: '饱满柔软脸颊', keys: ['full cheeks', 'soft cheeks'] },
+  { tag: 'defined cheekbones', zh: '高颧骨立体脸', keys: ['defined cheekbones', 'high cheekbones'] },
+  { tag: 'heart-shaped face', zh: '清秀心形脸', keys: ['heart-shaped face', 'heart face'] },
+  { tag: 'angular face', zh: '清冷棱角脸', keys: ['angular face', 'angular features'] },
 ];
 
 export const BODY_BUILDS: readonly AppearanceTrait[] = [
   { tag: 'petite slender build, small breasts', zh: '娇小纤细', keys: ['petite'] },
-  { tag: 'slim athletic build, toned body, medium breasts', zh: '运动紧致', keys: ['slim athletic', 'toned body'] },
-  { tag: 'tall slender figure, long legs, small breasts', zh: '高挑模特型', keys: ['tall slender', 'model-like'] },
-  { tag: 'graceful medium build, balanced proportions, medium breasts', zh: '匀称优雅', keys: ['graceful medium', 'balanced proportions'] },
-  { tag: 'curvy hourglass figure, narrow waist, large breasts', zh: '沙漏曲线型', keys: ['hourglass'] },
-  { tag: 'soft curvaceous build, rounded hips, medium breasts', zh: '柔和丰润型', keys: ['soft curvaceous', 'rounded hips'] },
-  { tag: 'lithe dancer-like figure, long limbs, small breasts', zh: '轻盈舞者型', keys: ['lithe', 'dancer-like'] },
-  { tag: 'compact athletic build, short stature, medium breasts', zh: '小巧活力型', keys: ['compact athletic', 'compact build'] },
-  { tag: 'mature curvaceous figure, elegant proportions, large breasts', zh: '成熟丰盈型', keys: ['mature curvaceous', 'mature figure'] },
-  { tag: 'tall athletic build, broad shoulders, toned legs, medium breasts', zh: '高挑健美型', keys: ['tall athletic', 'broad shoulders'] },
+  { tag: 'slim athletic build, medium breasts', zh: '运动紧致', keys: ['slim athletic', 'toned body'] },
+  { tag: 'tall slender figure, small breasts', zh: '高挑模特型', keys: ['tall slender', 'model-like'] },
+  { tag: 'medium build, medium breasts', zh: '匀称优雅', keys: ['medium build', 'graceful medium', 'balanced proportions'] },
+  { tag: 'hourglass figure, large breasts', zh: '沙漏曲线型', keys: ['hourglass'] },
+  { tag: 'soft curvaceous build, medium breasts', zh: '柔和丰润型', keys: ['soft curvaceous', 'rounded hips'] },
+  { tag: 'lithe figure, small breasts', zh: '轻盈舞者型', keys: ['lithe', 'dancer-like'] },
+  { tag: 'compact athletic build, medium breasts', zh: '小巧活力型', keys: ['compact athletic', 'compact build'] },
+  { tag: 'mature curvaceous figure, large breasts', zh: '成熟丰盈型', keys: ['mature curvaceous', 'mature figure'] },
+  { tag: 'tall athletic build, medium breasts', zh: '高挑健美型', keys: ['tall athletic', 'broad shoulders'] },
 ];
 
 export const HAIR_ACCESSORIES: readonly AppearanceTrait[] = [
   { tag: 'red silk ribbon hair clip', zh: '红丝带发夹', keys: ['silk ribbon', 'ribbon hair clip', 'red ribbon'] },
-  { tag: 'small pearl hairpin', zh: '珍珠发簪', keys: ['pearl hairpin', 'pearl hair ornament'] },
-  { tag: 'thin black velvet headband', zh: '细黑丝绒发箍', keys: ['velvet headband', 'black headband', 'headband'] },
-  { tag: 'large hair ribbon at the back of the head', zh: '后脑大蝴蝶结', keys: ['large hair ribbon', 'back hair ribbon', 'large hair bow'] },
-  { tag: 'patterned fabric scrunchie', zh: '印花布艺发圈', keys: ['scrunchie'] },
-  { tag: 'silver metal hair stick', zh: '银色金属发簪', keys: ['hair stick', 'metal hair stick'] },
-  { tag: 'colorful snap hair clips on one side', zh: '彩色侧边发夹', keys: ['snap hair clips', 'colorful hair clips', 'hair clips'] },
+  { tag: 'pearl hairpin', zh: '珍珠发簪', keys: ['pearl hairpin', 'pearl hair ornament'] },
+  { tag: 'black velvet headband', zh: '细黑丝绒发箍', keys: ['velvet headband', 'black headband', 'headband'] },
+  { tag: 'large hair ribbon', zh: '后脑大蝴蝶结', keys: ['large hair ribbon', 'back hair ribbon', 'large hair bow'] },
+  { tag: 'patterned scrunchie', zh: '印花布艺发圈', keys: ['scrunchie'] },
+  { tag: 'silver hair stick', zh: '银色金属发簪', keys: ['hair stick', 'metal hair stick'] },
+  { tag: 'colorful hair clips', zh: '彩色侧边发夹', keys: ['snap hair clips', 'colorful hair clips', 'hair clips'] },
   { tag: 'white flower hair ornament', zh: '白花发饰', keys: ['flower hair ornament', 'hair flower', 'floral hair'] },
-  { tag: 'small butterfly hair clip', zh: '小蝴蝶发夹', keys: ['butterfly hair clip', 'butterfly hair'] },
-  { tag: 'matching twin ribbon hair ties', zh: '对称双丝带发绳', keys: ['twin ribbons', 'ribbon hair ties', 'ribbon ties'] },
-  { tag: 'braided leather hairband', zh: '编织皮质发箍', keys: ['braided hairband', 'braided headband'] },
+  { tag: 'butterfly hair clip', zh: '小蝴蝶发夹', keys: ['butterfly hair clip', 'butterfly hair'] },
+  { tag: 'twin ribbon hair ties', zh: '对称双丝带发绳', keys: ['twin ribbons', 'ribbon hair ties', 'ribbon ties'] },
+  { tag: 'braided hairband', zh: '编织皮质发箍', keys: ['braided hairband', 'braided headband'] },
   { tag: 'golden crescent moon hairpin', zh: '金色新月发夹', keys: ['crescent moon', 'moon hairpin'] },
   { tag: 'plaid ribbon hair bow', zh: '格纹蝴蝶结', keys: ['plaid ribbon', 'plaid hair bow'] },
   { tag: 'tortoiseshell claw hair clip', zh: '玳瑁色抓夹', keys: ['tortoiseshell', 'claw clip', 'hair claw'] },
-  { tag: 'mini beret pinned to one side', zh: '侧戴迷你贝雷帽', keys: ['mini beret', 'small beret'] },
-  { tag: 'delicate gold chain hair ornament', zh: '精巧金链发饰', keys: ['chain hair ornament', 'hair chain'] },
+  { tag: 'mini beret', zh: '侧戴迷你贝雷帽', keys: ['mini beret', 'small beret'] },
+  { tag: 'gold chain hair ornament', zh: '精巧金链发饰', keys: ['chain hair ornament', 'hair chain'] },
 ];
 
 export const FACE_AND_JEWELRY_EXTRAS: readonly AppearanceTrait[] = [
@@ -222,28 +233,36 @@ function clipCompact(text: string, max: number): string {
   return clean.slice(0, max - 1).trimEnd() + '…';
 }
 
-function usageCount(trait: AppearanceTrait, texts: readonly string[]): number {
-  let count = 0;
-  for (const text of texts) {
-    if (!text) continue;
-    if (trait.keys.some(k => text.includes(k))) count++;
+// 同一维度先匹配最长的完整词组，跨自然/幻想分组也只计一次。
+function classifyTraits<T extends AppearanceTrait>(pool: readonly T[], texts: readonly string[]) {
+  const keys = pool.flatMap(item => [item.tag, ...item.keys].map(key => ({
+    item, key, pattern: new RegExp('\\b' + key.replace(/[- ]/g, '[- ]') + '\\b'),
+  }))).sort((a, b) => b.key.length - a.key.length);
+  const matches = texts.map(text => keys.find(k => k.pattern.test(text))?.item);
+  const usage = occupancy(matches);
+  function pick(limit: number, offset: number, eligible: (item: T) => boolean = () => true): T[] {
+    const options = pool.filter(eligible);
+    return options.map((item, idx) => ({
+      item, used: usage(item), order: (idx + offset) % options.length,
+    })).sort((a, b) => a.used - b.used || a.order - b.order).slice(0, limit).map(s => s.item);
   }
-  return count;
+  return { matches, pick };
 }
 
-function pickUnused<T extends AppearanceTrait>(
-  pool: readonly T[],
-  usedTexts: readonly string[],
-  limit: number,
-  offset: number,
-): T[] {
-  const scored = pool.map((item, idx) => ({
-    item,
-    used: usageCount(item, usedTexts),
-    order: (idx + offset) % pool.length,
-  }));
-  scored.sort((a, b) => a.used - b.used || a.order - b.order);
-  return scored.slice(0, Math.min(limit, scored.length)).map(s => s.item);
+function occupancy<T>(values: readonly (T | undefined)[]) {
+  const counts = new Map<T, number>();
+  for (const value of values) {
+    if (value !== undefined) counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
+  return (value: T) => counts.get(value) ?? 0;
+}
+
+// 明写的长度优先于发型模板的典型长度，避免把 long bangs 当成长发。
+function hairLength(text: string, style?: HairStyleTrait): HairStyleTrait['length'] | undefined {
+  if (/\b(?:(?:waist|hip|floor|back|thigh)[- ]length|long(?! (?:bangs|sidelocks|fringe)\b))\b/.test(text)) return 'long';
+  if (/\b(?:medium|(?:shoulder|collarbone)[- ]length)\b/.test(text)) return 'medium';
+  if (/\b(?:short(?! (?:bangs|fringe)\b)|chin[- ]length)\b/.test(text)) return 'short';
+  return style?.length;
 }
 
 export interface AppearanceDiversityInput {
@@ -283,42 +302,58 @@ export function buildAppearanceDiversityGuide(input: AppearanceDiversityInput): 
   const offset = girlCount * 3;
 
   // 人物外貌多样性不受世界观/时代限制，全量平等开放自然与高辨识日漫发色、瞳色、瞳孔与肤色；仅服装与场景受时代约束。
+  const quota = (ratio: number) => Math.max(1, Math.ceil((girlCount + 1) * ratio));
+  const colors = classifyTraits([...HAIR_COLORS_MODERN, ...HAIR_COLORS_FANTASY], hairTexts);
+  const styles = classifyTraits(HAIR_STYLES, hairTexts);
+  const pupils = classifyTraits(PUPIL_STYLES, eyeTexts);
+  const skins = classifyTraits(SKIN_TONES, bodyTexts);
+  const hues = occupancy(colors.matches.map(t => t?.hue));
+  const lengths = occupancy(hairTexts.map((text, i) => hairLength(text, styles.matches[i])));
+  const silhouettes = occupancy(styles.matches.map(t => t?.silhouette));
+  const tones = occupancy(skins.matches.map(t => t?.tone));
+  const visibility = occupancy(pupils.matches.map(t => t?.visibility));
+  const hideDark = hues('dark') >= quota(0.3);
+  const hideLong = lengths('long') >= quota(0.4);
+  const hideFair = tones('fair') >= quota(0.4);
+  const hidePlain = visibility('low') >= quota(0.2);
+
+  const visibleColor = (t: HairColorTrait) => !hideDark || t.hue !== 'dark';
   const hairColors = [
-    ...pickUnused(HAIR_COLORS_MODERN, hairTexts, 3, offset),
-    ...pickUnused(HAIR_COLORS_FANTASY, hairTexts, 3, offset + 1),
+    ...colors.pick(3, offset, t => visibleColor(t) && HAIR_COLORS_MODERN.includes(t)),
+    ...colors.pick(3, offset + 1, t => visibleColor(t) && HAIR_COLORS_FANTASY.includes(t)),
   ];
 
-  const shortStyles = pickUnused(HAIR_STYLES.filter(s => s.length === 'short'), hairTexts, 2, offset);
-  const medStyles = pickUnused(HAIR_STYLES.filter(s => s.length === 'medium'), hairTexts, 2, offset + 1);
-  const longStyles = pickUnused(HAIR_STYLES.filter(s => s.length === 'long'), hairTexts, 3, offset + 2);
-  const hairStyles = [...shortStyles, ...medStyles, ...longStyles];
+  const allowedLength = (t: HairStyleTrait) => !hideLong || t.length !== 'long';
+  const minSilhouetteCount = Math.min(...HAIR_STYLES.filter(allowedLength).map(t => silhouettes(t.silhouette)));
+  const hairStyles = (['short', 'medium', 'long'] as const).flatMap((length, i) =>
+    styles.pick(length === 'long' ? 3 : 2, offset + i, t =>
+      allowedLength(t) && t.length === length
+      && (silhouettes(t.silhouette) < quota(0.3) || silhouettes(t.silhouette) === minSilhouetteCount)));
 
-  const bangs = pickUnused(BANGS_STYLES, hairTexts, 4, offset);
+  const bangs = classifyTraits(BANGS_STYLES, hairTexts).pick(4, offset);
+  const eyes = classifyTraits([...EYE_COLORS_MODERN, ...EYE_COLORS_FANTASY], eyeTexts);
   const eyeColors = [
-    ...pickUnused(EYE_COLORS_MODERN, eyeTexts, 2, offset),
-    ...pickUnused(EYE_COLORS_FANTASY, eyeTexts, 3, offset + 1),
+    ...eyes.pick(2, offset, t => EYE_COLORS_MODERN.includes(t)),
+    ...eyes.pick(3, offset + 1, t => EYE_COLORS_FANTASY.includes(t)),
   ];
-  const eyeShapes = pickUnused(EYE_SHAPES, eyeTexts, 3, offset + 1);
+  const eyeShapes = classifyTraits(EYE_SHAPES, eyeTexts).pick(3, offset + 1);
   const pupilStyles = [
-    ...pickUnused(PUPIL_STYLES.filter(p => p.tier === 'realistic'), eyeTexts, 1, offset),
-    ...pickUnused(PUPIL_STYLES.filter(p => p.tier === 'anime'), eyeTexts, 3, offset + 2),
+    ...pupils.pick(1, offset, t => t.tier === 'realistic' && (!hidePlain || t.visibility !== 'low')),
+    ...pupils.pick(3, offset + 2, t => t.tier === 'anime'),
   ];
-
-  // 肤色保底同时展示白皙/自然与阳光/运动小麦系，避免全部画成同一色号。
-  const fairSkins = pickUnused(SKIN_TONES.slice(0, 4), bodyTexts, 2, offset);
-  const tanSkins = pickUnused(SKIN_TONES.slice(4), bodyTexts, 2, offset + 1);
-  const skinTones = [...fairSkins, ...tanSkins];
-  const faceShapes = pickUnused(FACE_SHAPES, bodyTexts, 3, offset);
-  const bodyBuilds = pickUnused(BODY_BUILDS, bodyTexts, 3, offset + 1);
-  const hairAccs = pickUnused(HAIR_ACCESSORIES, extraTexts, 4, offset);
-  const faceExtras = pickUnused(FACE_AND_JEWELRY_EXTRAS, extraTexts, 4, offset + 2);
+  const skinTones = [
+    ...skins.pick(2, offset, t => t.tone === 'natural' || (!hideFair && t.tone === 'fair')),
+    ...skins.pick(2, offset + 1, t => t.tone === 'tan' || t.tone === 'bronze'),
+  ];
+  const faceShapes = classifyTraits(FACE_SHAPES, bodyTexts).pick(3, offset);
+  const bodyBuilds = classifyTraits(BODY_BUILDS, bodyTexts).pick(3, offset + 1);
+  const hairAccs = classifyTraits(HAIR_ACCESSORIES, extraTexts).pick(4, offset);
+  const faceExtras = classifyTraits(FACE_AND_JEWELRY_EXTRAS, extraTexts).pick(4, offset + 2);
 
   const lines: string[] = [];
   if (girlEntries.length > 0) {
     lines.push(`【同世界已建档女角外貌总表（${worldId} 共 ${girlEntries.length} 位；老角色严禁重发或篡改 body，新角色须避免与下列组合撞脸）】`);
-    // 最多完整展示 24 位，覆盖长篇后宫/群像需求且控制总字数合理。
-    const shown = girlEntries.slice(-24);
-    for (const { id, name, body } of shown) {
+    for (const { id, name, body } of girlEntries) {
       const parts = [
         body.hair && clipCompact(body.hair, 52),
         body.eyes && clipCompact(body.eyes, 42),
@@ -329,7 +364,9 @@ export function buildAppearanceDiversityGuide(input: AppearanceDiversityInput): 
     }
   }
 
-  lines.push('【新女角 8 维未占用特征建议池（原文已写绝对优先；外貌发色/瞳色/瞳孔/肤色不受世界观时代限制，可大胆多样化，仅服装与场景须遵循时代；新建档必填满 hair/eyes/body/extra 4 槽）】');
+  const hidden = [hideDark && '深色发', hideLong && '长发', hideFair && '白皙肤色', hidePlain && '普通瞳孔'].filter(Boolean);
+  const note = hidden.length ? '已隐藏饱和项：' + hidden.join('、') + '；' : '';
+  lines.push('【新女角 8 维未占用特征建议池（原文已写绝对优先；' + note + '外貌发色/瞳色/瞳孔/肤色不受世界观时代限制，可大胆多样化，仅服装与场景须遵循时代；新建档必填满 hair/eyes/body/extra 4 槽）】');
   lines.push(`- 发色: ${hairColors.map(t => t.tag).join(' / ')}`);
   lines.push(`- 发型(短/中/长): ${hairStyles.map(t => t.tag).join(' / ')}`);
   lines.push(`- 刘海: ${bangs.map(t => t.tag).join(' / ')}`);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { composeFrameFromSnapshot } from './composer';
+import { composeFrameFromSnapshot, promoteActionAnchors } from './composer';
 import { buildV3SegmentedStory } from './segmenter';
 import { mergeWardrobe } from './storyStore';
 import type { ShotCharacterSnapshot, ShotSnapshot, SingleVisualShot } from './types';
@@ -61,6 +61,75 @@ describe('本地组装 Base、锚点及画幅', () => {
     const image = compose(shot, visual, { lockedSize: 'landscape', nlOn: false });
     expect(image.size).toBe('landscape');
     expect([image.nl, ...image.characters.map(c => c.nl)]).toEqual(['', '', '']);
+  });
+});
+
+describe('清洗后全局动作锚点', () => {
+  const promote = (base: string, ...tags: string[]) => promoteActionAnchors(base, tags.map(tag => ({ tag })));
+
+  it('单人景别之后、环境之前最多两项，已有加权词不重复且幂等', () => {
+    const base = '1girl, solo, forest, full body, sunset, 1.2::running::';
+    const motion = 'girl, running, holding_sword, crying';
+    const result = promote(base, motion);
+    expect(result).toBe('1girl, solo, full body, 1.2::running::, crying, forest, sunset');
+    expect(promote(result, motion)).toBe(result);
+    expect(compose({ shotSize: 'full body' }, { actors: [actor('C01', 'kneeling', 'holding sword')] }).tag)
+      .toBe('1girl, solo, full body, kneeling, holding sword, rain');
+  });
+
+  it('景别、观察者、冲突姿势与局部手势不得触发错误全局姿态', () => {
+    expect(promote('1girl, portrait', 'running, holding sword, crying')).toBe('1girl, portrait, crying');
+    expect(promote('1girl, upper body', 'kneeling')).toBe('1girl, upper body');
+    expect(promote('1girl, sitting', 'running')).toBe('1girl, sitting');
+    expect(promote('1girl', 'standing, kneeling')).toBe('1girl');
+    expect(promote('1girl', 'head out of frame, running')).toBe('1girl');
+    expect(promote('2girls, pov', 'source#hug', 'target#hug')).toBe('2girls, pov');
+    expect(promote('2girls', 'source#grabbing wrist, source#hand on shoulder', 'target#grabbing wrist, target#hand on shoulder')).toBe('2girls');
+  });
+
+  it('双人同词干配对或双方 mutual 才晋升，单边或同一角色自配不晋升', () => {
+    expect(promote('2girls, indoors', 'source#holding hands', 'target#hands held')).toBe('2girls, holding hands, indoors');
+    expect(promote('2girls', 'mutual#sword fighting', 'mutual#sword_fighting')).toBe('2girls, sword fighting');
+    expect(promote('2girls', 'source#hug, target#hug', 'smiling')).toBe('2girls');
+    expect(promote('2girls', 'mutual#hug', 'target#hug')).toBe('2girls');
+    expect(promote('2girls', 'source#hug', 'target#piggyback')).toBe('2girls');
+    expect(promote('2girls', 'hug', 'hug')).toBe('2girls');
+  });
+
+  it('三人必须明确共享，不能从两人小组外推', () => {
+    expect(promote('3girls, full body', 'running', 'running', 'running, jumping')).toBe('3girls, full body, running');
+    expect(promote('3girls', 'running', 'running', 'smiling')).toBe('3girls');
+    expect(promote('3girls', 'source#hug', 'target#hug', 'smiling')).toBe('3girls');
+  });
+
+  it('只从 lint 后的角色块晋升动作，具体双手覆盖后不复活 hug', () => {
+    const frame = (details: string[]) => compose({ characters: [girl, boy] }, {
+      scene: ['rain'], actors: [actor('C01', 'source#hug', ...details), actor('C02', 'target#hug')],
+    });
+    expect(frame([]).tag).toContain('upper body, hug, rain');
+    expect(frame(['both hands holding bag']).tag).not.toContain('hug');
+  });
+
+  it('长描述提前主动作并记录预算，不修改固定外貌与当前衣橱', () => {
+    const person = {
+      ...girl, body: { ...girl.body!, body: 'young woman, fair skin, refined delicate oval face, slender figure, long legs, balanced proportions, defined cheekbones',
+        extra: 'round gold glasses, pearl earrings, silk hair ribbon, silver watch, tiny flower hairpin' },
+      wardrobe: { ...outfit, accessory: 'silver bracelet, white hair ornament, bright blue bow tie, woven straw beach bag, yellow gloves, embroidered winter scarf, silver wristwatch, brass pocket compass' },
+    };
+    const before = structuredClone(person);
+    const frame = compose({ shotSize: 'full body', characters: [person] }, {
+      actors: [actor('C01', 'smiling', 'running', 'holding sword')],
+    }, { onDiagnostic: d => {
+      const diag = d.actors[0];
+      expect(diag.captionWordsBefore).toBeGreaterThan(55);
+      expect(diag.captionWordsAfter).toBeLessThanOrEqual(60);
+      expect(diag.motionFirstWord).toBeLessThanOrEqual(20);
+      expect(diag.budgetTrimmed?.length).toBeGreaterThan(0);
+      expect(diag.budgetOverflow).toBe(false);
+      expect(diag.finalClothingTags).toContain('grey coat');
+    } });
+    expect(frame.characters[0].tag).toContain('gold eyes, running, holding sword, grey coat');
+    expect(person).toEqual(before);
   });
 });
 

@@ -263,5 +263,8 @@ describe('clothingCompiler 分层遮挡、穿戴态与全通道冲突清洗', ()
     // 3 人同框预算为 28 tokens，尾部低优先配饰应被裁剪以防挤爆 512 T5 窗口
     expect(res.estimatedTokens).toBeLessThanOrEqual(30);
     expect(res.tags.join(', ')).not.toContain('woven crossbody tote bag');
+    expect(res.budgetTrimmed).toContain('woven crossbody tote bag');
+    expect(res.budgetTrimmed).not.toContain('black ribbed turtleneck');
+    expect(res.budgetTrimmed.every(tag => !res.tags.includes(tag))).toBe(true);
   });
 });

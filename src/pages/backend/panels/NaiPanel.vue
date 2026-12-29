@@ -11,6 +11,7 @@ import {
   type Chatu8DetectInfo,
 } from '@/backends/chatu8Vibe';
 import {
+  analyzeQualityTags,
   buildNaiv4vibe,
   encodeVibeImage,
   isBuiltinNaiArtist,
@@ -283,6 +284,9 @@ const artistPickerOpen = ref(false);
  */
 const officialQuality = computed(() => naiDefaultQualityTags(plan.value.model));
 const officialNegative = computed(() => naiDefaultUndesired(plan.value.model));
+const qualityWarnings = computed(() =>
+  analyzeQualityTags(planArtist.value?.quality.trim() || officialQuality.value),
+);
 
 type WordsKey = 'quality' | 'negative';
 
@@ -1619,6 +1623,14 @@ async function removeVibe(vibe: NaiVibe) {
                 mono
                 readonly
               />
+              <p
+                v-for="warning in qualityWarnings"
+                :key="warning.code"
+                class="quality-warning"
+                :class="{ 'is-danger': warning.level === 'danger' }"
+              >
+                {{ warning.message }}
+              </p>
             </div>
             <div v-if="planFixed" class="grp-row is-stack">
               <span class="words-head">
@@ -1678,7 +1690,8 @@ async function removeVibe(vibe: NaiVibe) {
             </div>
           </div>
           <p class="grp-foot">
-            顺序:画师串 → 画面 tag → 质量词。正/负面词随当前画师串切换,两栏分别留空时使用当前模型的官方词(灰字就是实际生效的内容)。
+            正向提示词按画师串 → 画面 tag → 自然语言（模型支持且有内容时）→ 质量词的顺序拼接。
+            正/负面词随当前画师串切换，两栏分别留空时使用当前模型的官方词（灰字为实际生效的内容）。
           </p>
           <p v-if="planArtist && !planArtistBuiltin" class="grp-foot">
             这里改的是画师串本身;在「画师串库」里也能编辑,共用这条的其它方案会一起生效。
@@ -2221,6 +2234,20 @@ async function removeVibe(vibe: NaiVibe) {
 .grp .grp-textarea:focus {
   border-color: var(--bbi-accent);
   background: var(--bbi-surface);
+}
+.quality-warning {
+  margin: 0;
+  padding: 4px 8px;
+  border-inline-start: 2px solid var(--bbi-warning);
+  border-radius: var(--bbi-radius-sm);
+  background: var(--bbi-warning-soft);
+  color: var(--bbi-ink);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.quality-warning.is-danger {
+  border-inline-start-color: var(--bbi-danger);
+  background: var(--bbi-danger-soft);
 }
 /* 质量词 / 负面词的行头:标签 + 状态药丸 + 右侧一个动作 */
 .words-head {

@@ -170,3 +170,61 @@ describe('日漫 8 维女性外貌特征库与动态防撞脸池', () => {
     expect(hasFantasyEye).toBe(true);
   });
 });
+
+describe('按世界与视觉分组计算饱和度', () => {
+  function guide(hairs: string[], worldId = 'W1') {
+    return buildAppearanceDiversityGuide({
+      worldId,
+      identities: new Map(hairs.map((_, i) => [String(i), {
+        id: String(i), canonical: 'Name' + i, aliases: [], notes: '', gender: 'girl' as const,
+      }])),
+      bodies: new Map(hairs.map((hair, i) => [i + '@W1', {
+        hair, eyes: i < 7 ? 'brown eyes, glossy pupils, natural eye highlights' : 'heart-shaped pupils',
+        body: 'fair skin', extra: '', source: i % 2 ? 'inferred' as const : 'explicit' as const,
+      }])),
+    });
+  }
+  const line = (text: string, key: string) => text.split('\n').find(l => l.startsWith('- ' + key + ':'))!;
+
+  it('十人含九种暗发、十长发、十白肤、七普通瞳，隐藏整组而不删档', () => {
+    const hairs = ['black', 'charcoal', 'tea-black', 'espresso', 'dark brown', 'chestnut',
+      'ash brown', 'deep navy', 'dark chocolate', 'pink'].map(color => color + ' hair, long hair, high ponytail');
+    const text = guide(hairs);
+    expect(text).toContain('共 10 位');
+    expect(text).toContain('Name0 (explicit): black hair, long hair');
+    expect(text).toContain('Name9 (inferred)');
+    expect(text).toContain('原文已写绝对优先；已隐藏饱和项：深色发、长发、白皙肤色、普通瞳孔');
+    expect(line(text, '发色')).not.toMatch(/black|charcoal|espresso|dark|chestnut|ash brown|navy|wine/);
+    expect(line(text, '发色')).toMatch(/hair/);
+    expect(line(text, '发型(短/中/长)')).not.toMatch(/long|waist-length|ponytail|hime cut/);
+    expect(line(text, '发型(短/中/长)')).toContain('short');
+    expect(line(text, '肤色')).not.toMatch(/fair|porcelain|ivory/);
+    expect(line(text, '瞳孔样式')).not.toMatch(/glossy|eye highlights/);
+  });
+
+  it('layered 不占 red，真红发占用，复数同义词仅计一人', () => {
+    expect(line(guide(['layered hair', 'medium hair']), '发色')).toContain('crimson red hair');
+    expect(line(guide(['red hair', 'medium hair']), '发色')).not.toContain('crimson red hair');
+    expect(guide(['black hair, charcoal black hair', 'pink hair', 'silver hair'])).not.toContain('深色发');
+  });
+
+  it('跨世界完全隔离，24 人之后仍保留完整名单', () => {
+    const hairs = Array(26).fill('dark brown hair, long hair');
+    expect(guide(hairs, 'W2')).toEqual(guide([], 'W2'));
+    expect(guide(hairs)).toContain('Name0 (explicit)');
+    expect(guide(hairs)).toContain('Name25 (inferred)');
+  });
+
+  it('十人时四个暗色或马尾、五个长发才饱和，单一发型分组独立于长度', () => {
+    const hair = (dark: number, long: number) => Array.from({ length: 10 }, (_, i) =>
+      (i < dark ? 'black hair, high ponytail' : 'pink hair') + (i < long ? ', long hair' : ', medium hair'));
+    const below = guide(hair(3, 4));
+    expect(below).not.toContain('深色发');
+    expect(line(below, '发型(短/中/长)')).toMatch(/long|waist-length/);
+    const at = guide(hair(4, 4));
+    expect(at).toContain('深色发');
+    expect(line(at, '发型(短/中/长)')).not.toContain('ponytail');
+    expect(line(at, '发型(短/中/长)')).toMatch(/long|waist-length/);
+    expect(line(guide(hair(4, 5)), '发型(短/中/长)')).not.toMatch(/long|waist-length/);
+  });
+});
