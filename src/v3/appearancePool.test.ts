@@ -58,6 +58,8 @@ describe('日漫 8 维女性外貌特征库与动态防撞脸池', () => {
       ...SKIN_TONES, ...FACE_SHAPES, ...BODY_BUILDS, ...HAIR_ACCESSORIES, ...FACE_AND_JEWELRY_EXTRAS,
     ].map(t => t.tag).join(' | ');
     expect(allTags).not.toMatch(/bandage|crutch|plaster|backpack|handbag|nurse|teacher/i);
+    // 人类眼型池不含动物名（fox/cat），防止 NAI 4.5 在现代角色上幻觉狐耳/猫耳
+    expect(EYE_SHAPES.map(e => e.tag).join(' | ')).not.toMatch(/\b(?:fox|cat)\b/i);
   });
 
   it('同世界 14 位女角均完整列出多维指纹，并自动过滤已占用特征', () => {

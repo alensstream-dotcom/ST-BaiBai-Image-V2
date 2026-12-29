@@ -2,7 +2,7 @@ import type { Orientation } from '@/backends/size';
 import { stripImageTags } from '@/st/imageTagRegex';
 
 /**
- * 按剧情戏码动态匹配的「NovelAI V5 / V4.5 全维度单原型导演范例库」（49 套独立几何原型）。
+ * 按剧情戏码动态匹配的「NovelAI V5 / V4.5 全维度单原型导演范例库」（59 套独立几何原型）。
  *
  * 设计来源与实测背书：
  * - Miint-Sunny/nai5-prompting（四步导演构图思维：0.1s 峰值 → 围绕共同接触点/承托面排布肢体与物件 →
@@ -13,7 +13,7 @@ import { stripImageTags } from '@/st/imageTagRegex';
  *   ④ 地面/桌下物件透视平面准确 ⑤ 动作真实人类可摆 ⑥ 剧情字面精确一致
  *
  * 架构与防副作用护栏：
- * 1. 「49 套大底库 + 每楼仅精准注入 Top-K <= 3 张」：覆盖全维度几何原型，单次上下文零膨胀；
+ * 1. 「59 套大底库 + 每楼仅精准注入 Top-K <= 3 张」：覆盖全维度几何原型，单次上下文零膨胀；
  * 2. 一卡只示范 1 个独立人体几何/空间拓扑原型，杜绝“一卡打包 5 动作只示范 1 个”；
  * 3. 匹配引擎同时覆盖直白动词 + 文学/隐晦描写 + 同段/相邻段双词/三词语义共现；
  * 4. 仅扫当前目标楼纯正文（剥离 `<bbi_image>`），仅 NAI 4.5/V5 非漫画触发，并与二阶段核验器同源共享。
@@ -196,16 +196,22 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   },
   {
     id: 'D12_2p_touch_face_hands',
-    title: '捧脸擦泪 / 正面牵手（首选第一人称 POV 零遮挡）',
-    priority: 7,
-    anyMatchers: [/(?:擦掉|拭去|抹去).{0,5}(?:眼泪|泪水|泪珠)/, /(?:捧着|捧住|抚摸).{0,5}(?:脸颊|脸蛋)/, /(?:十指紧扣|十指相扣|牵着手|紧握着手)/, /(?:紧紧抱住|拥入怀中|埋进胸口)/],
+    title: '摸头 / 捧脸擦泪 / 正面牵手（首选第一人称前景单手 POV 零遮挡）',
+    priority: 8,
+    anyMatchers: [
+      /(?:擦掉|拭去|抹去|擦去).{0,5}(?:眼泪|泪水|泪珠|泪痕)/,
+      /(?:捧着|捧住|抚摸|轻抚|捏了捏|轻捏).{0,5}(?:脸颊|脸蛋|额头|头发|发顶|脑袋)/,
+      /(?:摸了摸|揉了揉|拍了拍).{0,4}(?:头|脑袋|发顶|头发)/,
+      /(?:十指紧扣|十指相扣|牵着手|紧握着手)/,
+      /(?:紧紧抱住|拥入怀中|埋进胸口)/,
+    ],
     size: 'portrait',
-    directorNote: '【视角权衡：首选第一人称 POV！】正面捧脸擦泪/牵手用 portrait, pov, pov hands 从画面下缘伸出单手轻托她泪颊拭泪，满屏捕捉她的泪眼表情且零遮挡；并肩漫步全身牵手才切第三人称。',
-    baseTag: '1girl, 1boy, girl focus, pov, pov hands, wiping tears, hand on another\'s face, upper body, close-up, indoors, quiet dim room, cool window light, rainy afternoon',
-    baseNl: 'First-person close-up in a quiet dim room on a rainy afternoon: a male hand enters gently from the lower left cupping the crying girl\'s cheek and wiping away a tear with his thumb as she gazes up with glistening teary eyes.',
+    directorNote: '【视角权衡：摸头/擦泪/捧脸/正面牵手一律首选第一人称前景单手 POV！】不要为了画男手碰脸而切第三人称让男方侧脸占半壁画幅；用 portrait, pov 从画面下缘或侧下缘伸入单只男手轻拭泪颊或揉她发顶（单手动作禁写复数 pov hands，男块写 single male hand），95% 画幅完整捕捉她仰望的动人表情！',
+    baseTag: '1girl, 1boy, girl focus, pov, wiping tears, hand on another\'s face, upper body, close-up, indoors, quiet dim room, cool window light, rainy afternoon',
+    baseNl: 'First-person close-up in a quiet dim room on a rainy afternoon: a single male hand enters gently from the lower left cupping the crying girl\'s cheek and wiping away a tear as she gazes up with glistening teary eyes.',
     chars: [
-      '女主: girl, <固定外貌与可见衣物>, crying, tears, red around eyes, hands clenched near chest, looking straight at viewer',
-      '男手: boy, head out of frame, pov hands, single hand entering from lower left gently cupping her cheek wiping tears',
+      '女主: girl, <固定外貌与可见衣物>, crying, tears, teary eyes, hands clasped near chest, looking straight up at viewer',
+      '男手: boy, head out of frame, single male hand entering from lower left gently cupping her cheek wiping tears',
     ],
   },
 
@@ -567,15 +573,19 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   },
   {
     id: 'D35_space_doorway_peek',
-    title: '门口/墙角半掩门旁观（首选旁观者第一人称 POV，不画偷窥者大背影）',
+    title: '门口/隔窗/监控暗中偷看单人（禁互动 pov，用前景遮挡或高位+无察觉）',
     priority: 9,
-    anyMatchers: [/(?:门缝|半掩的门|门框后|墙角).{0,10}(?:偷看|偷听|窥视|望进去|探出半张脸)/, /站在门口.{0,8}(?:冷眼旁观|看着里面|撞见)/],
+    anyMatchers: [
+      /(?:门缝|半掩的门|门框后|墙角|隔着窗|透过窗).{0,10}(?:偷看|偷听|窥视|望进去|看着里面)/,
+      /(?:监控画面|监控里|摄像头里|针孔摄像头|隐蔽摄像头)/,
+      /站在门口.{0,8}(?:冷眼旁观|看着里面|撞见)/,
+    ],
     size: 'landscape',
-    directorNote: '优先代入旁观者第一人称眼位（viewer 填旁观者 ID，旁观者不入镜）！用 doorway, cracked wooden door foreground, medium shot 透过前景门框看向室内主体，彻底消除前景大背影遮挡与三人空间混乱。',
-    baseTag: '1girl, solo, pov, doorway, cracked door foreground, medium shot, indoors, dim hallway foreground, warm room interior, night',
-    baseNl: 'Seen from a first-person view peeking past a half-open wooden doorway, the girl sits inside the warmly lit room turning her head in surprise.',
+    directorNote: '观察者留在画外（viewer 填观察者 ID，不入镜），但**严禁挂互动型 pov**（NAI 看到 pov 会强迫把室内女角拉到贴脸盯镜头！）。改用前景遮挡（doorway, cracked door foreground / looking through window）或高位监控（security camera view, high angle, from above）；女主未察觉时务必不写 looking at viewer！',
+    baseTag: '1girl, solo, doorway, cracked door foreground, medium shot, indoors, dim hallway foreground, warm room interior, night',
+    baseNl: 'Viewed past a half-open wooden doorway from the shadowed hallway, the unaware girl sits inside the warmly lit room focused on her desk.',
     chars: [
-      '室内女主: girl, <固定外貌与可见衣物>, inside warm room, sitting near table, looking toward doorway, subtle smile',
+      '室内女主: girl, <固定外貌与可见衣物>, inside warm room, sitting near table, unaware, looking down, calm focused expression',
     ],
   },
   {
@@ -625,17 +635,17 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   },
   {
     id: 'D39_nsfw_doggy_twintails',
-    title: 'NSFW 后入拉双马尾 / 侧后方扶腰后入',
+    title: 'NSFW 前斜低角露脸后入（男推边缘留85%女主）/ 桌沿侧前展开 / 拉双马尾后入',
     priority: 10,
-    anyMatchers: [/(?:后入|跪趴|趴在床上|塌腰撅臀|抓着.{0,4}马尾|扯着.{0,4}双马尾|攥着.{0,4}头发)/],
-    cooccurMatchers: [[/(?:跪趴|趴在床|从后面|扶着腰胯)/, /(?:进入|顶撞|抽插|马尾|挺动)/]],
-    size: 'portrait',
-    directorNote: 'POV 拉双马尾必居中对称(pov, pov hands, from behind, high angle + left hand pulling left twintail, right hand pulling right twintail，头居中勿大侧转)；纯 from side 改双手扶腰(hands on another\'s hips)禁拉马尾防发丝僵直！',
-    baseTag: '1girl, 1boy, hetero, girl focus, doggystyle, sex from behind, vaginal, pov, pov hands, from behind, high angle, indoors, bedroom, dark bedsheets, warm lamp, night',
-    baseNl: 'Seen from a centered high first-person angle behind her on the bed at night, both hands grip her symmetrical twin pigtails evenly as she arches her back on all fours.',
+    anyMatchers: [/(?:后入|跪趴|趴在床上|塌腰撅臀|抓着.{0,4}马尾|扯着.{0,4}双马尾|攥着.{0,4}头发|趴在课桌|按在课桌|床沿)/],
+    cooccurMatchers: [[/(?:跪趴|趴在床|趴在桌|从后面|扶着腰胯|拉住双腕)/, /(?:进入|顶撞|抽插|马尾|挺动|后入)/]],
+    size: 'landscape',
+    directorNote: '【后入机位黄金升级！】纯背向 POV 看不见女主脸、传统第三人称男主又占半屏！首选**前斜低角露脸后入**（three-quarter front view, from below, foreshortening, girl focus, doggystyle）：将男主推至画框最右上角且 head out of frame（仅露躯干与反扣女主双腕/扶腰的手），85% 画幅饱满呈现女主清晰失神脸庞与曲线！备选：① 课桌/床沿正面横展用 landscape, from side, three-quarter front view, foreshortening, spread legs 将男主压至最左窄边 head out of frame；② 剧情特写拉双马尾时用居中对称 pov, from behind, high angle！',
+    baseTag: '1girl, 1boy, hetero, girl focus, doggystyle, sex from behind, vaginal, three-quarter front view, from below, foreshortening, indoors, dim bedroom, warm bedside lamp, night',
+    baseNl: 'Shot from a dramatic low three-quarter front angle, the girl dominates the foreground arching her back with a flushed ecstatic face while the boy is pushed to the far upper right edge gripping her wrists from behind.',
     chars: [
-      '女: girl, <固定外貌>, high twintails, symmetrical twintails, all fours, hands on bed, arched back, head tilted back, blush, parted lips, target#sex',
-      '男: boy, head out of frame, pov hands, left hand pulling left twintail, right hand pulling right twintail, penis, source#sex',
+      '女(占85%主画幅): girl, <固定外貌与可见衣物>, all fours, arched back, arms pulled back, head tilted back, blush, sweat, open mouth, ecstatic expression, target#sex',
+      '男(右上窄边): boy, head out of frame, far upper right edge, shirtless, gripping another\'s wrists from behind, penis, source#sex',
     ],
   },
   {
@@ -682,16 +692,16 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   },
   {
     id: 'D43_nsfw_footjob_footlick',
-    title: 'NSFW 足交 & 舔足揉光脚（横屏开放侧角 + 禁鞋袜词防穿鞋）',
-    priority: 10,
-    anyMatchers: [/(?:足交|脚夹|玉足踩|脚心揉|舔脚|舔足|吻脚|含住脚趾|捧起光脚|揉.{0,4}脚踝)/],
+    title: 'NSFW 坐姿低角广角足交 POV & 站姿贴地仰视踩踏 POV（男极窄锚定+女主全脸）',
+    priority: 11,
+    anyMatchers: [/(?:足交|脚夹|玉足踩|脚心揉|用脚踩|高跟鞋踩|丝袜踩|脚底踩|踩在.{0,6}(?:身上|胸口|胯下|脸|腿间)|捧起光脚|揉.{0,4}脚踝)/],
     size: 'landscape',
-    directorNote: '必须用 landscape, from side, medium shot（非纯 POV，禁 portrait！）；只要焦点是光脚(barefoot, five toes)，同角色块内严禁出现任何 shoe/sneaker/sock 词（防把鞋画到光脚上），严禁叠 sex/vaginal 或 legs on another\'s shoulders！',
-    baseTag: '1girl, 1boy, hetero, girl focus, foot licking, barefoot, from side, medium shot, indoors, dim hotel bed, warm bedside lamp, night',
-    baseNl: 'Seen from the side on a dimly lit hotel bed at night, the girl reclines on her elbows extending one bare leg forward while the boy kneels gently kissing her toes.',
+    directorNote: '【两大足交 POV 黄金机位】① 坐/躺姿足交：landscape, pov, pov crotch, low angle, foreshortening, foot focus, soles, feet up — 男主仅画面最底缘极窄锚定（head out of frame），女主近大远小双足底与修长小腿铺满前景、中远景完整留住她带笑的上半身与脸庞（可斜仰或正中对称）；② 站姿高跟/丝袜踩踏：portrait, pov, from below, low angle, worm\'s-eye view, foot focus, looking down at viewer — 贴地极低仰视，男主退至底边窄条，上方俯视轻蔑/玩味表情！光脚（barefoot, five toes）严禁混写鞋袜词；穿高跟/丝袜则按实写。',
+    baseTag: '1girl, 1boy, hetero, girl focus, footjob, pov, pov crotch, low angle, foreshortening, foot focus, soles, feet up, indoors, bright bedroom, sunlit window, warm daylight',
+    baseNl: 'Reclining low-angle wide first-person view: her bare soles and slender legs loom large in the foreground pressing against the male lower body anchored narrowly along the bottom edge while her smiling upper body and teasing gaze remain clearly framed behind.',
     chars: [
-      '女: girl, <固定外貌与可见衣物>, bare legs, barefoot, five toes, leaning back on elbows, one leg extended forward, other leg flat on bed, blush, curled toes, target#foot licking, looking at another',
-      '男: boy, <简洁外观>, profile, kneeling, hands cradling bare ankle, licking another\'s toes, source#foot licking',
+      '女: girl, <固定外貌与可见衣物>, sitting, leaning back on hands, barefoot, soles, feet up, legs extended toward viewer, playful teasing smile, blush, looking at viewer, source#footjob',
+      '男(底边极窄锚定): boy, head out of frame, pov crotch, lying on back at bottom edge, target#footjob',
     ],
   },
   {
@@ -710,11 +720,11 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   },
   {
     id: 'D45_nsfw_closeup_fingering',
-    title: 'NSFW 正立私处特写 & 指交（禁 pov/lying on back 防倒立）',
+    title: 'NSFW 正立私处特写（纯局部防倒立 / 坐姿开腿双膝画框兼顾表情）',
     priority: 10,
-    anyMatchers: [/(?:私处特写|花穴特写|下体特写|晶莹蜜液|分开花瓣|指交|手指探入|两根手指深入)/],
+    anyMatchers: [/(?:私处特写|花穴特写|下体特写|晶莹蜜液|分开花瓣|指交|手指探入|两根手指深入|分开双腿坐|坐在椅子上张开腿)/],
     size: 'portrait',
-    directorNote: '正立特写死线：严禁写 pov / from below / from above / lying on back / lower body（必倒立或双格分屏！）——必用 portrait, straight-on, front view, crotch focus, pussy focus, close-up + sitting on bed, leaning back, navel, stomach 锚定正立上方！',
+    directorNote: '① 若想同时留住女主完整表情与上半身，采用**坐姿正面开腿对称前景框**：portrait, straight-on, front view, low angle, sitting, spread legs, m legs, crotch focus, cowboy shot（不加 close-up 就不切脸！曲起分开的双膝在左右前景形成天然画框、中下聚焦、顶部保留清晰上身与生动表情）；② 纯下体局部特写严禁 pov / from below / from above / lying on back / lower body，必用 straight-on, front view, crotch focus, pussy focus, close-up + sitting on bed, leaning back, navel, stomach 锚定正立上方！',
     baseTag: '1girl, 1boy, hetero, straight-on, front view, crotch focus, pussy focus, fingering, close-up, m legs, spread legs, indoors, rumpled bedsheets, warm bedside lamp, night',
     baseNl: 'Upright front-facing close-up centered on her exposed lower body on the rumpled bedsheets, her slim waist and navel at the top of the frame as a single male hand enters cleanly from the bottom edge.',
     chars: [
@@ -812,20 +822,21 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   },
   {
     id: 'D51_cracked_door_peeking',
-    title: '门缝/走廊偷看室内（首选偷窥者第一人称 POV，零前景大背影防画风塌方）',
+    title: '旁观他人互动：暗中门缝/隔窗/监控偷窥 vs 公开路过远望（均禁互动 pov！）',
     priority: 13,
     anyMatchers: [
-      /(?:虚掩的房门|虚掩的门|门缝里|透过门缝|门缝中|推开一条缝|悄悄偷看|躲在门外)/,
+      /(?:虚掩的房门|虚掩的门|门缝里|透过门缝|门缝中|推开一条缝|悄悄偷看|躲在门外|悄悄跟踪|暗中尾随)/,
+      /(?:看着那边|远远看着|看到他们|看见他们).{0,10}(?:牵手|散步|拥抱|亲吻|并肩|交合|亲热)/,
     ],
     cooccurMatchers: [
-      [/(?:房门|门缝|门口|门框|走廊)/, /(?:偷看|窥见|望进去|看到|床|呻吟|交合|做爱)/],
+      [/(?:房门|门缝|门口|门框|窗户|走廊|街角|对面)/, /(?:偷看|窥见|望进去|看到|床|呻吟|交合|做爱|牵手|散步)/],
     ],
     size: 'landscape',
-    directorNote: '严禁用 wide shot 同时画 3 个完整全身角色（必导致画风退化且门全敞开）！首选代入偷窥者第一人称 POV（viewer 填偷窥者 ID，偷窥者不入镜）：前景用 cracked wooden door foreground 框出狭窄门缝视野，聚焦门内暖光中核心女角与极简伴侣局部，画风与代入感双双拉满！',
-    baseTag: '1girl, 1boy, hetero, pov, doorway, cracked door foreground, medium shot, indoors, dark hallway, dim bedroom inside, warm bedside lamp light',
-    baseNl: 'Seen from a first-person view peeking through the narrow gap of a half-open wooden door, the flushed girl on the dimly lit bed arches back in warm lamplight.',
+    directorNote: '【画外观察者旁观铁律：viewer 填观察者 ID（观察者 0 出镜），但严禁在 Base.tag 写互动型 pov（NAI 看到 pov 会把女角强行拉到贴脸并切碎同伴）！】① 暗中门缝/隔窗/跟踪/监控偷看：用前景遮挡（cracked door foreground / looking through window / tree trunk foreground）或高位监控（security camera view, high angle），且被看双方无察觉（禁 looking at viewer）；② 公开场合路过看见两人牵手/漫步：用干净通透无遮挡的 medium shot / wide shot, from side / three-quarter view 交代两人同向自然动态！',
+    baseTag: '1girl, 1boy, hetero, girl focus, doorway, cracked door foreground, medium shot, indoors, dark hallway foreground, dim bedroom inside, warm bedside lamp light',
+    baseNl: 'Observed secretly through the narrow gap of a half-open wooden door from the dark hallway, the unaware flushed girl arches back on the dimly lit bed beside her partner in warm lamplight.',
     chars: [
-      '床上女方: girl, <固定外貌与可见衣着或裸身>, lying on bed, arched back, blush, closed eyes',
+      '床上女方: girl, <固定外貌与可见衣着或裸身>, lying on bed, arched back, blush, closed eyes, unaware',
       '床上男方: boy, short dark hair, background, profile, leaning over another on bed',
     ],
   },
@@ -882,6 +893,100 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
       '男(右): boy, <简洁短发与可见上身>, kneeling on bed on right, profile, head lowered, holding another\'s ankle with both hands, tongue out, source#foot licking',
     ],
   },
+
+  // ===================== 十一、进阶机位与沉浸特写原型（5 套） =====================
+  {
+    id: 'D55_2p_walk_behind_glance',
+    title: '两人独处散步 / 同行（半步落后第一人称回眸 POV，0 男身占屏）',
+    priority: 9,
+    anyMatchers: [
+      /(?:并肩散步|一起散步|慢慢散步|一起走着|并肩走|走在前面|走在他前面|走在我前面|走在身前|回头朝.{0,2}笑|回过头笑)/,
+    ],
+    cooccurMatchers: [
+      [/(?:散步|慢步|逛街|放学路上|林荫道|人行道|小路|海边)/, /(?:一起|并肩|回头|走在前面|走着)/],
+    ],
+    size: 'portrait',
+    directorNote: '【两人独处散步黄金机位！】避免第三人称生硬并排站桩或让男主抢半幅画面；默认切男主落后半步的第一人称回眸 POV（1girl, solo, pov, from behind, looking back, walking，0 男身！），用衣摆发丝与回头嫣然一笑拉满漫步动态感；若正文明确写两人面对面停步交谈或紧握着手特写，则切正面近距 POV 配单只前景男手！',
+    baseTag: '1girl, solo, pov, from behind, looking back, walking, cowboy shot, outdoors, tree-lined sidewalk, warm late afternoon sunlight',
+    baseNl: 'Walking half a step behind her along the sunlit tree-lined sidewalk, the viewer watches her glance back over her shoulder with a bright, inviting smile.',
+    chars: [
+      '女主: girl, <固定外貌与可见衣物>, walking ahead, turning head, looking back at viewer, gentle bright smile, wind-stirred hair',
+    ],
+  },
+  {
+    id: 'D56_closeup_low_rear_sole_leg',
+    title: '贴床极低后方足臀回眸 & 坐床翘腿丝袜足底前景特写（大透视兼顾表情）',
+    priority: 10,
+    anyMatchers: [
+      /(?:翘起.{0,4}(?:腿|二郎腿|脚)|伸出.{0,4}(?:脚底|足底|玉足|白丝脚|黑丝脚)|展示.{0,4}(?:脚底|足底|美腿|丝袜))/,
+      /(?:趴在床上|趴在床).{0,10}(?:回头|晃着脚|翘着脚|臀|翘臀|脚底|足底)/,
+    ],
+    cooccurMatchers: [
+      [/(?:脚底|足底|脚丫|脚尖|丝袜|白丝|黑丝|翘臀)/, /(?:特写|凑近|伸到|眼前|晃动|趴在床上|翘起腿|回头看)/],
+    ],
+    size: 'portrait',
+    directorNote: '【近大远小大透视特写法】把重点部位推到极近前景、同时把女主清晰灵动的脸庞留在中远景上方！① 趴床后视角：from behind, low angle, foreshortening, on stomach, soles, foot focus, ass focus, looking back, looking at viewer（双足底紧贴前景、中景臀腿弧度、上方回头坏笑）；② 坐床翘腿丝袜足底：pov, low angle, foreshortening, sitting on bed, crossed legs, foot focus, sole（一只丝袜足底伸向右下前景，中后景托腮或指尖轻触唇角微笑）。',
+    baseTag: '1girl, solo, from behind, low angle, foreshortening, foot focus, soles, ass focus, on bed, indoors, dim bedroom, warm candlelit glow, night',
+    baseNl: 'Shot from a bed-level extreme low angle behind her, her soles fill the immediate foreground while she lies on her stomach glancing back over her shoulder with a teasing blush.',
+    chars: [
+      '女主: girl, <固定外貌与可见衣物>, lying on stomach, barefoot, soles, feet in foreground, arched back, looking back at viewer, teasing smile, blush',
+    ],
+  },
+  {
+    id: 'D57_2p_girl_behind_male_high',
+    title: '女主在男主身后互动（前上方高角俯拍，压低男角左下、女主全脸居上核心）',
+    priority: 11,
+    anyMatchers: [
+      /(?:她从背后|从背后|从身后|绕到.{0,4}身后|伏在.{0,4}背上|贴在.{0,4}背后|趴在.{0,4}肩后|凑在.{0,4}耳后).{0,14}(?:抱|搂|捏|摸|按|耳语|低语|吹气|套弄|撸|握住|伸进|蒙住眼)/,
+    ],
+    cooccurMatchers: [
+      [/(?:她从背后|她在.{0,4}身后|绕到我身后|贴在我背上|伏在我背上|趴在我肩头)/, /(?:手伸|环住|耳边|低语|轻笑|抚摸|帮我|套弄|按住)/],
+    ],
+    size: 'portrait',
+    directorNote: '【破解女主在男主身后时第一人称看不见女主的死局！】切勿盲用背向 POV，改为**前上方高角俯拍**（high angle, from above, three-quarter view, girl focus）：把男主压低退让在画框左下角（低头/肩背入画不抢主焦点），女主从他肩后贴靠俯身，整张清晰正脸与狡黠/温柔神情稳居画面中上核心，双手自然绕到男主身前完成动作！',
+    baseTag: '1girl, 1boy, hetero, girl focus, high angle, from above, three-quarter view, hug from behind, upper body, indoors, dim room, moody overhead lighting',
+    baseNl: 'Seen from a high front-above angle, the girl leans closely over the lowered boy from behind his shoulders with her full face and sly smile dominating the upper center as her arms reach forward around him.',
+    chars: [
+      '背后女主(中上核心): girl, <固定外貌与可见衣物>, standing behind another, leaning over another\'s shoulder, sly teasing smile, half-closed eyes, arms wrapping forward around another',
+      '前景男主(左下退让): boy, <极简外观>, lower left foreground, hunched forward, head lowered, flushed, eyes closed',
+    ],
+  },
+  {
+    id: 'D58_low_underview_wind_peek',
+    title: '极低贴地仰拍风吹裙摆 / 单帧低视角隐秘仰窥（严禁多格分屏！）',
+    priority: 10,
+    anyMatchers: [
+      /(?:裙底|裙摆.{0,6}(?:吹起|掀起|翻飞|扬起)|一阵风.{0,8}裙|偷拍裙底|低头偷看.{0,6}裙|从下面偷看|走光|春光乍泄)/,
+    ],
+    cooccurMatchers: [
+      [/(?:电车|地铁|楼梯|一阵风|微风|蹲下|掉落)/, /(?:裙底|裙摆|内裤|胖次|走光|吹起)/],
+    ],
+    size: 'portrait',
+    directorNote: '严禁生成漫画多格分屏（加 -1::split view, multiple views, comic::）！只画**单帧贴地极低仰视大透视**（from below, worm\'s-eye view, low angle, foreshortening）：双腿构成向上汇聚的透视画框，中景交代裙摆翻起或隐秘视角细节，顶部保留女主脸部与下颌（风吹写 wind lift, holding skirt down, flustered；电车/楼梯暗中偷窥写 unaware, looking away 且不挂互动 pov 与 looking at viewer）！',
+    baseTag: '1girl, solo, from below, worm\'s-eye view, low angle, foreshortening, wind lift, skirt lift, outdoors, bright sky, school building background, sunlight, -1::split view, multiple views, comic::',
+    baseNl: 'Shot as a single crisp frame from an extreme ground-level low angle looking upward past her legs, a sudden breeze lifts her skirt hem while she gasps and hurriedly presses it down against the bright sky.',
+    chars: [
+      '女主: girl, <固定外貌与可见衣物>, standing, windblown hair, skirt lift, panties peek, hand pressing skirt hem down, flustered blush, wide eyes, looking down',
+    ],
+  },
+  {
+    id: 'D59_solo_selfie_pov',
+    title: '前置镜头自拍 / 视频通话 POV（单臂前伸出画，画面不出现手机挡脸）',
+    priority: 9,
+    anyMatchers: [
+      /(?:自拍|拍了张照|拍自拍|举起手机.{0,6}拍|发来.{0,6}(?:照片|自拍|美照)|视频通话|开视频|打视频|对着镜头)/,
+    ],
+    cooccurMatchers: [
+      [/(?:手机|前置摄像头|镜头|视频里|屏幕里)/, /(?:自拍|微笑|眨眼|比耶|对着|发来)/],
+    ],
+    size: 'portrait',
+    directorNote: '自拍或视频通话严禁画成“第三人称她举手机拍自己”（手机会挡脸且丢代入感）！直接把画面本身当作手机前置镜头（1girl, solo, selfie, pov, slight high angle, foreshortening, upper body, looking at viewer），让她一只手臂朝画框边缘斜前伸出画充当持机臂（one arm extended toward viewer, hand out of frame，配 -1::holding phone, smartphone::），另一手自然拨发或比姿势，明亮笑容直视镜头！',
+    baseTag: '1girl, solo, selfie, pov, slight high angle, foreshortening, upper body, close-up, looking at viewer, bright natural light, -1::holding phone, smartphone::',
+    baseNl: 'Front-camera selfie perspective from slightly above: one of her arms extends diagonally toward the right frame edge out of view as she smiles brightly into the lens while lightly tucking hair behind her ear with her other hand.',
+    chars: [
+      '自拍女主: girl, <固定外貌与可见衣物>, selfie pose, one arm extended toward viewer, hand out of frame, other hand touching hair near ear, blush, bright cheerful smile, looking at viewer',
+    ],
+  },
 ];
 
 export interface DirectorExemplarScanOptions {
@@ -893,7 +998,7 @@ export interface DirectorExemplarScanOptions {
   lockedSize: Orientation | null;
   /** 每楼最多注入几张完整范例卡（默认 3，硬上限防撑爆上下文） */
   maxExemplars?: number;
-  /** 用户在「自定义提示词」中编辑的范例库文本；留空则使用内置 49 套默认库。 */
+  /** 用户在「自定义提示词」中编辑的范例库文本；留空则使用内置 59 套默认库。 */
   customLibraryText?: string;
 }
 
@@ -906,7 +1011,7 @@ export const DEFAULT_DIRECTOR_PREAMBLE: readonly string[] = [
   '【本楼按需导演范例参考（仅用于学习构图、第一人称视角、受力承托与精简自然语言组织方式）】',
   '⚠ 铁律：(1) 选帧隔离：先按正文女性主体单核心动作选定要画的瞬间，再对照下方相符范例；未选中的动作直接忽略，绝不为了用范例而改剧情或强选帧！',
   '(2) 清晰定格优先：永远服从正文 0.1 秒清晰定格状态（悬停/未接触时留间隙），严禁使用 motion lines / motion blur / speed lines / dynamic angle 残影模糊特效，绝不照抄范例的外貌、衣物或未发生的接触！',
-  '(3) 第一人称沉浸视角优先（POV-First！）：默认代入与女角色互动的男主眼位（若原文明示某人旁观互动，则代入该旁观者眼位），viewer 填观察者 ID——纯观看时观察者不入镜（0 男块，100% 女角画幅！），手部接触只露前景必要手/袖口；仅当无在场视点、第一人称看不见接触（深吻/舔脚/吮乳/背后抱/背人公主抱/正立特写）或必须同时看清双方姿态时才切 third_person，且男方极简不抢画幅！',
+  '(3) 沉浸机位决策树（POV 优先、旁观剥 pov、男角退让）：面对面、摸头/擦泪/捧脸及手足互动首选男主第一人称 POV（纯看 0 男块，接触仅露前景手/下身），两人独处散步默认半步落后回眸 POV，自拍用前置 selfie POV 单臂出画；旁观他人互动或门缝/隔窗/监控偷窥仍记 viewer 但**禁写互动 pov**（暗中用前景遮挡或高位+无察觉，公场路过用通透中远景）；女主在男主身后用前上高俯拍让女主全脸越肩；仅深吻/舔脚/吮乳/紧抱背后抱/背扛/正立特写或须露女主脸的后入/桌边戏用 third_person，且男角推边 head out of frame 或极简不抢画幅！',
   '(4) 单焦点克制：每镜只承担一个核心视觉关系，Base.nl 精简到 1 句约 18~28 词，避免三人复杂缠斗与多重物体空中相撞。',
 ];
 
@@ -937,7 +1042,7 @@ function parseMatcherToken(raw: string): RegExp[] {
     .map(part => new RegExp(escapeRegexLiteral(part), 'i'));
 }
 
-/** 将内置导演总则与全部 49 套范例卡序列化为易读可编辑的纯文本格式（供设置页「自定义提示词」编辑）。 */
+/** 将内置导演总则与全部 59 套范例卡序列化为易读可编辑的纯文本格式（供设置页「自定义提示词」编辑）。 */
 export function serializeDirectorExemplarsToText(
   exemplars: readonly DirectorExemplar[] = DIRECTOR_EXEMPLARS,
   preamble: readonly string[] = DEFAULT_DIRECTOR_PREAMBLE,

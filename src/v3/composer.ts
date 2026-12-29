@@ -1,5 +1,6 @@
 import {
-  bothEyesCovered, contactKey, isSingleHand, lintAndFixFrame, observerCues, type ImageInsertion,
+  analyzeNonInteractiveObserver, bothEyesCovered, contactKey, isSingleHand, lintAndFixFrame, observerCues, VIEWER_GAZE_TAG_RE,
+  type ImageInsertion,
 } from '@/autoTag/protocol';
 import { isColorTrait, tokenKey } from '@/autoTag/visibilityMask';
 import { scrubVisualNl, scrubVisualTags } from '@/autoTag/visualEffects';
@@ -570,7 +571,12 @@ export function projectTranslatedCast(
     });
     const cast = shot.characters.filter(c => viewerVisible || c.id !== viewerId);
     const count = counts(cast.filter(c => c.gender === 'girl').length, cast.filter(c => c.gender === 'boy').length, cast.length);
-    base = joinTags([...count, 'pov', ...scene]);
+    const observerPolicy = analyzeNonInteractiveObserver({
+      baseTags: scene,
+      chars: projected.map(ch => ({ tags: split(ch.tag), nl: ch.nl })),
+      hasPartialObserver: viewerVisible,
+    });
+    base = joinTags([...count, ...(observerPolicy.stripPov ? [] : ['pov']), ...scene]);
   }
   return { base, characters: projected };
 }
@@ -652,11 +658,15 @@ function characterTags(
   const visible = (t: string) => english(t) && !(eyewearOff && hasEyewear(t))
     && (allowPrivateAnatomy || !isPrivateAnatomy(t))
     && (!lowerBare || t === lowerBare || !LOWER_BARE.test(tokenKey(t)));
+  const allowKemonomimi = /\b(?:fox girl|fox ears|fox tail|kitsune|kemonomimi|animal ears)\b/i.test(`${frameText} ${body?.extra ?? ''}`);
+  const safeEye = (tag: string) => allowKemonomimi
+    ? tag
+    : tag.replace(/\bupturned\s+fox\s+eyes\b/gi, 'upturned sharp eyes').replace(/\bfox\s+eyes\b/gi, 'upturned sharp eyes');
   const { tags, finalClothingTags, ...budget } = budgetCharacterCaption({
     castCount, supportingMale,
     lead: lead === 'other' ? '' : lead,
     hair: hair.filter(visible),
-    eyes: !closed && body ? split(body.eyes).filter(visible) : [],
+    eyes: !closed && body ? split(body.eyes).map(safeEye).filter(visible) : [],
     body: normalizeBodySkinTags(cleanBodyFragments(body?.body)).filter(visible),
     extra: cleanBodyFragments(body?.extra).filter(visible),
     outfit: outfit.filter(visible),
@@ -843,6 +853,15 @@ export function composeFrameFromSnapshot(
     if (!observers.length && POV.test(key)) return false;
     return key !== 'pov hands' || !(observers.some(c => c.single) || observers.every(c => c.hiddenHands));
   });
+  const observerPolicy = camera === 'pov'
+    ? analyzeNonInteractiveObserver({
+        baseTags: rawBaseScene,
+        baseNl: sceneNl,
+        chars: cast.map(c => ({ tags: [characterLead(c.person), ...c.visible], nl: c.nl })),
+        hasPartialObserver: observers.length > 0,
+      })
+    : { stripPov: false, stripViewerGaze: false };
+  const emitPov = camera === 'pov' && !observerPolicy.stripPov;
   const setting = [...rawBaseScene, sceneNl].map(tokenKey).join(', ');
   const frameText = [setting, ...cast.flatMap(c => [...c.visible, c.nl]).map(tokenKey)].join(', ');
   const nonIntimate = !INTIMATE_ACT.test(frameText)
@@ -866,11 +885,14 @@ export function composeFrameFromSnapshot(
       const tag = observerCaption(projected, visible, observer.nl, !!single);
       return { name: person.canonical, nl: nlOn ? nl : '', tag };
     }
+    const effectiveVisible = observerPolicy.stripViewerGaze
+      ? visible.filter(t => !VIEWER_GAZE_TAG_RE.test(tokenKey(t)))
+      : visible;
     // 逐角色独立判背影：同帧中仅一方背对镜头时，绝不把另一名正面角色的领结/胸针误删！
-    const actorBackView = isBackViewFrame(rawBaseScene, visible);
+    const actorBackView = isBackViewFrame(rawBaseScene, effectiveVisible);
     const compiled = characterTags(
-      projected, visible, framing, footFocus, eyewearOff, frameText, setting, dropAmbiguousMirror, actorBackView, cast.length,
-      camera === 'third_person' && girls > 0 && person.gender === 'boy', removedHairConflicts,
+      projected, effectiveVisible, framing, footFocus, eyewearOff, frameText, setting, dropAmbiguousMirror, actorBackView, cast.length,
+      !emitPov && girls > 0 && person.gender === 'boy', removedHairConflicts,
     );
     const actorLocked = !!projected.wardrobe && !compiled.isNudeOrUndressing && !emptyCore(projected.wardrobe);
     if (actorLocked && projected.wardrobe) lockedWardrobes.push(projected.wardrobe);
@@ -887,12 +909,12 @@ export function composeFrameFromSnapshot(
   // 全通道冲突清洗：Base.scene 与 Base.nl（仅当全部可见非观察者角色均已锁衣橱且非裸/非换衣时启用，保守不误杀）
   const sceneCheck = sanitizeSceneClothingConflicts(rawBaseScene, lockedWardrobes, allVisibleCastLocked);
   const baseTag = joinTags([
-    ...counts(girls, boys, cast.length), ...(camera === 'pov' ? ['pov'] : []), ...sceneCheck.tags,
+    ...counts(girls, boys, cast.length), ...(emitPov ? ['pov'] : []), ...sceneCheck.tags,
   ]);
   const rawBaseNl = nlOn ? cleanVisualNl(sceneNl, rewrite) : '';
   const baseNlCheck = sanitizeNlClothingConflicts(rawBaseNl, lockedWardrobes, allVisibleCastLocked && nlOn);
 
-  if (camera !== 'pov' && chars.length >= 2) {
+  if (!emitPov && chars.length >= 2) {
     const slots = new Map(chars.map(ch => [ch, horizontalSlot(split(ch.tag))]));
     if (new Set([...slots.values()].filter(slot => slot !== null)).size >= 2) {
       chars.sort((a, b) => (slots.get(a) ?? 0) - (slots.get(b) ?? 0));
@@ -911,7 +933,7 @@ export function composeFrameFromSnapshot(
     actors: actorDiagnostics,
   });
   return {
-    ...fixed, tag: camera === 'pov' ? fixed.tag : promoteActionAnchors(fixed.tag, fixed.characters),
+    ...fixed, tag: emitPov ? fixed.tag : promoteActionAnchors(fixed.tag, fixed.characters),
     size: lockedSize ?? fixed.size, position: paragraphId, sourceLine,
     negative: joinTags((visual.negative ?? []).flatMap(split)),
   };

@@ -131,11 +131,11 @@ export const EYE_COLORS_FANTASY: readonly AppearanceTrait[] = [
 export const EYE_SHAPES: readonly AppearanceTrait[] = [
   { tag: 'large round doe eyes', zh: '圆润鹿眼', keys: ['doe eyes', 'round eyes', 'large round eyes'] },
   { tag: 'sharp almond-shaped eyes', zh: '锐利杏眼', keys: ['almond-shaped', 'almond eyes'] },
-  { tag: 'tsurime, upturned fox eyes', zh: '上挑狐狸眼', keys: ['fox eyes', 'tsurime', 'upturned eyes'] },
+  { tag: 'tsurime, upturned sharp eyes', zh: '上挑凤眼', keys: ['upturned sharp eyes', 'fox eyes', 'tsurime', 'upturned eyes'] },
   { tag: 'tareme, gentle droopy eyes', zh: '温柔下垂眼', keys: ['tareme', 'droopy eyes', 'downturned eyes'] },
   { tag: 'narrow eyes, straight upper eyelids', zh: '冷淡平直眼', keys: ['narrow eyes', 'straight upper eyelids'] },
   { tag: 'sleepy half-lidded eyes', zh: '慵懒半睁眼', keys: ['half-lidded eyes', 'sleepy eyes'] },
-  { tag: 'expressive cat-like eyes, curved lower eyelids', zh: '灵动猫眼', keys: ['cat-like eyes', 'cat eyes'] },
+  { tag: 'expressive bright eyes, curved lower eyelids', zh: '灵动杏猫眼', keys: ['expressive bright eyes', 'cat-like eyes', 'cat eyes'] },
   { tag: 'elegant slender eyes, tapered outer corners', zh: '细长丹凤眼', keys: ['slender eyes', 'elongated eyes', 'tapered outer corners'] },
 ];
 

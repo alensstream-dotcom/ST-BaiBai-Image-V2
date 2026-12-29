@@ -1489,7 +1489,7 @@ describe('v3.4.3 逐镜动作与衣橱隔离', () => {
 });
 
 describe('v3.5.0 回归', () => {
-  it('[v3.5.0-R01] 画外观察者看两人互动，保留第一人称和两位完整角色', () => {
+  it('[v3.5.0-R01 → v3.5.2] 画外观察者旁观两人牵手互动，剥离互动 pov 上浮 holding hands 并保留两位完整角色', () => {
     const { frame } = composeOne(new V3StoryStore(), 1, {
       identityUpdates: [
         { id: 'C01', canonical: '沈宁', gender: 'girl' },
@@ -1498,10 +1498,12 @@ describe('v3.5.0 回归', () => {
       ],
       events: [{ id: 'e', actors: ['C01', 'C02', 'C03'] }],
       shots: [{ id: 's', eventId: 'e', camera: 'pov', viewer: '我', visible: ['C01', 'C02'] }],
-    }, { scene: ['dynamic angle'], actors: [
+    }, { scene: ['dynamic angle', 'from side'], actors: [
       { ref: 'C01', motion: ['source#holding hands'] }, { ref: 'C02', motion: ['target#holding hands', 'profile'] },
     ] });
-    expect(frame.tag).toContain('pov');
+    expect(frame.tag).not.toMatch(/\bpov\b/);
+    expect(frame.tag).toContain('holding hands');
+    expect(frame.tag).toContain('from side');
     expect(frame.tag).not.toContain('dynamic angle');
     expect(frame.characters[1].tag).toBe('boy, target#holding hands, profile');
   });
@@ -1516,5 +1518,71 @@ describe('v3.5.0 回归', () => {
     expect(frame.characters[0].tag).toContain(hair + ', gold hairpin');
     expect(frame.characters[0].tag).toContain('slightly tousled strands, damp strands against cheeks');
     expect(frame.characters[0].tag).not.toMatch(/motion blur|messy hair|shoulders/);
+  });
+});
+
+describe('v3.5.2 机位决策树与动物眼型防幻觉回归', () => {
+  it('[v3.5.2-R01] 监控/隔窗暗中偷看单女剥离互动 pov 且无察觉不直视镜头', () => {
+    const { frame } = composeOne(new V3StoryStore(), 1, {
+      identityUpdates: [
+        { id: 'C01', canonical: '我', gender: 'boy' },
+        { id: 'C02', canonical: '林雪', gender: 'girl', body: { hair: 'black hair, long hair', eyes: 'brown eyes', body: 'young woman, fair skin', extra: 'pearl hairpin' } },
+      ],
+      events: [{ id: 'e', actors: ['C01', 'C02'] }],
+      shots: [{ id: 's', eventId: 'e', camera: 'pov', viewer: 'C01', visible: ['C02'], shotSize: 'cowboy shot' }],
+    }, {
+      scene: ['cowboy shot', 'from above', 'high angle', 'security camera view', 'bedroom'],
+      nl: 'Viewed from a high bedroom security camera at night, she sits on bed scrolling her phone.',
+      actors: [{ ref: 'C02', motion: ['sitting on bed', 'holding phone', 'looking at viewer'] }],
+    });
+    expect(frame.tag).not.toMatch(/\bpov\b/);
+    expect(frame.tag).toContain('security camera view');
+    expect(frame.characters[0].tag).not.toContain('looking at viewer');
+  });
+
+  it('[v3.5.2-R02] 两人独处散步半步回眸 POV 与前置自拍 POV 均完整保留 pov', () => {
+    const { frame: walk } = composeOne(new V3StoryStore(), 1, {
+      identityUpdates: [
+        { id: 'C01', canonical: '我', gender: 'boy' },
+        { id: 'C02', canonical: '林雪', gender: 'girl', body: { hair: 'black hair, high ponytail', eyes: 'brown eyes', body: 'young woman, fair skin', extra: 'red ribbon' } },
+      ],
+      events: [{ id: 'e', actors: ['C01', 'C02'] }],
+      shots: [{ id: 's', eventId: 'e', camera: 'pov', viewer: 'C01', visible: ['C02'], shotSize: 'cowboy shot' }],
+    }, {
+      scene: ['from behind', 'looking back', 'walking', 'cowboy shot', 'outdoors', 'sidewalk'],
+      nl: 'Walking half a step behind her along the sidewalk, she glances back over her shoulder smiling.',
+      actors: [{ ref: 'C02', motion: ['walking', 'looking back', 'smile', 'looking at viewer'] }],
+    });
+    expect(walk.tag).toContain('1girl, solo, pov');
+    expect(walk.tag).toContain('from behind, looking back');
+
+    const { frame: selfie } = composeOne(new V3StoryStore(), 1, {
+      identityUpdates: [
+        { id: 'C02', canonical: '林雪', gender: 'girl', body: { hair: 'blonde hair, short bob', eyes: 'green eyes', body: 'young woman, fair skin', extra: 'hair clip' } },
+      ],
+      events: [{ id: 'e', actors: ['C02'] }],
+      shots: [{ id: 's', eventId: 'e', camera: 'pov', visible: ['C02'], shotSize: 'upper body' }],
+    }, {
+      scene: ['selfie', 'slight high angle', 'foreshortening', 'upper body', 'beach'],
+      nl: 'Front-camera selfie perspective from slightly above as she smiles brightly into the lens.',
+      actors: [{ ref: 'C02', motion: ['one arm extended toward viewer', 'hand out of frame', 'smile', 'looking at viewer'] }],
+    });
+    expect(selfie.tag).toContain('1girl, solo, pov');
+    expect(selfie.tag).toContain('selfie');
+  });
+
+  it('[v3.5.2-R03] 现代角色旧档 upturned fox eyes 自动柔化为 upturned sharp eyes 防幻觉狐耳', () => {
+    const { frame } = composeOne(new V3StoryStore(), 1, {
+      identityUpdates: [
+        { id: 'C02', canonical: '苏晴', gender: 'girl', body: { hair: 'dark brown hair, long straight hair', eyes: 'warm amber eyes, tsurime, upturned fox eyes, glossy pupils', body: 'young woman, fair skin', extra: 'pearl stud earrings' } },
+      ],
+      events: [{ id: 'e', actors: ['C02'] }],
+      shots: [{ id: 's', eventId: 'e', camera: 'pov', visible: ['C02'], shotSize: 'upper body' }],
+    }, {
+      scene: ['upper body', 'classroom'],
+      actors: [{ ref: 'C02', motion: ['sitting', 'gentle smile', 'looking at viewer'] }],
+    });
+    expect(frame.characters[0].tag).toContain('tsurime, upturned sharp eyes');
+    expect(frame.characters[0].tag).not.toContain('fox eyes');
   });
 });

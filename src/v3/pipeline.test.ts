@@ -804,7 +804,7 @@ describe('v3.5 选镜与零图状态', () => {
     expect(result.plan.images[0].tag).toContain('1boy');
   });
 
-  it('双棒跳过全男镜头，保留画外 POV，清理正向特效并记录，不修改负面词', async () => {
+  it('双棒跳过全男镜头，旁观男女时剥离互动 POV，清理正向特效并记录，不修改负面词', async () => {
     const plan = stage1(1);
     const { params } = fixture({
       ...plan, identityUpdates: [male, ...plan.identityUpdates],
@@ -818,7 +818,8 @@ describe('v3.5 选镜与零图状态', () => {
     expect(res.stats.missingShotIds).toEqual([]);
     expect(res.plan.images[0]).toMatchObject({ nl: 'She waves.', negative: 'motion blur, raw photo',
       characters: [{ tag: 'boy, profile' }, { nl: 'She waves.' }] });
-    expect(res.plan.images[0].tag).toContain('pov, 1.2::rain::');
+    expect(res.plan.images[0].tag).toContain('1girl, 1boy, hetero, girl focus, 1.2::rain::');
+    expect(res.plan.images[0].tag).not.toMatch(/\bpov\b/);
     expect(res.wardrobeDiagnostics[0].removedEffects).toEqual(expect.arrayContaining(['speed lines', 'afterimages', 'motion blur', 'raw photo']));
   });
 });

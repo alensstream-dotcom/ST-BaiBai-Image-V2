@@ -1319,14 +1319,14 @@ describe('W3-1 裸身与非主衣槽', () => {
 describe('v3.5 第一人称与男配', () => {
   const observer = { ...girl, id: 'C03', canonical: '宁' };
   const pov = { camera: 'pov' as const, viewerId: 'C03', characters: [girl, boy, observer] };
-  it('女性观察者纯观看时零标签，画面内男性不被误认为观察者', () => {
+  it('女性观察者纯观看男女时零标签且剥离互动 pov 保侧角，画面内男性不被误认为观察者', () => {
     for (const characters of [pov.characters, [girl, boy]]) {
       const result = compose({ ...pov, characters }, {
         scene: ['pov hands', 'from side', '2girls'],
         actors: [actor('C02', 'profile'), actor('C03', 'sitting', 'watching', 'smiling')],
       });
-      expect(result.tag).toContain('1girl, 1boy, hetero, girl focus, pov');
-      expect(result.tag).not.toMatch(/hands|from side|2girls/);
+      expect(result.tag).toContain('1girl, 1boy, hetero, girl focus, upper body, from side');
+      expect(result.tag).not.toMatch(/\bpov\b|hands|2girls/);
       expect(result.characters.map(c => c.name)).toEqual(['小青', '阿林']);
       expect(result.characters[1].tag).toContain('black hair');
     }
@@ -1431,5 +1431,92 @@ describe('v3.5 结构发型与全通道清洗', () => {
     });
     expect(ghost.tag).toContain('1girl, solo');
     expect(ghost.characters[0].tag).toMatch(/^girl, /);
+  });
+
+  it('v3.5.2: 旁观男女/隔窗/监控剥离互动 pov 保留角度并上浮动作，前景手擦泪与 FFM 双女保留 pov，非兽耳柔化 fox eyes', () => {
+    const coupleWalk = compose({
+      camera: 'pov', viewerId: 'C09', shotSize: 'cowboy shot',
+      characters: [girl, boy],
+    }, {
+      scene: ['cowboy shot', 'from side', 'outdoors', 'sidewalk', 'distant view'],
+      nl: 'Watched from a distance outside the school gate, the girl walks beside her boyfriend.',
+      actors: [
+        actor('C01', 'walking', 'beside companion', 'looking forward'),
+        actor('C02', 'walking', 'profile', 'beside her'),
+      ],
+    });
+    expect(coupleWalk.tag).not.toMatch(/\bpov\b/);
+    expect(coupleWalk.tag).toContain('from side');
+    expect(coupleWalk.tag).toContain('walking');
+
+    const windowPeek = compose({
+      camera: 'pov', viewerId: 'C09', shotSize: 'upper body',
+      characters: [girl],
+    }, {
+      scene: ['upper body', 'looking through window', 'bedroom', 'wooden desk'],
+      nl: 'Seen across through an open window at her bedroom desk, she writes in her textbook.',
+      actors: [actor('C01', 'sitting at desk', 'writing', 'looking down')],
+    });
+    expect(windowPeek.tag).not.toMatch(/\bpov\b/);
+    expect(windowPeek.tag).toContain('looking through window');
+
+    const cctvUnaware = compose({
+      camera: 'pov', viewerId: 'C09', shotSize: 'cowboy shot',
+      characters: [girl],
+    }, {
+      scene: ['from above', 'high angle', 'security camera view', 'bedroom'],
+      nl: 'Viewed from a high bedroom security camera at night, she relaxes on bed.',
+      actors: [actor('C01', 'on bed', 'looking at viewer', 'smile')],
+    });
+    expect(cctvUnaware.tag).not.toMatch(/\bpov\b/);
+    expect(cctvUnaware.characters[0].tag).not.toContain('looking at viewer');
+
+    const wipeTears = compose({
+      camera: 'pov', viewerId: 'C02', shotSize: 'upper body',
+      characters: [girl, boy],
+    }, {
+      scene: ['upper body', 'outdoors', 'tissue'],
+      nl: 'Standing outdoors, she looks up teary-eyed as a single male hand wipes her cheek with a tissue.',
+      actors: [
+        actor('C01', 'standing', 'teary eyes', 'looking up at viewer'),
+        actor('C02', 'head out of frame', 'single male hand', 'holding tissue', "wiping another's eye"),
+      ],
+    });
+    expect(wipeTears.tag).toContain('pov');
+    expect(wipeTears.tag).not.toContain('pov hands');
+    expect(wipeTears.characters.some(c => c.tag.includes('head out of frame'))).toBe(true);
+
+    const girl2 = { ...girl, id: 'C03', canonical: '小红' };
+    const ffm = compose({
+      camera: 'pov', viewerId: 'C02', shotSize: 'cowboy shot',
+      characters: [girl, girl2],
+    }, {
+      scene: ['cowboy shot', 'living room'],
+      nl: 'Two girls look toward the viewer from the sofa.',
+      actors: [
+        actor('C01', 'sitting', 'smile', 'looking at viewer'),
+        actor('C03', 'sitting', 'blush', 'looking at viewer'),
+      ],
+    });
+    expect(ffm.tag).toContain('2girls, pov');
+
+    const foxEyeGirl = {
+      ...girl,
+      body: { ...girl.body!, eyes: 'warm amber eyes, tsurime, upturned fox eyes, glossy pupils' },
+    };
+    const modernRes = compose({ characters: [foxEyeGirl] }, {
+      scene: ['upper body', 'classroom'], actors: [actor('C01', 'smiling')],
+    });
+    expect(modernRes.characters[0].tag).toContain('upturned sharp eyes');
+    expect(modernRes.characters[0].tag).not.toContain('fox eyes');
+
+    const kitsuneGirl = {
+      ...foxEyeGirl,
+      body: { ...foxEyeGirl.body!, extra: 'fox ears, fox tail' },
+    };
+    const fantasyRes = compose({ characters: [kitsuneGirl] }, {
+      scene: ['upper body', 'shrine'], actors: [actor('C01', 'smiling')],
+    });
+    expect(fantasyRes.characters[0].tag).toContain('upturned fox eyes');
   });
 });

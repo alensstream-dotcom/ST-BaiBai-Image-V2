@@ -8,8 +8,8 @@ import {
 } from './directorExemplarLibrary';
 
 describe('directorExemplarLibrary', () => {
-  it('ships 54 distinct single-prototype director exemplars with unique ids', () => {
-    expect(DIRECTOR_EXEMPLARS).toHaveLength(54);
+  it('ships 59 distinct single-prototype director exemplars with unique ids', () => {
+    expect(DIRECTOR_EXEMPLARS).toHaveLength(59);
     const ids = new Set(DIRECTOR_EXEMPLARS.map(e => e.id));
     expect(ids.size).toBe(DIRECTOR_EXEMPLARS.length);
   });
@@ -133,7 +133,7 @@ describe('directorExemplarLibrary', () => {
     });
     expect(peeking.matchedIds).toContain('D51_cracked_door_peeking');
     expect(peeking.text).toContain('cracked door foreground');
-    expect(peeking.text).toContain('pov');
+    expect(peeking.text).not.toMatch(/Base\.tag 骨架:.*\bpov\b/);
 
     const shield = scanDirectorExemplars({
       targetStoryText: '哥布林扑过来时，他挡在她面前举起发光的魔法圆盾护住身后。',
@@ -153,10 +153,10 @@ describe('directorExemplarLibrary', () => {
     expect(deepKiss.text).toContain('three-quarter view');
   });
 
-  it('round-trips all 54 built-in exemplars via editable text and applies custom cards / wildcards / raw notes', () => {
+  it('round-trips all 59 built-in exemplars via editable text and applies custom cards / wildcards / raw notes', () => {
     expect(DEFAULT_DIRECTOR_EXEMPLARS_TEXT).toBe(serializeDirectorExemplarsToText());
     const parsed = parseDirectorExemplarsText(DEFAULT_DIRECTOR_EXEMPLARS_TEXT);
-    expect(parsed.exemplars).toHaveLength(54);
+    expect(parsed.exemplars).toHaveLength(59);
     expect(parsed.preamble.length).toBeGreaterThanOrEqual(4);
 
     // 自定义新增一张姿势范例卡（支持普通中文词 + * 必中）
@@ -203,5 +203,74 @@ Base.nl: Soft light fills the frame.
     });
     expect(rawOnly.matchedIds).toEqual(['custom_raw']);
     expect(rawOnly.text).toBe('自定义纯文本构图提醒：多用三分法构图。');
+  });
+
+  it('v3.5.2: matches upgraded camera/POV exemplars (D12/D39/D43/D55-D59) cleanly', () => {
+    const walk = scanDirectorExemplars({
+      targetStoryText: '夕阳下她走在前面和我一起散步，忽然回过头朝我露出明亮的笑容。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(walk.matchedIds).toContain('D55_2p_walk_behind_glance');
+    expect(walk.text).toContain('from behind, looking back, walking');
+
+    const headpat = scanDirectorExemplars({
+      targetStoryText: '我伸出手轻轻摸了摸她的头，替她拭去眼角挂着的泪珠。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(headpat.matchedIds).toContain('D12_2p_touch_face_hands');
+    expect(headpat.text).toContain('single male hand');
+
+    const footjob = scanDirectorExemplars({
+      targetStoryText: '她笑着抬起修长双腿，用一双白嫩玉足踩住胯下轻轻揉动足交起来。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(footjob.matchedIds).toContain('D43_nsfw_footjob_footlick');
+    expect(footjob.text).toContain('low angle, foreshortening, foot focus, soles');
+    expect(footjob.text).toContain("worm's-eye view");
+
+    const rearSole = scanDirectorExemplars({
+      targetStoryText: '她趴在床上悠闲地晃着脚，白嫩脚底凑近眼前，俏皮地回头看着我笑。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(rearSole.matchedIds).toContain('D56_closeup_low_rear_sole_leg');
+    expect(rearSole.text).toContain('from behind, low angle, foreshortening');
+
+    const behindMale = scanDirectorExemplars({
+      targetStoryText: '她悄悄绕到我身后贴在我背上，双手环住我的胸口凑在耳后轻声低语。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(behindMale.matchedIds).toContain('D57_2p_girl_behind_male_high');
+    expect(behindMale.text).toContain('high angle, from above, three-quarter view');
+
+    const doggy = scanDirectorExemplars({
+      targetStoryText: '他从后面扶着腰胯拉住双腕，让她跪趴在床上塌腰撅臀后入顶撞。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(doggy.matchedIds).toContain('D39_nsfw_doggy_twintails');
+    expect(doggy.text).toContain('three-quarter front view, from below, foreshortening');
+    expect(doggy.text).toContain('far upper right edge');
+
+    const underview = scanDirectorExemplars({
+      targetStoryText: '一阵微风拂过校园操场，把她的百褶裙摆吹起差点走光，她红着脸赶紧伸手按住。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(underview.matchedIds).toContain('D58_low_underview_wind_peek');
+    expect(underview.text).toContain('-1::split view, multiple views, comic::');
+
+    const selfie = scanDirectorExemplars({
+      targetStoryText: '海边阳光正好，她举起手机对着镜头拍自拍，笑着冲前置摄像头眨眼。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(selfie.matchedIds).toContain('D59_solo_selfie_pov');
+    expect(selfie.text).toContain('selfie, pov');
+    expect(selfie.text).toContain('one arm extended toward viewer, hand out of frame');
   });
 });

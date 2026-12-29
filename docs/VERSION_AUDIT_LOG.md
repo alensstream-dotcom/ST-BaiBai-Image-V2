@@ -329,6 +329,18 @@
 
 ---
 
+### 【版本 v3.5.2】全场景视角决策树、非参与旁观剥 `pov` 门禁与 59 套导演范例库升级
+
+- **需求对齐来源**：14 张真实 NAI 4.5 实图四题对比校准（`1C · 2B · 3A · 4A`）+ 11 张精选构图参考图逐张拆解，重点解决旁观他人互动误挂 `pov` 导致画面贴脸切人、手碰脸过度切第三人称、两人散步缺动感、女主在男主身后不可见、后入位看不见脸或男角占屏过大、以及现代角色 `fox eyes` 招来兽耳幻觉。
+- **核心改动模块**：
+  1. **`src/v3/prompts.ts`（机位决策树同步，预算稳守红线）**：`V3_SINGLE_SYSTEM`（`3969` 字 / `1823` est tokens）、`V3_STAGE1_SYSTEM`（`4168` 字 / `1941` est tokens）、`V3_STAGE2_SYSTEM`（`2702` 字 / `1105` est tokens）统一升级机位树——摸头/擦泪/捧脸划回前景单手 POV；两人独处散步默认半步落后回眸 POV；旁观他人互动与门缝/隔窗/监控偷窥记 `viewer` 但禁写互动 `pov`（暗中遮挡/高位无察觉 vs 公开通透中远景）；无人独处自然偷拍不盯镜头；自拍切前置 `selfie` POV 单臂出画；女主在男主身后用前上高俯拍压低男角让女主全脸越肩；后入/桌边露脸将男角推边 `head out of frame`。
+  2. **`src/autoTag/protocol.ts` + `src/v3/composer.ts`（非参与旁观剥 `pov` 守门员）**：新增并导出 `analyzeNonInteractiveObserver()`，单棒 `composeFrameFromSnapshot`、双棒 `projectTranslatedCast` 与 `lintAndFixFrame` 统一执行——画外观察者 0 入画旁观 ≥2 完整角色（含男角或彼此互动）或命中隔窗/门缝/监控/远距尾随 framing 时自动剥离互动型 `pov`，保留 `from side / three-quarter view` 并放行 `promoteActionAnchors()` 提拔 `walking / holding hands`，无察觉监控/偷窥同步剥 `looking at viewer`；单女互动、前景手交互、FFM 双女互动与前置 `selfie` 完整保留 `pov`；同时对非兽耳角色旧档 `fox eyes` 自动柔化为 `upturned sharp eyes`。
+  3. **`src/v3/appearancePool.ts`**：`EYE_SHAPES` 将 `tsurime, upturned fox eyes` 改为 `tsurime, upturned sharp eyes`、`expressive cat-like eyes` 改为 `expressive bright eyes`（保留旧 `keys` 兼容去重），从源头根治现代角色长狐耳/猫耳幻觉。
+  4. **`src/autoTag/directorExemplarLibrary.ts`（54 → 59 套，Top-K ≤ 3）**：升级 `D12`（摸头/擦泪前景单手 POV）、`D35`/`D51`（彻底剥离互动 `pov` 并给出 1C 暗中遮挡/高位监控 vs 公开中远景双方案）、`D39`（前斜低角露脸后入男推右上 `head out of frame` + 课桌窄边横展）、`D43`（坐姿低角广角足交 POV + 站姿贴地仰视踩踏 POV）、`D45`（新增坐姿开腿双膝画框兼顾上半身表情）；新增 `D55`（2B 半步落后回眸散步 POV）、`D56`（贴床极低后方足臀回眸 & 坐床翘腿前景丝袜足底）、`D57`（女主在男主身后前上高俯拍）、`D58`（极低贴地风吹裙摆 / 单帧隐秘仰窥禁分屏）、`D59`（前置镜头自拍 POV 单臂出画禁手机挡脸）。
+- **验证**：`npm run typecheck` 0 错；`npm test` 115/115 文件（3,312 通过 | 3 跳过）；真实 50 楼导出回放（`scratch/replay_v352_camera.ts`）中 `F1_1`/`F1_3`/`F1_4`/`F5_1`/`F6_2` 剥 `pov`、`F5_0`/`F6_0` 保 `pov`、`F10 C04` 旧档 `fox eyes` 柔化及 9 类新旧范例触发 17/17 全部通过。
+
+---
+
 ## 五、新版本实测追加模板（下次实测直接复制使用）
 
 ```markdown

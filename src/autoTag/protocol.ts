@@ -520,11 +520,47 @@ export function isSingleHand(tags: string[], nl = '') {
   return /\b(?:(?:single|one) (?:male )?(?:hand|arm)|(?:right|left) (?:hand|arm)|(?:extending|outstretched|reaching|raised) (?:an? |one )?(?:male )?arm)\b/.test(text);
 }
 
-const markedObserver = (tags: string[]) =>
+const markedObserver = (tags: readonly string[]) =>
   tags.some(t => /^(?:head out of frame|pov crotch|pov penis|pov hands?|pov arms?)$/.test(tokenKey(t)));
-const isPartialObserverBlock = (tags: string[]) => markedObserver(tags)
+const isPartialObserverBlock = (tags: readonly string[]) => markedObserver(tags)
   || tags.some(t => /(?:forearms?|hands?|arms?)\s+reaching|neck visible at lower edge/i.test(t));
 const OUT_OF_FRAME_CUE = /\b(?:out of frame|implied)\b/;
+
+const REMOTE_VOYEUR_FRAMING_RE = /\b(?:(?:looking|peeking|watching|seen|viewed|watched)(?: across| in| inside)? through (?:(?:a|an|the) )?(?:open |half[- ]open )?(?:window|door|doorway|crack|gap)|cracked door(?: foreground)?|door crack|peeping|voyeur|security camera|surveillance(?: camera)?|cctv|hidden camera|spy cam|corner camera|distant view|watched from a distance|seen from (?:behind at )?a distance|from afar|binoculars|telescope)\b/i;
+const UNAWARE_WATCH_RE = /\b(?:security camera|surveillance(?: camera)?|cctv|hidden camera|spy cam|corner camera|unaware|secretly watching|without noticing)\b/i;
+const SPOTTED_VIEWER_RE = /\b(?:noticed|discovered|caught|spotting|turned toward (?:the )?(?:camera|viewer|doorway)|looking back at (?:the )?(?:camera|viewer)|glaring at (?:the )?(?:camera|viewer)|selfie|video call)\b/i;
+const PAIR_INTERACTION_RE = /^(?:mutual#|source#|target#)|\b(?:looking at each other|facing each other|facing partner|kissing each other|holding hands|beside companion|beside her|beside him|walking together|hugging each other|yuri)\b/i;
+export const VIEWER_GAZE_TAG_RE = /^(?:looking (?:up |down )?at viewer|looking at camera|eye contact)$/i;
+
+/**
+ * 区分「互动型第一人称 POV」与「画外非参与旁观 / 隔窗门缝监控偷窥」：
+ * - 画外观察者（0 入画）看 ≥2 名完整角色（含男角或双方彼此互动）时，NAI 保留 pov 会把女角强行拉至贴脸并切碎同伴；
+ * - 隔窗/门缝/监控/远距偷窥（非自拍）同样应剥离互动型 pov，让前景遮挡/高位机位自然成立。
+ */
+export function analyzeNonInteractiveObserver(params: {
+  baseTags: readonly string[];
+  baseNl?: string;
+  chars: readonly { tags: readonly string[]; nl?: string }[];
+  hasPartialObserver: boolean;
+  allowLegacyOutsideObserver?: boolean;
+}): { stripPov: boolean; stripViewerGaze: boolean } {
+  if (params.hasPartialObserver) return { stripPov: false, stripViewerGaze: false };
+  const sceneText = [...params.baseTags.map(tokenKey), params.baseNl ?? ''].join(', ');
+  if (/\bselfie\b/i.test(sceneText)) return { stripPov: false, stripViewerGaze: false };
+
+  const fullChars = params.chars.filter(ch => !isPartialObserverBlock(ch.tags));
+  const fullCount = fullChars.length;
+  const hasFullBoy = fullChars.some(ch => ch.tags.some(isMaleTag));
+  const hasPairInteraction = fullCount >= 2 && (
+    fullChars.some(ch => ch.tags.some(t => PAIR_INTERACTION_RE.test(tokenKey(t))) || PAIR_INTERACTION_RE.test(ch.nl ?? ''))
+    || PAIR_INTERACTION_RE.test(params.baseNl ?? '')
+  );
+  const observingOthers = fullCount >= 2 && (hasPairInteraction || (hasFullBoy && !params.allowLegacyOutsideObserver));
+  const isRemoteVoyeur = REMOTE_VOYEUR_FRAMING_RE.test(sceneText);
+  const stripPov = observingOthers || isRemoteVoyeur;
+  const stripViewerGaze = stripPov && UNAWARE_WATCH_RE.test(sceneText) && !SPOTTED_VIEWER_RE.test(sceneText);
+  return { stripPov, stripViewerGaze };
+}
 
 // 画外部位不能作为入镜或手数的证据。保留观察者标记，NL 只取可见分句参与判断，不改原文。
 export function observerCues(tags: string[], nl = '') {
@@ -813,7 +849,9 @@ export function lintAndFixFrame(
     && (baseTags.some(t => kissLipRe.test(t)) || chars.some(ch => ch.tags.some(t => kissLipRe.test(t))))
     && !baseTags.some(t => kissNonLipRe.test(t))
     && !chars.some(ch => ch.tags.some(t => kissNonLipRe.test(t)));
-  if (!viewerId && isMutualLipKiss && baseTags.some(t => /^pov$/i.test(t))) {
+  const fullCharCount = chars.filter(ch => !isPartialObserverBlock(ch.tags)).length;
+  const hasPartialObserver = chars.some(ch => isPartialObserverBlock(ch.tags));
+  if ((!viewerId || fullCharCount >= 2) && isMutualLipKiss && baseTags.some(t => /^pov$/i.test(t))) {
     baseTags = baseTags.filter(t => !/^(?:pov|pov hands|pov hand|from slightly above|from above|high angle)$/i.test(t));
     if (!baseTags.some(t => /^(?:from side|three-quarter(?: side| front)? view)$/i.test(t))) {
       baseTags.push('three-quarter view');
@@ -833,7 +871,6 @@ export function lintAndFixFrame(
     }
   }
 
-  const fullCharCount = chars.filter(ch => !isPartialObserverBlock(ch.tags)).length;
   const hasMaleHeadVisible = chars.some(ch => {
     const isMale = ch.tags.some(isMaleTag);
     return isMale && ch.tags.some(t => /^(back of head|profile)$/i.test(t));
@@ -848,6 +885,23 @@ export function lintAndFixFrame(
     observerView(baseNl) &&
     !observerOnScreen &&
     !chars.some((c) => c.tags.some((t) => /^(?:mutual#|looking at each other|kissing each other)/i.test(t)));
+
+  const observerPolicy = analyzeNonInteractiveObserver({
+    baseTags,
+    baseNl,
+    chars: chars.map(ch => ({ tags: ch.tags, nl: ch.nl })),
+    hasPartialObserver,
+    allowLegacyOutsideObserver: !viewerId && outsideObserver,
+  });
+  if (observerPolicy.stripPov) {
+    baseTags = baseTags.filter(t => !/^(?:pov|pov hands|pov hand)$/i.test(tokenKey(t)));
+  }
+  if (observerPolicy.stripViewerGaze) {
+    for (const ch of chars) {
+      ch.tags = ch.tags.filter(t => !VIEWER_GAZE_TAG_RE.test(tokenKey(t)));
+    }
+  }
+
   if (!viewerId && (
     (hasMaleHeadVisible && (!nextEnabled() || !outsideObserver)) ||
     observerOnScreen ||

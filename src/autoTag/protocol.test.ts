@@ -1864,11 +1864,34 @@ describe('全局接触动作同步清理', () => {
 });
 
 describe('v3.5 画面清洗', () => {
-  it('明确观察者时保留双人互动 POV，未明确时维持旁观规则', () => {
-    const chars = [{ name: 'A', tag: 'girl, looking at each other', nl: '' },
+  it('画外观察者旁观互看男女时剥离互动 POV 并保留侧角，面对观察者的单女或双女互动则保留 POV', () => {
+    const couple = [{ name: 'A', tag: 'girl, looking at each other', nl: '' },
       { name: 'B', tag: 'boy, profile', nl: '' }];
-    expect(lintAndFixFrame('pov, from side', '', chars, 'portrait', { viewerId: 'C03' }).tag).toBe('pov');
-    expect(lintAndFixFrame('pov, from side', '', chars, 'portrait').tag).toBe('from side');
+    expect(lintAndFixFrame('pov, from side', '', couple, 'portrait', { viewerId: 'C03' }).tag).toBe('from side');
+    expect(lintAndFixFrame('pov, from side', '', couple, 'portrait').tag).toBe('from side');
+
+    const ffmInteractive = [
+      { name: 'A', tag: 'girl, smiling, looking at viewer', nl: '' },
+      { name: 'B', tag: 'girl, leaning forward, looking at viewer', nl: '' },
+    ];
+    expect(lintAndFixFrame('2girls, pov, upper body', '', ffmInteractive, 'landscape', { viewerId: 'C01' }).tag)
+      .toContain('pov');
+
+    const cctv = [{ name: 'A', tag: 'girl, sitting, looking at viewer', nl: '' }];
+    const cctvRes = lintAndFixFrame(
+      '1girl, solo, pov, security camera view, high angle',
+      'Viewed from a bedroom security camera at night.',
+      cctv,
+      'portrait',
+      { viewerId: 'C01' },
+    );
+    expect(cctvRes.tag).not.toContain('pov');
+    expect(cctvRes.characters[0].tag).not.toContain('looking at viewer');
+
+    const selfie = [{ name: 'A', tag: 'girl, one arm extended toward viewer, looking at viewer', nl: '' }];
+    const selfieRes = lintAndFixFrame('1girl, solo, selfie, pov, upper body', '', selfie, 'portrait', { viewerId: 'C01' });
+    expect(selfieRes.tag).toContain('pov');
+    expect(selfieRes.characters[0].tag).toContain('looking at viewer');
   });
   it('清理双棒的全部正向通道且重复执行结果不变', () => {
     const removedEffects: string[] = [];
