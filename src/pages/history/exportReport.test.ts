@@ -172,6 +172,42 @@ const sampleHistory: HistoryRecord[] = [
 ];
 
 describe('请求历史与单楼排错包导出', () => {
+  it('links prose-ordered slots to diagnostics using prompt hash, original source line, and cast plus framing', () => {
+    const { ctx } = makeCtx();
+    const store = new V3StoryStore();
+    const a = { name: 'A', tag: 'girl' };
+    const b = { name: 'B', tag: 'girl' };
+    const first = makeTag('2girls, close-up', '', [a, b]);
+    const second = makeTag('2girls, wide shot', '', [a, b]);
+    const third = makeTag('2girls, medium shot', '', [b, a]);
+    const fourth = makeTag('2girls, medium shot', 'They sit.', [a, b]);
+    const base = {
+      backView: false, removedSceneConflicts: [], removedBaseNlConflicts: [],
+      actors: [b, a].map(({ name }) => ({
+        id: name, canonical: name, visibility: [], removedMotionConflicts: [],
+        removedActorNlConflicts: [], finalClothingTags: [], estimatedClothingTokens: 0,
+      })),
+    };
+    const diagnostics = [
+      { ...base, shotId: 'S1', framing: 'medium shot' },
+      { ...base, shotId: 'S2', framing: 'wide shot', sourceLine: 2 },
+      { ...base, shotId: 'S3', framing: 'close-up', promptHash: promptHash(first), sourceLine: 8 },
+      { ...base, shotId: 'S4', framing: 'upper body', promptHash: promptHash(fourth) },
+    ];
+    ctx.chat[2].mes = `First paragraph.\r\n${first}\r\n\r\nSecond paragraph.\r\n${second}\r\n${third}\r\nThird paragraph.\r\n${fourth}`;
+    ctx.chat[2].extra = { [BBI_V3_STATE_EXTRA_KEY]: makeV3FloorStateExtra(2, 0, 'W1', store, diagnostics) };
+
+    const report = buildFloorDiagnosticReport({ ctx, floor: 2, historyRecords: [] });
+    expect(report.slots.map(slot => [slot.rawTag, slot.diagnosticShotId])).toEqual([
+      [first, 'S3'], [second, 'S2'], [third, 'S1'], [fourth, 'S4'],
+    ]);
+    expect(report.v3State.after?.wardrobeDiagnostics).toEqual(diagnostics);
+
+    diagnostics.pop();
+    const ambiguous = buildFloorDiagnosticReport({ ctx, floor: 2, historyRecords: [] });
+    expect(ambiguous.slots.slice(2).map(slot => slot.diagnosticShotId)).toEqual([undefined, undefined]);
+  });
+
   it('正确从 LLM 与生图记录中识别楼层号，并倒序列出可导出楼层（清空内存历史仍可用）', () => {
     expect(extractFloorFromRecord(sampleHistory[0])).toBe(2);
     expect(extractFloorFromRecord(sampleHistory[1])).toBe(2);

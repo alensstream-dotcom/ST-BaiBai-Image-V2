@@ -728,7 +728,10 @@ describe('W2 单帧清洗', () => {
     ['long wavy dark brown hair tied in high ponytail', 'hair down', 'long wavy dark brown hair'],
     ['shoulder-length dark brown hair pinned up with a simple wooden hairpin', 'loose hair', 'shoulder-length dark brown hair'],
     ['black hair gathered into a bun', 'untied_hair', 'black hair'],
-    ['black hair, high ponytail, wooden hairpin', 'flowing hair', 'black hair'],
+    ['black hair, high ponytail, wooden hairpin', 'flowing hair', 'black hair, high ponytail, wooden hairpin'],
+    ['black hair, high ponytail, wooden hairpin', 'hair untied', 'black hair, wooden hairpin'],
+    ['black hair, high ponytail', 'windblown hair', 'black hair, high ponytail'],
+    ['black hair, hair bun', 'wooden hairpin', 'black hair, hair bun'],
     ['black hair, twintails, braid, hair bun', 'hair spread out', 'black hair'],
     ['black hair, low ponytail', 'high ponytail', 'black hair'],
     ['long black hair in a low ponytail', 'hair down', 'long black hair'],
@@ -1310,5 +1313,86 @@ describe('W3-1 裸身与非主衣槽', () => {
     expect(frame.characters[0].tag).toContain('smiling');
     expect(frame.characters[0].tag).toContain('windblown hair');
     expect(frame.characters[0].tag).not.toMatch(/short bob cut|blue eyes|fair porcelain skin/i);
+  });
+});
+
+describe('v3.5 第一人称与男配', () => {
+  const observer = { ...girl, id: 'C03', canonical: '宁' };
+  const pov = { camera: 'pov' as const, viewerId: 'C03', characters: [girl, boy, observer] };
+  it('女性观察者纯观看时零标签，画面内男性不被误认为观察者', () => {
+    for (const characters of [pov.characters, [girl, boy]]) {
+      const result = compose({ ...pov, characters }, {
+        scene: ['pov hands', 'from side', '2girls'],
+        actors: [actor('C02', 'profile'), actor('C03', 'sitting', 'watching', 'smiling')],
+      });
+      expect(result.tag).toContain('1girl, 1boy, hetero, girl focus, pov');
+      expect(result.tag).not.toMatch(/hands|from side|2girls/);
+      expect(result.characters.map(c => c.name)).toEqual(['小青', '阿林']);
+      expect(result.characters[1].tag).toContain('black hair');
+    }
+  });
+  it('女性观察者只投影手、道具与衣袖，保留单手约束', () => {
+    const result = compose(pov, {
+      scene: ['pov hands'], actors: [actor('C03', 'pov hands', 'right hand holding cup', 'smiling', 'blonde hair', 'profile')],
+    });
+    expect(result.characters[2].tag).toBe('girl, head out of frame, right hand holding cup, grey sleeves');
+    expect(result.tag).not.toContain('pov hands');
+  });
+  it.each(['old man', 'mature male'])('第三人称同框男配保留 %s、配对、主衣并限制预算', age => {
+    const support = { ...boy, body: { ...boy.body!, body: age + ', tall, muscular, broad shoulders, balanced proportions, long legs, fair skin',
+      extra: 'gold glasses, white scarf, dark hat, leather gloves, silver pendant' } };
+    const shot = { characters: [girl, support] };
+    const original = structuredClone(shot);
+    const result = compose(shot, {
+      actors: [actor('C01', 'target#holding hands'), actor('C02', 'source#holding hands', 'standing', 'smiling', 'on right')],
+    }, { onDiagnostic: diag => expect(diag.actors[1].captionWordsAfter).toBeLessThanOrEqual(26) });
+    const tag = result.characters[1].tag;
+    expect(tag.startsWith(age)).toBe(true);
+    expect(tag).toContain('source#holding hands');
+    expect(tag).toContain('green shirt');
+    expect(shot).toEqual(original);
+  });
+  it.each([
+    ['left foreground', 'center background', 'right foreground'],
+    ['left background', 'center foreground', 'right background'],
+    ['background left', 'center background', 'background right'],
+    ['center left', 'center foreground', 'center right'],
+  ])('复合位置 %s %s %s 排序', (left, middle, right) => {
+    const result = compose({ characters: [girl, boy, observer] }, {
+      actors: [actor('C01', right), actor('C02', middle), actor('C03', left)],
+    });
+    expect(result.characters.map(c => c.name)).toEqual(['宁', '阿林', '小青']);
+  });
+});
+
+describe('v3.5 结构发型与全通道清洗', () => {
+  it.each(['short curly hair', 'collarbone-length hair, braid', 'shoulder-length hair, updo', 'medium wavy hair', 'medium hair, high bun'])(
+    '%s 不被潮湿和凌乱词拉长或拉直', hair => {
+      const person = { ...girl, body: { ...girl.body!, hair }, wardrobe: null };
+      const wet = 'wet hair plastered to face and shoulders';
+      const result = compose({ characters: [person] }, {
+        actors: [actor('C01', wet, 'wet hair', 'windblown hair', 'messy hair', 'long hair')],
+      }, { onDiagnostic: diag => expect(diag.removedHairConflicts).toEqual([wet, 'messy hair', 'long hair']) });
+      const tag = result.characters[0].tag;
+      expect(tag).toContain(hair);
+      expect(tag).toContain('damp strands against cheeks, wet hair, windblown hair, slightly tousled strands');
+      expect(tag).not.toMatch(/shoulders|messy hair|long hair/);
+    });
+  it('清除所有正向通道中的特效，不污染负面和输入', () => {
+    const visual = {
+      scene: ['1.2::speed lines', 'rain::', 'raw photo', 'photograph on desk'], nl: 'She runs with motion blur.',
+      actors: [{ ref: 'C01', motion: ['1.3::afterimage::', 'running'], nl: 'She runs with motion trails.' }],
+      negative: ['motion blur', 'raw photo'],
+    };
+    const before = structuredClone(visual);
+    const result = compose({}, visual, { onDiagnostic: diag => {
+      expect(diag.removedEffects).toEqual(expect.arrayContaining(['speed lines', 'raw photo', 'motion blur', 'afterimage', 'motion trails']));
+    } });
+    expect(result.tag).toContain('1.2::rain::, photograph on desk');
+    expect(result.characters[0].tag).not.toMatch(/afterimage|::/);
+    expect(result.nl).toBe('She runs.');
+    expect(result.characters[0].nl).toBe('She runs.');
+    expect(result.negative).toBe('motion blur, raw photo');
+    expect(visual).toEqual(before);
   });
 });

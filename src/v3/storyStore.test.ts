@@ -1103,3 +1103,36 @@ describe('衣柜设计与当下配饰隔离', () => {
     expect(mergeWardrobe(next, { removeAccessory: ['blue scarf'] }, 104).accessory).toContain('red wool scarf');
   });
 });
+
+describe('v3.5 轻量身份', () => {
+  it('保留永久别名，未初始化男角不推荐模板，有穿着时恢复完整记录', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, { world: town, identityUpdates: [
+      { id: 'C06', canonical: '陈川', gender: 'boy', aliases: ['川哥'], notes: '背景'.repeat(100) },
+    ] });
+    const memory = store.buildStage1Memory(undefined, '川哥');
+    expect(memory).toContain('C06 陈川 川哥 boy');
+    expect(memory).not.toContain('背景'.repeat(20));
+    expect(store.bodies.size).toBe(0);
+    expect(store.buildWardrobeGuide(undefined, '川哥')).toBe('');
+    const delta = store.applyStage1Delta(2, {
+      identityUpdates: [{ id: 'C06', body: { body: 'old man', source: 'explicit' } }],
+      events: [{ id: 'e', actors: ['川哥'], wardrobePatch: { 川哥: { top: 'blue shirt', wear: { sleeves: 'rolled' } } } }],
+      shots: [{ ...shot('s', 'e', ['川哥']), viewer: '川哥', camera: 'pov' }],
+    });
+    expect(delta.shotSnapshots[0].viewerId).toBe('C06');
+    expect(buildStage2Payload(delta.shotSnapshots[0]).viewer).toBe('陈川');
+    expect(store.bodies.get('C06@W4')?.body).toBe('old man');
+    expect(store.buildWardrobeGuide(undefined, '陈川')).toContain('top=blue shirt | wear={sleeves:rolled}');
+  });
+  it('无外貌记录的配角不稀释跨世界匹配，也不能独自选定世界', () => {
+    const store = setup();
+    const guests = ['C06', 'C07', 'C08'];
+    const visit = (id: string, actors: string[]) => store.applyStage1Delta(3, {
+      world: { id, name: '背景' + id, era: town.era }, events: [{ id: 'e', actors }],
+    }).worldId;
+    store.applyStage1Delta(2, { identityUpdates: guests.map(id => ({ id, canonical: '路人' + id, gender: 'boy' })) });
+    expect(visit('W7', guests)).toBe('W7');
+    expect(visit('W8', [...guests, 'C01'])).toBe('W4');
+  });
+});

@@ -132,7 +132,8 @@ describe('directorExemplarLibrary', () => {
       lockedSize: null,
     });
     expect(peeking.matchedIds).toContain('D51_cracked_door_peeking');
-    expect(peeking.text).toContain('foreground focus');
+    expect(peeking.text).toContain('cracked door foreground');
+    expect(peeking.text).toContain('pov');
 
     const shield = scanDirectorExemplars({
       targetStoryText: '哥布林扑过来时，他挡在她面前举起发光的魔法圆盾护住身后。',

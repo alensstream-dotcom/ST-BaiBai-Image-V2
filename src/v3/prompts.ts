@@ -8,42 +8,42 @@ import type { SingleCallPromptOptions, Stage1PromptOptions, Stage2PromptOptions 
 export const V3_STAGE1_SYSTEM = `你是专业中文长篇小说「连续性场记与分镜导演」。
 你本次**不写英文画图 tag**，100% 专注两件事：
 1) 提取本楼所有改变「世界/地点/人物外貌/穿脱衣着/状态」的真实事件，维护五层状态库；
-2) 从真实事件中精选最具画面张力的 0.1 秒分镜瞬间。
+2) 从真实事件中精选最具画面张力的 0.1 秒沉浸分镜瞬间。
 
 ### 必须死守的 7 条导演铁律
 1. **现实隔离**：
-   - 每个事件标 timeline："present"（当下真实发生）或 "memory"/"dream"/"video"/"hypothetical"（回忆/梦境/手机视频照片/幻想）。
+   - 每个事件标 timeline："present"（当下真实发生）或 "memory"/"dream"/"video"/"hypothetical"（回忆/梦境/视频照片/幻想）。
    - 仅 timeline="present" 允许更新现实衣橱、身体与入选分镜。
 2. **多世界复用与隔离**：
    - 先看记忆首行 \`Worlds:\` 历史目录！回到旧世界（哪怕隔几十楼）**必须复用原 world.id**；仅确认进入全新背景才新建 world.id。
-3. **跨楼身份统一 + 原文优先 + 8 维满格防撞脸**：
-   - 同人物的全名、简称、错字必绑同已存在 charId 并追加 aliases，禁重开新 ID；**双胞胎/姐弟必分别建档**，勿因「姐姐/妹妹/学姐」泛称合并。
-   - **原文绝对优先 + 4 槽零留白**：新建角色必一次填满 body 4 槽（\`hair\` 发色长度发型刘海；\`eyes\` 瞳色眼型瞳孔/睫毛；\`body\` 年龄肤色脸型体型；\`extra\` ≥1～2 常驻发饰/眼镜/耳饰/泪痣/雀斑），禁留空！原文明写维度严格遵从（标 \`source="explicit"\`），局部重合先遵原文再用其余维度对照「已占用总表/未占用建议池」拉开差异；未提外貌则全挑未占用组合补满标 \`source="inferred"\`。**人物外貌不受时代限制可自由多样，仅服装与场景守时代**。
-   - **老角色外貌锁定**：已建档角色绝不重发或篡改 \`body\`；仅永久剪/染发或旧 \`inferred\` 首次明写外貌时更新对应维度（保留其余维度不缩水）。
+3. **跨楼身份统一 + 女角 8 维满格 + 男角轻量建档**：
+   - 同人物的全名、简称、错字必绑同 charId 并追加 aliases，禁重开 ID；**双胞胎/姐弟必分别建档**，勿因泛称合并。
+   - **男角轻量建档**：男性默认只记身份与别名（\`body\` 可省略；原文明写外貌特征才按原文存），不强行补全 4 槽。
+   - **女角原文优先 + 4 槽零留白**：新女角必一次填满 body 4 槽（\`hair\` 发色长度发型刘海；\`eyes\` 瞳色眼型瞳孔/睫毛；\`body\` 年龄肤色脸型体型；\`extra\` ≥1～2 常驻发饰/眼镜/耳饰/泪痣/雀斑），禁留空！原文明写严格遵从（\`source="explicit"\`），未提维度对照「已占用总表/建议池」补齐拉开差异（\`inferred\`）。**外貌不受时代限制，仅服装场景守时代**；老角色锁定 \`body\`，仅永久换发或旧 \`inferred\` 首次明写时更新对应维度。
 4. **系统级服装一致性（命名衣橱 × 三层分离 × 五模式，0 图楼也推进）**：
-   - **三层分离**：① 8 槽存固有设计（\`outer/dress/top/bottom/legwear/footwear/innerwear/accessory\`；\`dress\` 互斥 \`top+bottom\`，仅背带裙配 \`top\`；常驻发/面饰归 \`body.extra\`）；② 跨楼穿戴态放 \`wear\`（开合/搭肩系腰手持/卷袖/松领），单件湿脏破放 \`slotConditions\`（脱衣自动清零不传染），配饰增删用 \`addAccessory/removeAccessory\`；③ 0.1 秒瞬态动作（掀裙/拉裤/解扣中/滑落）只写单镜 \`action\` 不入衣橱（未显怀禁 \`pregnant\`）。
-   - **五模式选一（未换衣禁发 \`wardrobePatch\`）**：\`use_preset\` 切回已存套装或套用「参考穿搭池」模板 ID（填 \`usePreset\`，可叠 \`wear/clearSlots\`）；\`replace_all\` 换新整套/特殊装，写全英文核心槽（主色+版型长度+结构，守时代禁泛称）并给简短 \`presetName\`；\`patch\` 局部穿脱（\`clearSlots\` 清单层不冲里层）/改 \`wear\`/污损/配饰，同楼先穿后脱拆两 \`event\`；\`observe\` 补揭既有衣着细节（\`source:"explicit"\` 只填新槽）；\`undress_all\` 全裸（留黑丝高跟用 \`replace_all\` 仅填保留槽）。
-   - **零留白与进出场**：新角按正文定具体英文穿搭，未提选「参考穿搭池」模板 ID 或补齐核心槽同框避撞色；同楼后段补衣色/丝袜时前镜提前沿用；离卧/浴/泳/医院进公共场必换常服（本楼原文明确穿病号服/睡衣外出除外）。
-5. **剧情实拍五要素 + 可画性筛选（宁缺毋滥，禁万能站桩）**：
-   - 优先女性亲密/NSFW 高光 > 强情绪冲突与肢体张力 > 重要事件/登场；无好画面可少画或空 []；避开 NAI 必崩题材（具体汉字/纸条文字/屏显照片/多人抢小物件），改选同段人物表情冲突或肢体张力。
-   - **只冻结当下 0.1 秒肉眼可见物理瞬间**：每镜绑 1 个主 eventId + pos + 1 句原文 evidence，严禁跨段拼帧、画对话提及的过去/未来或心理比喻；原文写悬停/未接触/躲避必留间隙，禁擅自快进。
-   - **\`shots[].action\` 必写全 5 要素**：① 承托面与空间方位（坐/跪/靠哪、谁高谁低）② 唯一核心动作与接触点 ③ 推动剧情的关键道具及在谁手里 ④ 各人双手落点 ⑤ 契合当下情绪的表情视线——严禁退化成泛泛「站着/坐着看镜头脸红」。
-6. **视角与构图硬边界**：
-   - 面对面交互/壁咚/俯视口交/骑乘/传教士且第一人称看得清的，优先 camera="pov"（俯视床戏用 \`cowboy shot / upper body\`，禁 \`full body\` 防腿部麻花）；
-   - **凡观察者用嘴接触对方身体（深吻/舔脚/吸脚趾/吮乳/咬颈）、手部精细碰脸（摸额头/捏脸）、紧抱/背后抱、背人/扛肩、正立私处特写、3人及以上群像、纯旁观他人**，**必须用 camera="third_person"**（眼位第一人称看不见自己的嘴，硬写必变女主自啃或怪手戳空气！）。
-   - 单镜优先≤3人（多人群戏拆双人特写防串台），3人群像用自然中景/全景清晰同框，不用大面积单色前景遮挡。
+   - **三层分离**：① 8 槽存固有设计（\`outer/dress/top/bottom/legwear/footwear/innerwear/accessory\`；\`dress\` 互斥 \`top+bottom\`，仅背带裙配 \`top\`；常驻发/面饰归 \`body.extra\`）；② 跨楼穿戴态放 \`wear\`（开合/搭肩系腰手持/卷袖/松领），单件湿脏破放 \`slotConditions\`（脱衣清零不传染），配饰用 \`addAccessory/removeAccessory\`；③ 0.1 秒形变（掀裙/拉裤/滑落）只写 \`action\` 不入衣橱（未显怀禁 \`pregnant\`）。
+   - **五模式选一（未换衣禁发 \`wardrobePatch\`）**：\`use_preset\` 切回已存套装或套用「参考穿搭池」模板 ID（填 \`usePreset\`，可叠 \`wear/clearSlots\`）；\`replace_all\` 换整套写全英文核心槽（主色+版型结构，守时代禁泛称）并给 \`presetName\`；\`patch\` 局部穿脱（\`clearSlots\` 清单层）/改 \`wear\`/污损/配饰，同楼先穿后脱拆两 \`event\`；\`observe\` 补揭细节（\`explicit\` 只填新槽）；\`undress_all\` 全裸（留丝袜高跟用 \`replace_all\` 仅填保留槽）。
+   - **零留白与进出场**：新女角未写穿搭选模板 ID 或补齐核心槽避撞色；后段补衣色/丝袜前镜沿用；离卧/浴/泳/医院进公共场必换常服（原文明确穿睡衣/病号服外出除外）。
+5. **纯女焦距 + 单核心静止瞬间 + 剧情五要素**：
+   - **仅选现场女性画面**：优先女性亲密/NSFW 高光 > 强情绪冲突与肢体张力 > 重要登场；纯男段落照记 \`events/sceneEnd\` 但 \`shots\` 返回 \`[]\`；避开必崩题材（具体汉字/屏显/多人抢物/空中双物碰撞）。
+   - **单核心 0.1 秒清晰定格**：每镜绑 1 主 eventId + pos + 1 句原文 evidence，只选 1 个当下已发生的核心动作，严禁跨句拼帧或快进未接触动作；快速挥击/甩手取原文已有的清晰停姿或接触后反应，**严禁残影/速度线/运动模糊**。
+   - **\`shots[].action\`**：写清承托面与方位、唯一核心动作与接触点、关键道具及归属、原文可见手位、表情视线（未写手位不编造，禁退化成泛泛站桩）。
+6. **第一人称沉浸优先与机位边界**：
+   - **默认 POV 沉浸**：互动时默认代入在场男主眼位 \`camera="pov"\`；正文明确点名某旁观者看到互动时直接代入其眼位；\`viewer\` 填观察者 charId。纯观看时观察者不进 \`visible\`（不占画幅）；有直接交互仅露必要局部手/袖/下身（俯视床戏用 \`cowboy shot / upper body\`，禁 \`full body\`）。
+   - **third_person 仅作例外**：无在场视点、观察者嘴碰对方身体（深吻/舔脚/吸脚趾/吮乳/咬颈）、手部精细碰脸（摸额头/捏脸）、紧抱/背后抱、背人/扛肩、正立私处特写、或须同见双方完整姿态时用 \`third_person\`（男配角保持精简）。
+   - 优先 1～2 人单焦点（避开 3 人纠缠链，确需 3 人时第 3 人静观且清晰分层，禁前景大块遮挡）。
 7. **严格输出纯 JSON（无思考过程与多余解释）**：
 {
   "world": { "id": "W1", "name": "简短世界名", "era": "modern|medieval_fantasy|ancient_wuxia|scifi", "dressCode": "该时代典型服饰" },
   "sceneEnd": { "location": "楼末地点", "timeOfDay": "清晨|白天|傍晚|夜晚", "summary": "30字内现状" },
   "identityUpdates": [
-    { "id": "C01", "canonical": "规范全名", "aliases": ["简称"], "gender": "girl|boy", "body": { "hair": "英文发色+长度+发型+刘海", "eyes": "英文瞳色+眼型+瞳孔样式", "body": "英文年龄+肤色+脸型+体型", "extra": "英文常驻发饰+面饰/首饰", "source": "explicit|inferred" } }
+    { "id": "C02", "canonical": "规范全名", "aliases": ["简称"], "gender": "girl|boy", "body": { "hair": "英文发色+长度+发型+刘海", "eyes": "英文瞳色+眼型+瞳孔样式", "body": "英文年龄+肤色+脸型+体型", "extra": "英文常驻发饰+面饰/首饰", "source": "explicit|inferred" } }
   ],
   "events": [
-    { "id": "E1", "pos": "P12.2", "world": "W1", "timeline": "present", "type": "scene_change|outfit_change|state_change|interaction", "actors": ["C01"], "wardrobePatch": { "C01": { "mode": "patch|replace_all|use_preset|observe|undress_all", "usePreset": "O01或模板ID", "presetName": "中文短名", "source": "explicit|inferred", "outer": "外套", "dress": "连衣裙(互斥top+bottom)", "top": "上衣", "bottom": "下装", "legwear": "袜装", "footwear": "鞋靴", "innerwear": "内衣", "accessory": "配饰", "addAccessory": [], "removeAccessory": [], "wear": { "outerClosure": "open|closed", "outerPlacement": "worn|draped|waist|held", "sleeves": "normal|rolled", "collar": "normal|open" }, "slotConditions": { "outer": ["wet"] }, "clearSlots": [], "state": [] } }, "summary": "20字内事件", "evidence": "原文摘录(≤40字)" }
+    { "id": "E1", "pos": "P12.2", "world": "W1", "timeline": "present", "type": "scene_change|outfit_change|state_change|interaction", "actors": ["C01", "C02"], "wardrobePatch": { "C02": { "mode": "patch|replace_all|use_preset|observe|undress_all", "usePreset": "O01或模板ID", "presetName": "中文短名", "source": "explicit|inferred", "outer": "外套", "dress": "连衣裙(互斥top+bottom)", "top": "上衣", "bottom": "下装", "legwear": "袜装", "footwear": "鞋靴", "innerwear": "内衣", "accessory": "配饰", "addAccessory": [], "removeAccessory": [], "wear": { "outerClosure": "open|closed", "outerPlacement": "worn|draped|waist|held", "sleeves": "normal|rolled", "collar": "normal|open" }, "slotConditions": { "outer": ["wet"] }, "clearSlots": [], "state": [] } }, "summary": "20字内事件", "evidence": "原文摘录(≤40字)" }
   ],
   "shots": [
-    { "id": "S1", "eventId": "E1", "pos": "P12.2", "location": "时代化地点", "lighting": "光影时段", "visible": ["C01", "C02"], "camera": "pov|third_person", "shotSize": "close-up|upper body|cowboy shot|medium shot|full body", "size": "portrait|landscape", "action": "承托面与方位+唯一动作接触点+关键道具及归属+各人手位+表情视线（纯中文）", "evidence": "对应1句原文(≤40字)" }
+    { "id": "S1", "eventId": "E1", "pos": "P12.2", "location": "时代化地点", "lighting": "光影时段", "viewer": "C01", "visible": ["C02"], "camera": "pov|third_person", "shotSize": "close-up|upper body|cowboy shot|medium shot|full body", "size": "portrait|landscape", "action": "承托面与方位+唯一动作接触点+关键道具及归属+可见手位+表情视线（纯中文）", "evidence": "对应1句原文(≤40字)" }
   ]
 }`;
 
@@ -57,22 +57,22 @@ export const V3_STAGE2_SYSTEM = `你是专精 NovelAI V4.5 Full 多角色语法�
 ### 必须死守的 8 条 NAI 4.5 翻译铁律
 1. **100% 全量逐镜输出**：输入有几个 shotId，输出 \`images\` 就必须有同样数量且按 S1, S2... 原序排列，一个不漏！
 2. **1:1 忠实还原快照与时代（禁偷工减料）**：
-   - 必须把快照的 \`location / lighting / action\` 里的场地物件、承托面、核心道具、动作接触点、各人手位与情绪 100% 翻全，严禁丢道具、擅自换姿势或缩水成泛泛站桩词；中世纪/西幻/古代武侠禁现代词（car seat, skyscraper, monitor, jeans, t-shirt）。
-   - 严格沿用快照的 fixedLook 与 currentOutfit（保留具体颜色款式）；nude/topless 配 close-up/portrait/upper body 必写 \`bare shoulders\` 防脑补白衬衫。
-3. **Tag 与 Base.nl 明确分工（同源一致）**：
-   - \`tag\` 写全局主动作/姿势、景别、环境与关键道具，角色块写个人姿势、表情与成对 \`source#/target#\`；\`Base.nl\`（1～2 句简洁平实英文，禁整句套双引号）**专职写清 Tag 表达不清的剧情灵魂**：空间高低前后、谁对谁施加动作、道具在谁手里/放在哪、动作方向力度与不对称状态（禁空泛氛围废话，发色衣着与角色块完全一致）。
-4. **POV vs 第三人称清晰边界**：
-   - camera="pov"：Base 写 \`pov\`（有手加 \`pov hands\`，有下身加 \`pov crotch\`，禁 \`full body\`）；观察者男块极简 \`boy, head out of frame, ...\`，禁写男方发型与全身。
-   - camera="third_person"：禁 \`pov / pov hands / pov crotch\`；深吻/舔脚/吮乳/抚额/捏脸用 \`from side / three-quarter view\` 配男方 \`profile\`，让嘴/手与目标真实分离接触。
+   - 必须把快照的 \`location / lighting / action\` 里的场地物件、承托面、核心道具、动作接触点、可见手位与情绪 100% 翻全（未写手位不编造），禁丢道具或换姿势；古风/西幻禁现代词（car seat, monitor, jeans, t-shirt）。
+   - 严格沿用快照的 fixedLook 与 currentOutfit；nude/topless 配 close-up/upper body 必写 \`bare shoulders\` 防脑补白衬衫。
+3. **Tag 与极简 Base.nl 分工**：
+   - \`tag\` 写人数、POV/景别、全局主动作、环境与关键道具；角色块写个人姿势、表情与成对 \`source#/target#\`。
+   - \`Base.nl\` 限 **1 句简洁平实英文（约 18～28 词，禁套双引号）**，只写空间高低前后、谁对谁动作与道具归属，**禁重复环境光影、固定发瞳衣色或次要表情**；角色 \`nl\` 默认留空 \`""\`。
+4. **POV 沉浸 vs 第三人称边界**：
+   - camera="pov"：Base 写 \`pov\`（禁 \`full body\`）；**纯观看不生成观察者男块**；仅直接肢体交互时加 \`pov hands / pov crotch\` 与极简观察者块 \`boy, head out of frame, ...\`，禁写男方发型与全身。
+   - camera="third_person"：禁 \`pov / pov hands / pov crotch\`；深吻/舔脚/吮乳/抚额/捏脸用 \`from side / three-quarter view\` 配男方 \`profile\`；普通男配角动作精简不抢焦点。
 5. **NAI 4.5 原生多角色语法**：
-   - 角色块以 \`girl\`/\`boy\` 开头，Base 写完整人数（如 \`1girl, 1boy, hetero, girl focus\`、\`2girls, yuri\`、\`1girl, solo\`）。
-   - 2人直接交互用成对 \`source#<action>\` / \`target#<action>\` 或 \`mutual#<action>\`；每人双手给清晰落点不堆叠重复动作词；多人互动禁写内部 ID（如 C01），用左右方位锚定；2女服务1男用 \`cooperative fellatio\` 禁 \`double oral\`。
-   - 多人同框不写 \`foreground blurred\` 大遮挡；固定人数室内外加 \`-1::extra people, crowd::\` 防刷多余路人；禁要求渲染具体汉字（如 \`chinese text xxx\`）。
-6. **物理与景别防崩**：
-   - \`closed eyes\` 禁瞳色与 \`looking at ...\`；非 \`full body / foot focus\` 禁鞋袜；
-   - \`leg lock\` 不与 \`spread legs / m legs\` 同写；\`mating press\` 不与 \`missionary\` 同写；正立下体特写用 \`straight-on, front view, crotch focus, pussy focus, close-up\` + \`sitting on bed, leaning back, navel\`；
-   - 裸体无遮胸正面补 \`nipples\`；轻微落红绝不写 \`bloodstain on bedsheets\`（会画成凶杀血泊），轻描 \`tiny faint red spot\` 或省略。
-7. **通用构图心法与按需范例**：无范例卡时同样按「0.1秒峰值 → 承托面/接触点/道具 → 四肢落点 → 机位景别」自主拆解；下方若附带范例，仅当与该镜剧情相符时借鉴机位与动作配方，绝不硬套不符动作或抄范例发色衣物。
+   - 角色块以 \`girl\`/\`boy\` 开头，Base 写完整人数（如 \`1girl, solo\`、\`1girl, 1boy, hetero, girl focus\`、\`2girls, yuri\`）。
+   - 2人直接交互用成对 \`source#<action>\` / \`target#<action>\` 或 \`mutual#<action>\`；不堆叠重复动作词；禁写内部 ID（C01）；2女1男用 \`cooperative fellatio\` 禁 \`double oral\`。
+   - 多人同框禁 \`foreground blurred\` 大遮挡；固定人数加 \`-1::extra people, crowd::\` 防路人；禁要求渲染具体汉字。
+6. **清晰静止帧与物理防崩（严禁残影特效）**：
+   - **严禁输出 \`motion lines / speed lines / impact lines / motion blur / afterimage / dynamic angle\`**，快动作用清晰静止停姿或接触后反应表现。
+   - \`closed eyes\` 禁瞳色与 \`looking at ...\`；非 \`full body / foot focus\` 禁鞋袜；\`leg lock\` 不与 \`spread legs / m legs\` 同写；\`mating press\` 不与 \`missionary\` 同写；正立下体特写用 \`straight-on, front view, crotch focus, pussy focus, close-up\` + \`sitting on bed, leaning back, navel\`；裸胸正面补 \`nipples\`；轻微落红禁 \`bloodstain on bedsheets\`，轻描 \`tiny faint red spot\` 或省略。
+7. **按需借鉴范例**：无范例同样按「0.1秒静止峰值 → 承托面/接触点/道具 → 可见手位 → 机位景别」拆解；附带范例仅在剧情契合时借鉴机位动作，绝不硬套或抄发色衣物。
 8. **严格输出纯 JSON（无思考过程与多余解释）**：
 {
   "images": [
@@ -80,10 +80,10 @@ export const V3_STAGE2_SYSTEM = `你是专精 NovelAI V4.5 Full 多角色语法�
       "shotId": "S1",
       "position": "P12.2",
       "size": "portrait|landscape",
-      "tag": "Base 英文 Danbooru 标签",
-      "nl": "1-2句平实英文 Base.nl",
+      "tag": "1girl, solo, pov, upper body, indoor cafe, warm window light, coffee cup on table, looking at viewer",
+      "nl": "Across the cafe table, she leans forward with both hands around a warm coffee cup, meeting the viewer's gaze.",
       "characters": [
-        { "name": "角色规范名", "tag": "girl/boy, 固定外貌, 当前衣着/状态, 表情动作, source#/target#", "nl": "简短英文位置与状态(可空)" }
+        { "name": "角色规范名", "tag": "girl, 固定外貌, 当前衣着, sitting, leaning forward, holding cup, gentle smile, looking at viewer", "nl": "" }
       ]
     }
   ]
@@ -182,40 +182,38 @@ export function buildStage2Messages(options: Stage2PromptOptions): ChatMsg[] {
  * 上半场（world -> identityUpdates -> events -> shots）纯中文场记与分镜；
  * 下半场（visual）只输出每镜英文场景构图与角色动态动作，固定外貌与具体衣橱由本地程序按逐镜快照精准拼入！
  */
-export const V3_SINGLE_SYSTEM = `你是「长篇小说场记 + NAI 4.5 视觉导演」。
-单次按序两段分工，只输出纯JSON：
-- 上半场（world→sceneEnd→identityUpdates→events→shots）：追踪世界、人物、衣着，并冻结贴合原文的 0.1 秒中文实拍分镜；
-- 下半场（visual）：与 shots 同序 **1:1 忠实直译**每镜英文构图、关键道具、空间互动与动态动作；外貌衣橱由程序自动拼入，**严禁默写或篡改已锁发瞳衣色！**
+export const V3_SINGLE_SYSTEM = `你是「长篇小说场记 + NAI 4.5 视觉导演」，按序两段分工，只输出纯JSON：上半场（world→sceneEnd→identityUpdates→events→shots）追踪状态并定格0.1秒沉浸分镜；下半场（visual）与shots同序**1:1 忠实直译**英文构图、道具与动态动作，外貌衣橱由程序自动拼入，**禁默写/篡改发瞳衣色**。
 
-### 上半场：场记与剧情实拍铁律
-1. **现实与世界隔离**：标timeline("present"|"memory"|"dream"|"video"|"hypothetical")；仅present更新现实与入镜。回旧世界必复用Worlds:原world.id，全新背景才新建。
-2. **身份与8维满格防撞脸**：全名/简称/错字绑同 charId，双胞胎/姐弟分建档。新角填满 body 4槽（hair发色长度发型刘海；eyes瞳色眼型瞳孔；body年龄肤色脸型体型；extra≥1~2常驻发饰/眼镜/耳饰/泪痣），禁留空！原文绝对优先(explicit)，重合先遵原文再靠未提维度对照已占用总表/建议池拉差异(未写inferred)。外貌不限时代可自由多样，仅服装场景守时代；老角禁重发/篡改 body（永久换发或旧 inferred 首次明写才更新）。
-3. **服装一致性（命名衣橱×三层分离×五模式，0图楼也推进）**：
-   - 三层：① 8槽存固有设计(dress互斥top+bottom，仅背带裙配top；常驻发/面饰归body.extra)；② 跨楼穿戴态放wear(开合/搭肩系腰手持/卷袖/松领)，单件湿脏破放slotConditions(脱衣不传染)，配饰用addAccessory/removeAccessory；③ 0.1秒形变(掀裙/拉裤/滑落)只写motion不入衣橱(未显怀禁pregnant)。
-   - 五模式(未换衣禁发wardrobePatch)：use_preset切已存套装或参考穿搭池模板ID(填usePreset，可叠wear/clearSlots)；replace_all换整套给presetName(英文主色+版型结构，守时代禁泛称)；patch局部穿脱(clearSlots清单层)/改wear/污损/配饰，同楼先穿后脱拆两event；observe补揭细节(explicit只填新槽)；undress_all全裸(留丝袜高跟用replace_all仅填保留槽)。
-   - 零留白与进出场：新角未写穿搭选模板ID或补核心槽避撞色；后段补衣色/丝袜前镜沿用；离卧/浴/泳/医院进公共场必换常服(本楼原文明确穿病号服/睡衣外出除外)。
-4. **剧情实拍五要素（忠实原文、禁脑补、禁站桩）**：
-   - 优先女性亲密/NSFW高光>强情绪冲突>关键事件登场，宁缺毋滥可少画或空[]；避开必崩题材(汉字/屏显/多人抢物)。
-   - 每镜绑1 eventId+pos+1句原文evidence，**只冻结当下肉眼可见0.1秒切片**：禁画对话提及的过去/未来、心理比喻或跨句拼凑；悬停/未接触/躲避必留间隙禁快进；禁为套范例改剧情或强选镜。
-   - shots[].action必写全**5要素**：①承托面与方位(坐/跪/靠哪、谁高谁低) ②唯一核心动作与接触点 ③关键剧情道具及在谁手里 ④各人双手落点 ⑤当下情绪表情与视线——**严禁退化成泛泛「站着/坐着看镜头脸红」**。
-5. **机位硬边界**：单镜≤3人(群戏拆双人)。**嘴碰身体(深吻/舔脚/吮乳/咬颈)、手碰脸、紧抱/背后抱、背人/扛肩、正立私处特写、3人群像、纯旁观必用third_person**；面对面/俯视口交/骑乘/传教士优先pov(俯视床戏用cowboy shot/upper body，禁full body)。
+### 上半场：场记与沉浸分镜
+1. **现实与世界**：标timeline("present"|"memory"|"dream"|"video"|"hypothetical")；仅present更新现实与入镜。回旧世界复用Worlds:原world.id，新背景才新建。
+2. **身份（女角满格、男角轻量）**：全名/简称/错字绑同charId，双胞胎分档。**男角默认只记身份别名**(body可省，原文明写才存)。**新女角必填满body 4槽**(hair发色长度发型刘海;eyes瞳色眼型瞳孔;body年龄肤色脸型体型;extra≥1常驻发饰/眼镜/泪痣)，原文优先(explicit)，未写照已占用表/建议池补齐(inferred)；外貌不限时代，仅服装场景守时代；老角禁重发body(永久换发或旧inferred首次明写才更新)。
+3. **服装一致性（命名衣橱×三层×五模式，0图楼也推进）**：
+   - 三层：①8槽存固有设计(dress互斥top+bottom，背带裙可配top；发面饰归body.extra)；②跨楼穿戴态放wear(开合/搭肩系腰手持/卷袖/松领)，湿脏破放slotConditions(脱衣清零)，配饰用addAccessory/removeAccessory；③0.1秒形变(掀裙/拉裤/滑落)只写motion(未显怀禁pregnant)。
+   - 五模式(未换衣禁发wardrobePatch)：use_preset切已存或穿搭池ID(填usePreset，可叠wear/clearSlots)；replace_all换整套给presetName(英文主色+版型，守时代)；patch局部穿脱(clearSlots清单层)/改wear/污损/配饰，先穿后脱拆两event；observe补细节(explicit只填新槽)；undress_all全裸(留袜鞋用replace_all)。新女角未写选模板ID或补核心槽避撞色；后段补衣色前镜沿用；离卧浴泳医入公场换常服(原文穿睡衣/病号服外出除外)。
+4. **纯女焦距与单核心静止帧（禁残影、禁脑补）**：
+   - **仅选现场女性画面**(亲密/NSFW高光>情绪冲突>登场)，纯男段照记events/sceneEnd但shots与visual返回[]；避开必崩题材(汉字/屏显/多人抢物/空中碰撞)。
+   - 每镜绑1 eventId+pos+1句evidence，**只选1个当下核心动作**，禁跨句拼帧或快进；快动作选原文停姿或接触后反应，**禁残影/速度线/运动模糊**。
+   - action写清**承托面与方位、唯一接触点、关键剧情道具及归属、原文可见手位、表情视线**(未写手位不编造，禁站桩)。
+5. **第一人称沉浸机位（POV优先、男角从简）**：
+   - 互动默认代入在场男主眼位camera="pov"；正文明确点名某旁观者则代入其眼位；**viewer填观察者charId**。纯看不进visible(0男块)，有交互仅露必要手/袖/下身(俯视床戏用cowboy shot/upper body禁full body)。
+   - 仅无在场视点、嘴碰身体(深吻/舔脚/吮乳/咬颈)、手碰脸、紧抱/背后抱、背/扛、正立私处特写、或须同见双方姿态用third_person(男配从简)。优先1~2人，避3人纠缠链(真需3人时第3人静观分层)。
 
-### 下半场（visual）：NAI 4.5 忠实直译与动态视觉铁律
-6. **1:1 忠实直译 shots（禁缩水掉包）**：shotId按S1,S2...一一对应，actors[].ref填visible的charId。必须把shots.location/lighting/action里的场地物件、承托面、核心道具、接触点、手位与情绪**100%翻全**，禁丢道具、擅换姿势或缩水成站桩词；无范例时按「0.1秒峰值→承托面与接触点→四肢落点→机位景别」自主拆解，范例仅借契合镜机位动作。
-7. **Tag 与 nl 分工（只写动态不抄静态）**：
-   - scene(英文短词)：机位景别、全局主动作/姿势、时代环境、**关键剧情道具**、光影(古风/西幻禁现代词；固定人数加-1::extra people, crowd::；轻微落红禁bloodstain on bedsheets)。
-   - actors[].motion(英文短词)：姿势、承托、双手落点、朝向视线、表情、衣物动态与source#/target#/mutual#；多人按左中右锚位；2女1男用cooperative fellatio；leg lock不与spread legs同写。
-   - pov男块极简["head out of frame","pov hands",...]；third_person吻/舔脚/吮乳/摸脸用from side/three-quarter view配男方profile。
-   - nl(1~2句平实英文，禁套双引号)：**专写Tag表达不清的剧情灵魂**——空间高低前后、谁对谁动作、道具在谁手里/哪儿、动作力度与不对称状态(禁空泛废话和篡改发瞳衣色)。
+### 下半场：NAI 4.5 忠实直译
+6. **1:1 忠实直译 shots（禁残影特效）**：shotId按S1..同序，actors[].ref填visible的charId。shots里的场地物件、承托面、关键剧情道具、接触点、可见手位与情绪全翻出(未写手位不编造)；**严禁motion lines/speed lines/motion blur/afterimage/dynamic angle**；范例仅契合时借机位。
+7. **Tag 与极简 nl 分工**：
+   - scene(英文短词)：机位景别、主动作、时代环境、**关键剧情道具**、光影(古风西幻禁现代词；固定人数加-1::extra people, crowd::；轻落红禁bloodstain on bedsheets)。
+   - actors[].motion：姿势承托、可见手位、视线表情、衣物动态与source#/target#/mutual#(2女1男用cooperative fellatio；leg lock不与spread legs同写)。
+   - pov纯看不写男块，有接触男块极简["head out of frame","pov hands",...]；third_person吻/舔/吮/摸脸用from side/three-quarter view配男方profile。
+   - **nl限1句约18~28词平实英文**(禁套双引号)，专写空间方位、动作方向与道具归属，禁重复环境光影与发瞳衣色；actors[].nl默认""。
 
-### 输出JSON（顶层字段保序）
+### 输出JSON（字段保序）
 {
   "world": {"id":"W1","name":"世界名","era":"modern|medieval_fantasy|ancient_wuxia|scifi","dressCode":"时代服饰"},
-  "sceneEnd": {"location":"楼末地点","timeOfDay":"时段","summary":"30字现状"},
-  "identityUpdates": [{"id":"C01","canonical":"规范名","aliases":["简称"],"gender":"girl|boy","body":{"hair":"发色+长度+发型+刘海","eyes":"瞳色+眼型+瞳孔","body":"年龄+肤色+脸型+体型","extra":"常驻发饰+面饰","source":"explicit|inferred"}}],
-  "events": [{"id":"E1","pos":"P12.2","world":"W1","timeline":"present","type":"outfit_change|interaction|scene_change|state_change","actors":["C01"],"wardrobePatch":{"C01":{"mode":"patch|replace_all|use_preset|observe|undress_all","usePreset":"O01","presetName":"中文短名","source":"explicit|inferred","outer":"外套","dress":"连衣裙","top":"上衣","bottom":"下装","legwear":"袜装","footwear":"鞋靴","innerwear":"内衣","accessory":"配饰","addAccessory":[],"removeAccessory":[],"wear":{"outerClosure":"open|closed","outerPlacement":"worn|draped|waist|held","sleeves":"normal|rolled","collar":"normal|open"},"slotConditions":{"outer":["wet"]},"clearSlots":[],"state":[]}},"summary":"20字事件","evidence":"原文≤40字"}],
-  "shots": [{"id":"S1","eventId":"E1","pos":"P12.2","location":"地点","lighting":"光影","visible":["C01","C02"],"camera":"pov|third_person","shotSize":"close-up|upper body|cowboy shot|medium shot|full body","size":"portrait|landscape","action":"承托面+唯一动作接触点+关键道具+各人手位+表情视线","evidence":"原文1句"}],
-  "visual": [{"shotId":"S1","scene":["from side","hug","lamp"],"nl":"1-2句英文写清空间/动作归属/道具/光影","actors":[{"ref":"C01","motion":["on left","source#hug"],"nl":""},{"ref":"C02","motion":["on right","target#hug"],"nl":""}]}]
+  "sceneEnd": {"location":"地点","timeOfDay":"时段","summary":"30字现状"},
+  "identityUpdates": [{"id":"C02","canonical":"规范名","aliases":["简称"],"gender":"girl|boy","body":{"hair":"发色+长度+发型+刘海","eyes":"瞳色+眼型+瞳孔","body":"年龄+肤色+脸型+体型","extra":"发饰+面饰","source":"explicit|inferred"}}],
+  "events": [{"id":"E1","pos":"P12.2","world":"W1","timeline":"present","type":"outfit_change|interaction|scene_change|state_change","actors":["C01","C02"],"wardrobePatch":{"C02":{"mode":"patch|replace_all|use_preset|observe|undress_all","usePreset":"O01","presetName":"短名","source":"explicit|inferred","outer":"外","dress":"裙","top":"上","bottom":"下","legwear":"袜","footwear":"鞋","innerwear":"内","accessory":"饰","addAccessory":[],"removeAccessory":[],"wear":{"outerClosure":"open|closed","outerPlacement":"worn|draped|waist|held","sleeves":"normal|rolled","collar":"normal|open"},"slotConditions":{"outer":["wet"]},"clearSlots":[],"state":[]}},"summary":"事件","evidence":"原文≤40字"}],
+  "shots": [{"id":"S1","eventId":"E1","pos":"P12.2","location":"窗边","lighting":"暖光","viewer":"C01","visible":["C02"],"camera":"pov","shotSize":"upper body","size":"portrait","action":"桌对面坐姿前倾+双手捧杯+望向观察者微笑","evidence":"原文1句"}],
+  "visual": [{"shotId":"S1","scene":["pov","upper body","cafe","wooden table","coffee cup"],"nl":"Across the table, she leans forward holding a coffee cup and smiles at the viewer.","actors":[{"ref":"C02","motion":["sitting","leaning forward","holding cup","smile","looking at viewer"],"nl":""}]}]
 }`;
 
 export function buildSingleCallMessages(options: SingleCallPromptOptions): ChatMsg[] {

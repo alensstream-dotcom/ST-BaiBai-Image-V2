@@ -258,10 +258,12 @@ function occupancy<T>(values: readonly (T | undefined)[]) {
 }
 
 // 明写的长度优先于发型模板的典型长度，避免把 long bangs 当成长发。
-function hairLength(text: string, style?: HairStyleTrait): HairStyleTrait['length'] | undefined {
+export function hairLength(raw: string, style?: HairStyleTrait): HairStyleTrait['length'] | undefined {
+  const text = tokenKey(raw);
   if (/\b(?:(?:waist|hip|floor|back|thigh)[- ]length|long(?! (?:bangs|sidelocks|fringe)\b))\b/.test(text)) return 'long';
   if (/\b(?:medium|(?:shoulder|collarbone)[- ]length)\b/.test(text)) return 'medium';
-  if (/\b(?:short(?! (?:bangs|fringe)\b)|chin[- ]length)\b/.test(text)) return 'short';
+  if (/\b(?:short(?! (?:bangs|fringe)\b)|(?:chin|ear)[- ]length|pixie cut|bob cut)\b/.test(text)) return 'short';
+  if (/\b(?:hime[- ]cut|twin drills)\b/.test(text)) return 'long';
   return style?.length;
 }
 
@@ -407,7 +409,7 @@ function classifyFragment(slot: 'hair' | 'eyes' | 'body' | 'extra', raw: string)
   const dims: string[] = [];
   if (slot === 'hair') {
     if (HAIR_COLOR_RE.test(key)) dims.push('color');
-    if (HAIR_LENGTH_RE.test(key)) dims.push('length');
+    if (HAIR_LENGTH_RE.test(key) || hairLength(key)) dims.push('length');
     if (HAIR_BANGS_RE.test(key)) dims.push('bangs');
     if (HAIR_STYLE_RE.test(key)) dims.push('style');
   } else if (slot === 'eyes') {

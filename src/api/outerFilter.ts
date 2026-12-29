@@ -266,8 +266,11 @@ export function isSuspectedSilentZeroRefusal(params: {
   maxShots: number;
   eventsCount: number;
   shotsCount: number;
+  /** 仅在确定本楼全男且允许零图时传 false。未知身份仍走常规保护。 */
+  hasFemaleCandidate?: boolean;
 }): boolean {
-  return params.maxShots > 0
+  return params.hasFemaleCandidate !== false
+    && params.maxShots > 0
     && params.shotsCount === 0
     && params.storyLength >= 1200
     && params.eventsCount > 0;

@@ -11,7 +11,9 @@ import { scanDirectorExemplars } from '@/autoTag/directorExemplarLibrary';
 import { lintAndFixFrame, type CharChange, type ImageInsertion, type ImagePlan } from '@/autoTag/protocol';
 import { normalizeOrientation, type Orientation } from '@/backends/size';
 import { FORBIDDEN_SUBTAG } from '@/st/imageTagRegex';
-import { cleanVisualNl, composeFrameFromSnapshot } from './composer';
+import { cleanVisualNl, composeFrameFromSnapshot, projectTranslatedCast } from './composer';
+import { scrubVisualNl, scrubVisualTags } from '@/autoTag/visualEffects';
+import { allowMaleOnly, evaluateShotPolicy } from './shotPolicy';
 import { buildSingleCallMessages, buildStage1Messages, buildStage2Messages } from './prompts';
 import { buildV3SegmentedStory, normalizeV3Anchor, resolveAnchor } from './segmenter';
 import { buildStage2Payload, CONDITION_SLOTS, groupShots, SLOTS, splitVisualTags, type V3StoryStore } from './storyStore';
@@ -199,7 +201,7 @@ function parseStage1Object(data: Row): Stage1Output {
     bodyPatch: patches(row.bodyPatch, body), wardrobePatch: patches(row.wardrobePatch, wardrobe),
   }));
   const shots = rows(shotsRaw, 'shots').map((row): Stage1ShotInput => ({
-    ...strings(row, 'pos', 'location', 'lighting', 'shotSize', 'action', 'evidence'),
+    ...strings(row, 'pos', 'location', 'lighting', 'shotSize', 'action', 'evidence', 'viewer'),
     id: text(row.id), eventId: text(row.eventId), visible: list(row.visible),
     camera: row.camera === 'pov' ? 'pov' : 'third_person', size: normalizeOrientation(row.size),
   }));
@@ -381,17 +383,23 @@ function prepareFloor(params: V3FloorPipelineParams) {
 }
 
 function applyPlan(
-  { storeBefore, floor, protagonistName, taskMode = 'whole', maxShots }: V3FloorPipelineParams,
+  { storeBefore, floor, protagonistName, taskMode = 'whole', userNote, maxShots }: V3FloorPipelineParams,
   stage1: Stage1Output, segmented: V3SegmentedStory,
 ) {
   const nextStore = storeBefore.clone();
   const delta = nextStore.applyStage1Delta(floor, stage1, { protagonistName });
   const { worldId } = delta;
-  const shots = delta.shotSnapshots.filter(s => s.timeline === 'present' || taskMode !== 'whole')
-    .slice(0, Math.max(0, maxShots));
+  const skippedMaleOnly: string[] = [];
+  const shots = delta.shotSnapshots.filter(shot => {
+    if (shot.timeline !== 'present' && taskMode === 'whole') return false;
+    const policy = evaluateShotPolicy(shot, { taskMode, userNote });
+    if (policy.skip) skippedMaleOnly.push(shot.shotId);
+    return !policy.skip;
+  }).slice(0, Math.max(0, maxShots));
   const stats = {
     stage1Calls: 1, stage2Calls: 0, missingRetries: 0, planned: shots.length,
     missingShotIds: [] as string[], exemplarIds: [] as string[],
+    ...(skippedMaleOnly.length ? { skippedMaleOnly } : {}),
   };
 
   // 旧角色库只接收本楼获准写入的固定外貌，不回放梦境，也不把衣橱写成永久特征。
@@ -415,25 +423,34 @@ function applyPlan(
   return { result, shots, resolveRef: delta.resolveRef };
 }
 
-function withSilentZeroGuard<T extends Stage1Output>(
+function validatedPlan<T extends Stage1Output>(
   parse: (raw: string) => T,
   storyLength: number,
-  maxShots: number,
-): (raw: string) => T {
+  params: V3FloorPipelineParams,
+  segmented: V3SegmentedStory,
+) {
   let rejectedOnce = false;
   return (raw: string) => {
     const parsed = parse(raw);
-    const presentEventsCount = (parsed.events ?? []).filter(e => (e.timeline ?? 'present') === 'present').length;
+    // 每次校验从原存档克隆，补投不会提交前一次的事件。用同一次 ID 归并结果确认性别。
+    const applied = applyPlan(params, parsed, segmented);
+    const present = (parsed.events ?? []).filter(e => (e.timeline ?? 'present') === 'present');
+    const allMale = !parsed.shots?.length && !allowMaleOnly(params) && present.every(event => {
+      const refs = [...(event.actors ?? []), ...Object.keys(event.bodyPatch ?? {}), ...Object.keys(event.wardrobePatch ?? {})];
+      return refs.length > 0 && refs.every(ref =>
+        applied.result.nextStore.identities.get(applied.resolveRef(ref))?.gender === 'boy');
+    });
     if (!rejectedOnce && isSuspectedSilentZeroRefusal({
       storyLength,
-      maxShots,
-      eventsCount: presentEventsCount,
+      maxShots: params.maxShots,
+      eventsCount: present.length,
       shotsCount: (parsed.shots ?? []).length,
+      hasFemaleCandidate: !allMale,
     })) {
       rejectedOnce = true;
       throw createContentFilterError('模型静默跳过分镜（疑似软拒答）', raw, 'SILENT_ZERO');
     }
-    return parsed;
+    return { output: parsed, ...applied };
   };
 }
 
@@ -455,9 +472,8 @@ export async function runV3SingleCallPipeline(params: V3FloorPipelineParams) {
     nlOn,
     lockedSize,
   });
-  const parse = withSilentZeroGuard(parseSingleCallOutput, targetStoryText.length, params.maxShots);
-  const output = await requestOnce(params, messages, 'V3单次分工', parse);
-  const { result, shots, resolveRef } = applyPlan(params, output, segmented);
+  const parse = validatedPlan(parseSingleCallOutput, targetStoryText.length, params, segmented);
+  const { output, result, shots, resolveRef } = await requestOnce(params, messages, 'V3单次分工', parse);
   result.stats.exemplarIds = exemplars.matchedIds;
   const visualByShotId = new Map<string, SingleVisualShot>();
   for (const visual of output.visual ?? []) {
@@ -483,9 +499,8 @@ export async function runV3FloorPipeline(params: V3FloorPipelineParams) {
   } = params;
   const { segmented, prompt } = prepareFloor(params);
   const floorStoryLength = segments.map(s => s.text).join('\n').length;
-  const parseStage1 = withSilentZeroGuard(parseStage1Output, floorStoryLength, params.maxShots);
-  const stage1 = await requestOnce(params, buildStage1Messages(prompt), '场记分镜', parseStage1);
-  const { result, shots } = applyPlan(params, stage1, segmented);
+  const parseStage1 = validatedPlan(parseStage1Output, floorStoryLength, params, segmented);
+  const { result, shots, resolveRef } = await requestOnce(params, buildStage1Messages(prompt), '场记分镜', parseStage1);
   const { stats, plan } = result;
   if (!shots.length) return result;
 
@@ -535,12 +550,21 @@ export async function runV3FloorPipeline(params: V3FloorPipelineParams) {
       stats.missingShotIds.push(shot.shotId);
       continue;
     }
-    const chars = (image.characters ?? []).map(c => ({
-      ...c, tag: splitVisualTags(c.tag).join(', '), nl: nlOn ? cleanVisualNl(c.nl) : '',
-    }));
+    const removedEffects: string[] = [];
+    const viewerId = shot.camera === 'pov' ? shot.viewerId : undefined;
+    const positive = (value: string, scene = false) => splitVisualTags(scrubVisualTags(value, removedEffects, scene)).join(', ');
+    const nl = (value = '') => nlOn ? cleanVisualNl(scrubVisualNl(value, removedEffects)) : '';
+    const chars = (image.characters ?? []).map(c => ({ ...c, tag: positive(c.tag), nl: nl(c.nl) }));
+    const projected = projectTranslatedCast(shot, positive(image.tag, true), chars, resolveRef);
     const size = lockedSize ?? image.size ?? shot.size;
-    const fixed = lintAndFixFrame(splitVisualTags(image.tag).join(', '), nlOn ? cleanVisualNl(image.nl) : '', chars, size);
+    const fixed = lintAndFixFrame(projected.base, nl(image.nl), projected.characters, size, { viewerId, removedEffects });
     const { paragraphId, sourceLine } = resolveAnchor(shot.pos || image.position, segmented);
+    if (removedEffects.length || viewerId) result.wardrobeDiagnostics.push({
+      shotId: shot.shotId, sourceLine, framing: shot.shotSize, backView: /\bfrom behind\b/i.test(fixed.tag),
+      removedSceneConflicts: [], removedBaseNlConflicts: [], actors: [],
+      ...(viewerId && { viewerId }), ...(removedEffects.length && { removedEffects }),
+      ...(fixed.nl && { baseNlWords: fixed.nl.split(/\s+/).length }),
+    });
     const insertion: ImageInsertion = {
       ...fixed, size: lockedSize ?? fixed.size, position: paragraphId, sourceLine,
       negative: splitVisualTags(image.negative ?? '').join(', '),

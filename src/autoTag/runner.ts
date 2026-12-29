@@ -644,7 +644,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         : await runV3FloorPipeline({ ...params, allowMissingRetry: false });
       if (!current()) return;
       const { plan, stats, nextStore, worldId, wardrobeDiagnostics } = result;
-      diagnostic('runForFloor:v3', { floor, callMode, ...stats, wardrobeDiagnostics });
+      diagnostic('runForFloor:v3', { floor, callMode, taskMode: params.taskMode, ...stats, wardrobeDiagnostics });
       if (stats.missingShotIds.length) {
         toastr.warning(`本楼缺少 ${stats.missingShotIds.length} 帧，已保留 ${plan.images.length} 帧，未追加请求`, '柏宝绘');
       }

@@ -1487,3 +1487,34 @@ describe('v3.4.3 逐镜动作与衣橱隔离', () => {
     expect(store.bodies.get('C01@W1')).toEqual(body);
   });
 });
+
+describe('v3.5.0 回归', () => {
+  it('[v3.5.0-R01] 画外观察者看两人互动，保留第一人称和两位完整角色', () => {
+    const { frame } = composeOne(new V3StoryStore(), 1, {
+      identityUpdates: [
+        { id: 'C01', canonical: '沈宁', gender: 'girl' },
+        { id: 'C02', canonical: '陈川', gender: 'boy' },
+        { id: 'C03', canonical: '苏青', gender: 'girl', aliases: ['我'] },
+      ],
+      events: [{ id: 'e', actors: ['C01', 'C02', 'C03'] }],
+      shots: [{ id: 's', eventId: 'e', camera: 'pov', viewer: '我', visible: ['C01', 'C02'] }],
+    }, { scene: ['dynamic angle'], actors: [
+      { ref: 'C01', motion: ['source#holding hands'] }, { ref: 'C02', motion: ['target#holding hands', 'profile'] },
+    ] });
+    expect(frame.tag).toContain('pov');
+    expect(frame.tag).not.toContain('dynamic angle');
+    expect(frame.characters[1].tag).toBe('boy, target#holding hands, profile');
+  });
+  it('[v3.5.0-R02] 风吹和发饰不能解开发髻，湿发不延长及肩卷发', () => {
+    const hair = 'black hair, medium wavy hair, high bun';
+    const { frame } = composeOne(new V3StoryStore(), 1, {
+      identityUpdates: [{ id: 'C01', canonical: '苏青', gender: 'girl', body: { hair, extra: 'gold hairpin' } }],
+      events: [{ id: 'e' }], shots: [{ id: 's', eventId: 'e', visible: ['C01'] }],
+    }, { scene: ['rain'], actors: [{ ref: 'C01', motion: [
+      'flowing hair', 'hairpin', 'messy hair', 'wet hair plastered to face and shoulders', 'motion blur',
+    ] }] });
+    expect(frame.characters[0].tag).toContain(hair + ', gold hairpin');
+    expect(frame.characters[0].tag).toContain('slightly tousled strands, damp strands against cheeks');
+    expect(frame.characters[0].tag).not.toMatch(/motion blur|messy hair|shoulders/);
+  });
+});

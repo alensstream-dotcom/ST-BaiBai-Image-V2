@@ -212,16 +212,15 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   // ===================== 三、双人冲突与物理压制（6 套） =====================
   {
     id: 'D13_2p_slap_collar',
-    title: '动态扇巴掌 / 单手揪衣领争执',
+    title: '冲突扇巴掌后定格 / 单手揪衣领争执（清晰 0.1 秒定格，禁残影模糊）',
     priority: 9,
     anyMatchers: [/(?:一巴掌|耳光|扇了|甩了.{0,4}巴掌|打脸|掌掴)/, /(?:揪住|拽住|扯住).{0,5}(?:衣领|领口|领子)/],
-    size: 'landscape',
-    directorNote: '横屏 dynamic angle / from side + motion lines 拉开动作弧度；扇巴掌写清 slapping another\'s face + head turned away, cheek slap mark；揪衣领（非壁咚）严禁混写 against wall 防头顶长壁咚拳头！',
-    baseTag: '1girl, 1boy, slapping, upper body, dynamic angle, motion lines, indoors, luxury hallway, warm chandelier lighting, night',
-    baseNl: 'In a warm chandelier-lit hallway, the furious girl on the left swings her arm across the boy\'s cheek on the right, snapping his head aside with sharp motion lines.',
+    size: 'portrait',
+    directorNote: '严禁画挥手残影、motion lines、motion blur 或 dynamic angle！扇巴掌一律画刚落下后的清晰 0.1 秒定格（泛红脸颊、偏头、凌乱几缕发丝、震惊眼神）；男主面对面时首选第一人称 pov 聚焦女主正面/侧脸神情，揪衣领（非壁咚）禁混写 against wall。',
+    baseTag: '1girl, solo, pov, upper body, from slightly side, cheek slap mark, head turned aside, tense atmosphere, indoors, luxury hallway, warm chandelier lighting, night',
+    baseNl: 'From a close first-person view in the warm chandelier-lit hallway, her face is turned sharply aside with a faint red mark on her cheek and wide shocked eyes.',
     chars: [
-      '施动方: girl, <固定外貌与可见衣物>, angry, shouting, slapping another\'s face, outstretched arm, motion blur',
-      '受击方: boy, <简洁外观>, head turned away, cheek slap mark, staggered, shocked, flying sweatdrops',
+      '女主: girl, <固定外貌与可见衣物>, head turned aside, cheek slap mark, hand raised near cheek, wide shocked eyes, tense posture',
     ],
   },
   {
@@ -568,17 +567,15 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   },
   {
     id: 'D35_space_doorway_peek',
-    title: '门口/墙角半掩门偷窥旁观（前景门框景深、严禁 POV）',
+    title: '门口/墙角半掩门旁观（首选旁观者第一人称 POV，不画偷窥者大背影）',
     priority: 9,
     anyMatchers: [/(?:门缝|半掩的门|门框后|墙角).{0,10}(?:偷看|偷听|窥视|望进去|探出半张脸)/, /站在门口.{0,8}(?:冷眼旁观|看着里面|撞见)/],
     size: 'landscape',
-    directorNote: '3 人旁观/偷窥严禁使用 pov！用 landscape, medium shot, peeking around wall, doorway, depth of field 把偷窥者锁在最左前景暗处门框边、手扶门框探头，室内互动两人在右侧暖光中拉出明确景深差！',
-    baseTag: '2girls, 1boy, peeking around wall, doorway, medium shot, depth of field, indoors, dim hallway foreground, warm room interior, night',
-    baseNl: 'From the shadowy hallway foreground on the far left, the glasses girl peeks cautiously with half her face and one hand around the edge of a wooden doorframe, secretly watching the boy and the other girl talking together inside the brightly lit room on the right.',
+    directorNote: '优先代入旁观者第一人称眼位（viewer 填旁观者 ID，旁观者不入镜）！用 doorway, cracked wooden door foreground, medium shot 透过前景门框看向室内主体，彻底消除前景大背影遮挡与三人空间混乱。',
+    baseTag: '1girl, solo, pov, doorway, cracked door foreground, medium shot, indoors, dim hallway foreground, warm room interior, night',
+    baseNl: 'Seen from a first-person view peeking past a half-open wooden doorway, the girl sits inside the warmly lit room turning her head in surprise.',
     chars: [
-      '前景偷窥者: girl, <简洁外貌与主衣物>, far left foreground, leaning cautiously out from behind vertical doorframe edge, peeking secretly right, hand gripping doorframe, startled',
-      '室内人1: boy, <简洁外观>, inside warm room on right, facing other girl, talking quietly, relaxed',
-      '室内人2: girl, <简洁外貌与主衣物>, inside warm room far right, facing boy, smiling softly',
+      '室内女主: girl, <固定外貌与可见衣物>, inside warm room, sitting near table, looking toward doorway, subtle smile',
     ],
   },
   {
@@ -743,36 +740,33 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   // ===================== 八、3P / 4P+ 群像与纯百合（3 套） =====================
   {
     id: 'D47_3p_rivalry_chain',
-    title: '三人修罗场 / 劝架拉架 / 链式交互（禁 POV + 自动横排坐标）',
+    title: '双女修罗场 / 观察者视角双女同框（首选男主 POV 消除第三人缠斗）',
     priority: 9,
     anyMatchers: [/(?:三个人|三人|两姐妹|二女|左拥右抱|一左一右|挽住.{0,4}胳膊|劝架|拉架)/],
     cooccurMatchers: [
       [/(?:走廊|门口|客厅|办公室|餐厅)/, /(?:冷笑|对峙|抱臂|瞪着|拦住|拉住)/],
     ],
     size: 'landscape',
-    directorNote: '3 人同框严禁使用 pov！用 landscape, cowboy shot / medium shot（后端自动开 use_coords）；3 人链式(A→B→C)务必在 Base.nl 与角色块用左右方位+简短外貌锚点锁死目标(如 facing right, hugging silver-haired girl on the right)，角色 nl 留空防画风崩塌！',
-    baseTag: '1boy, 2girls, headpat, hug, cowboy shot, front view, indoors, cozy living room, warm afternoon light',
-    baseNl: 'In a warm sunlit living room, the boy standing on the left reaches one hand over to pat the blonde girl\'s head in the center, while the blonde girl turns right wrapping both arms affectionately around the shy silver-haired girl on the right.',
+    directorNote: '男主在场面对两名女角时，首选第一人称 pov（男主不入镜，viewer 填男主 ID），让两名女角一左一右清晰同框、各保留单一清晰情绪与动作，杜绝三人链式缠斗导致手位串台和画风塌方！',
+    baseTag: '2girls, girl focus, pov, cowboy shot, front view, indoors, cozy living room, warm afternoon light, -1::extra people, crowd::',
+    baseNl: 'From a first-person view in a sunlit living room, the girl on the left crosses her arms with a cool glare while the girl on the right steps closer with a playful smile.',
     chars: [
-      '左: boy, <简洁外观>, standing on left, facing right, one hand patting blonde girl\'s head, other hand at side, warm smile',
-      '中: girl, <简洁外貌与主衣>, standing in center, facing right, receiving headpat, hugging silver-haired girl on the right, cheerful smile',
-      '右: girl, <简洁外貌与主衣>, standing close on right, being hugged by blonde girl, shy blush, hands in front',
+      '左女: girl, <固定外貌与主衣>, standing on left, arms crossed, cool glare, looking at viewer',
+      '右女: girl, <固定外貌与主衣>, standing on right, leaning slightly forward, playful smile, looking at viewer',
     ],
   },
   {
     id: 'D48_4p_group_clean',
-    title: '四人及以上群像（空教室/餐厅/空街防刷第 5 个路人）',
+    title: '多人聚会/热闹场合（聚焦 1～2 名核心女角，拒绝四人全身大杂烩）',
     priority: 8,
     anyMatchers: [/(?:四个人|四人|几个人|一群人|围观|聚餐|全班|一桌人|众人|大家围着)/],
     size: 'landscape',
-    directorNote: 'landscape, wide shot 用前后景深分层；固定人数教室/街道务必写明 empty classroom / empty quiet street + -1::crowd, extra people:: 防多刷第 5 个路人或背影遮挡；配角 tag 极简化只留发色+主衣+动作。',
-    baseTag: '4people, 3girls, 1boy, -1::5people, crowd, extra people::, empty classroom, school desks, wide shot, three-quarter view, indoors, sunlit afternoon windows',
-    baseNl: 'Inside an otherwise empty sunlit afternoon classroom with only four people present, two students chat at the front left desk while two others chat near the back right desks.',
+    directorNote: '严禁把 4 个完整角色硬塞进一张 wide shot（必导致画风崩塌与多脸变形）！改为从在场观察者第一人称视角聚焦当下最核心的 1～2 名女角（cowboy shot / medium shot），用场所陈设交代聚会气氛即可。',
+    baseTag: '2girls, pov, -1::crowd, extra people::, classroom, school desks, medium shot, three-quarter view, indoors, sunlit afternoon windows',
+    baseNl: 'From a first-person view inside a sunlit afternoon classroom, two girls at the nearby desk turn toward the viewer chatting cheerfully.',
     chars: [
-      '人1: girl, <核心发色与主衣>, sitting at front left desk, turning right, smiling',
-      '人2: boy, <核心发色与主衣>, leaning near front desk, hand on desk, smiling',
-      '人3: girl, <核心发色与主衣>, standing back right, holding book, looking over',
-      '人4: girl, <核心发色与主衣>, sitting far right desk, waving cheerfully',
+      '女1: girl, <固定外貌与主衣>, sitting at desk on left, turning toward viewer, cheerful smile',
+      '女2: girl, <固定外貌与主衣>, standing beside desk on right, holding notebook, gentle smile, looking at viewer',
     ],
   },
   {
@@ -818,7 +812,7 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   },
   {
     id: 'D51_cracked_door_peeking',
-    title: '门缝/走廊偷看室内床戏（前景门框纵深防 3 人广角画风塌方）',
+    title: '门缝/走廊偷看室内（首选偷窥者第一人称 POV，零前景大背影防画风塌方）',
     priority: 13,
     anyMatchers: [
       /(?:虚掩的房门|虚掩的门|门缝里|透过门缝|门缝中|推开一条缝|悄悄偷看|躲在门外)/,
@@ -827,18 +821,17 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
       [/(?:房门|门缝|门口|门框|走廊)/, /(?:偷看|窥见|望进去|看到|床|呻吟|交合|做爱)/],
     ],
     size: 'landscape',
-    directorNote: '严禁用 wide shot 同时画 3 个完整全身角色（会严重稀释画师串导致画风退化、门全敞开且人物肢体打结）！改用前景门框纵深构图（cracked wooden door foreground, peeking through doorway, depth of field, medium shot）：前景偷看者半身紧贴门缝（绝不写鞋靴），背景床上两人只写极简剪影/局部拥抱，锁死画风与前后纵深！',
-    baseTag: '2girls, 1boy, hetero, doorway, cracked door, peeking, depth of field, foreground focus, medium shot, indoors, dark hallway, dim bedroom inside, warm bedside lamp light',
-    baseNl: 'Shot from the shadowy hallway past a half-open wooden door in the left foreground, the shocked girl peeks through the narrow crack gripping the door edge while the couple on the dimly lit bed are softly visible in the background.',
+    directorNote: '严禁用 wide shot 同时画 3 个完整全身角色（必导致画风退化且门全敞开）！首选代入偷窥者第一人称 POV（viewer 填偷窥者 ID，偷窥者不入镜）：前景用 cracked wooden door foreground 框出狭窄门缝视野，聚焦门内暖光中核心女角与极简伴侣局部，画风与代入感双双拉满！',
+    baseTag: '1girl, 1boy, hetero, pov, doorway, cracked door foreground, medium shot, indoors, dark hallway, dim bedroom inside, warm bedside lamp light',
+    baseNl: 'Seen from a first-person view peeking through the narrow gap of a half-open wooden door, the flushed girl on the dimly lit bed arches back in warm lamplight.',
     chars: [
-      '偷看者(前景左): girl, <固定外貌与可见上半身衣物>, upper body, foreground, peeking around cracked door, hand gripping wooden door edge, wide-eyed, shocked, looking inside',
-      '床上女方(背景右): girl, <极简发色>, nude, background, out of focus, lying on bed, arched back, blush, closed eyes',
-      '床上男方(背景右): boy, short dark hair, nude, background, out of focus, leaning over another on bed',
+      '床上女方: girl, <固定外貌与可见衣着或裸身>, lying on bed, arched back, blush, closed eyes',
+      '床上男方: boy, short dark hair, background, profile, leaning over another on bed',
     ],
   },
   {
     id: 'D52_shield_guard_combat',
-    title: '举盾护人 / 防御魔法战斗（写死左右手分工防三手与刷出多余武器）',
+    title: '举盾护人 / 防御魔法战斗（清晰定格 + 写死左右手分工防三手）',
     priority: 11,
     anyMatchers: [
       /(?:举盾|圆盾|护盾|盾牌|圣盾|魔法盾|挡在.{0,6}面前|护在身后)/,
@@ -847,8 +840,8 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
       [/(?:护盾|盾牌|圆盾|防御)/, /(?:挡在|护住|闪光|怪物|哥布林|袭击)/],
     ],
     size: 'landscape',
-    directorNote: '举盾护人必须锁死施盾者左右手各自去向（left arm holding glowing round shield raised in front, right hand empty lowered at side），严禁漏写空手导致模型凭空多长第三只手或刷出未提及的宝剑！被护者站其后侧双手收胸前（hands clasped near chest），绝不穿过施盾者躯干！',
-    baseTag: '1girl, 1boy, dynamic angle, three-quarter view, cowboy shot, outdoors, rocky dirt road, glowing golden magic shield, bright light flash, daylight',
+    directorNote: '举盾护人严禁加 dynamic angle / motion blur！锁死施盾者左右手各自去向（left arm holding glowing round shield raised in front, right hand empty lowered at side），被护者站其后侧双手收胸前（hands clasped near chest），绝不穿过施盾者躯干！',
+    baseTag: '1girl, 1boy, three-quarter view, cowboy shot, outdoors, rocky dirt road, glowing golden magic shield, bright light flash, daylight',
     baseNl: 'On a rocky dirt road in daylight, the boy steps firmly in front on the right raising a glowing round golden shield with his left arm while keeping his right hand empty at his side, shielding the startled girl behind him on the left.',
     chars: [
       '被护者(后左): girl, <固定外貌与可见衣物>, standing behind another on left, hands clasped near chest, worried, wide-eyed, looking forward',
@@ -910,11 +903,11 @@ export interface DirectorExemplarScanResult {
 }
 
 export const DEFAULT_DIRECTOR_PREAMBLE: readonly string[] = [
-  '【本楼按需导演范例参考（仅用于学习构图、物理受力、机位、全肢体预算与自然语言组织方式）】',
-  '⚠ 铁律：(1) 选帧隔离：先严格按正文 7 档剧情优先级选定要画的瞬间，再对照下方相符范例；未选中的动作直接忽略，绝不为了用范例而强行多选帧！',
-  '(2) 事实优先：永远服从正文 0.1 秒瞬时状态（悬停/未接触时留间隙）、角色固定外貌与锁定服装指纹，绝不照抄范例里的外貌、衣物或未发生的接触！',
-  '(3) 视角与景深双向权衡（优先 POV！）：凡男主在场直接面向/接触/压制/被侍奉于女主且 POV 看得清动作全貌的戏码（如俯视按双腕+揉胸、壁咚、仰视膝枕、汽车后座捧脸、花洒湿身壁咚、项圈牵绳俯视、玄关系领带、传教士/骑乘/后入/侍奉、两女 FFM 侍奉），优先使用第一人称 pov（天然消除男主躯干后背遮挡与近侧袖子串接，最大化代入感！）；仅当 POV 会看不全（双人唇吻/深吻、背后抱/背后挟持、背人公主抱扛肩、餐桌下切面、地板碎手机全景、侧角舔阴、正立私处特写）或旁观 2 名以上其他人互动作时，才果断切第三人称外部视角！',
-  '(4) 物理与全肢体核查：逐人核查重力贴合、左右双臂双腿零失踪零多余、武器握柄与停点不穿模、地面物件真实透视平面；举一反三组合新动作。',
+  '【本楼按需导演范例参考（仅用于学习构图、第一人称视角、受力承托与精简自然语言组织方式）】',
+  '⚠ 铁律：(1) 选帧隔离：先按正文女性主体单核心动作选定要画的瞬间，再对照下方相符范例；未选中的动作直接忽略，绝不为了用范例而改剧情或强选帧！',
+  '(2) 清晰定格优先：永远服从正文 0.1 秒清晰定格状态（悬停/未接触时留间隙），严禁使用 motion lines / motion blur / speed lines / dynamic angle 残影模糊特效，绝不照抄范例的外貌、衣物或未发生的接触！',
+  '(3) 第一人称沉浸视角优先（POV-First！）：默认代入与女角色互动的男主眼位（若原文明示某人旁观互动，则代入该旁观者眼位），viewer 填观察者 ID——纯观看时观察者不入镜（0 男块，100% 女角画幅！），手部接触只露前景必要手/袖口；仅当无在场视点、第一人称看不见接触（深吻/舔脚/吮乳/背后抱/背人公主抱/正立特写）或必须同时看清双方姿态时才切 third_person，且男方极简不抢画幅！',
+  '(4) 单焦点克制：每镜只承担一个核心视觉关系，Base.nl 精简到 1 句约 18~28 词，避免三人复杂缠斗与多重物体空中相撞。',
 ];
 
 function formatRegexToken(re: RegExp): string {

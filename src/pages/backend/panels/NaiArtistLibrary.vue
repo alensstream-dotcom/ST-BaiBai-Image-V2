@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { matchArtist, planArtistRemoval } from '@/backends/naiArtistLib';
 import { analyzeQualityTags, BUILTIN_NAI_ARTISTS } from '@/backends/nai';
+import { analyzeArtistPlacement } from '@/backends/naiStyleAnalysis';
 import BbiTextarea from '@/components/BbiTextarea.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import Icon from '@/components/Icon.vue';
@@ -98,8 +99,16 @@ const editPrompt = ref('');
 const editQuality = ref('');
 const editNegative = ref('');
 const qualityWarnings = computed(() => analyzeQualityTags(editQuality.value));
+const artistPlacement = computed(() => analyzeArtistPlacement(editPrompt.value, editQuality.value));
 /** 刚点「新建」建出来的:取消 = 连条目一起撤掉,不在库里留一条空的「画师串 N」。 */
 const editIsNew = ref(false);
+
+function applyArtistSplit() {
+  const analysis = artistPlacement.value;
+  if (!editItem.value || editItem.value.builtin || !analysis.hasMisplacedArtists) return;
+  editPrompt.value = analysis.suggestedArtist;
+  editQuality.value = analysis.suggestedQuality;
+}
 
 function openEdit(item: LibItem, isNew = false) {
   editItem.value = item;
@@ -445,6 +454,21 @@ function planNames(plans: NaiPlan[]): string {
         >
           {{ warning.message }}
         </p>
+        <div v-if="artistPlacement.hasMisplacedArtists || artistPlacement.styleConflicts.length" class="quality-warning">
+          <div v-for="message in artistPlacement.styleConflicts" :key="message">{{ message }}</div>
+          <template v-if="artistPlacement.hasMisplacedArtists">
+            <div>正面质量词中可能混入了画师标签。</div>
+            <details :key="editItem.preset.id">
+              <summary>预览拆分</summary>
+              <div>画师串：{{ artistPlacement.suggestedArtist }}</div>
+              <div>正面质量词：{{ artistPlacement.suggestedQuality || '留空，使用官方质量词' }}</div>
+              <button v-if="!editItem.builtin" class="bbi-btn bbi-btn-sm" type="button" @click="applyArtistSplit">
+                移回画师串
+              </button>
+              <div v-else>可复制这条内置画师串，再在副本中应用拆分。</div>
+            </details>
+          </template>
+        </div>
       </div>
 
       <div class="bbi-modal-field">
@@ -529,6 +553,12 @@ function planNames(plans: NaiPlan[]): string {
 .quality-warning.is-danger {
   border-inline-start-color: var(--bbi-danger);
   background: var(--bbi-danger-soft);
+}
+.quality-warning details {
+  overflow-wrap: anywhere;
+}
+.quality-warning summary {
+  cursor: pointer;
 }
 
 .al-search {

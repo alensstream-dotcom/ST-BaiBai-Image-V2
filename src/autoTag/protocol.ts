@@ -3,6 +3,7 @@ import { normalizeOrientation, type Orientation } from '@/backends/size';
 import type { TargetSegment } from '@/autoTag/clean';
 import { witnessesEnabled, nextEnabled, isColorTrait, tokenKey } from '@/autoTag/visibilityMask';
 import { storyBeats, isOtherWorld } from '@/autoTag/wardrobeScene';
+import { scrubVisualNl, scrubVisualTags } from './visualEffects';
 import { FORBIDDEN_SUBTAG, serializeImageTag } from '@/st/imageTagRegex';
 import {
   CHAR_TAG_FIELDS,
@@ -353,6 +354,7 @@ function isGroupShot(baseTags: string[]) {
 }
 
 function contactVerb(word: string) {
+  if (/^slap(?:s|ped|ping)?$/.test(word)) return 'slap';
   if (word === 'held') return 'hold';
   if (/^bit(?:e|es|ing|ten)?$/.test(word)) return 'bite';
   return word.match(/^(pinch|touch|pull|hold|kiss|press|scratch)(?:s|es|ed|ing)?$/)?.[1]
@@ -369,6 +371,9 @@ export function contactKey(tag: string) {
   const words = action.replace(/\b(?:the|his|her|their|another['’]s) /g, '').split(' ');
   const first = contactVerb(words[0]);
   const last = contactVerb(words[words.length - 1]);
+  if ((first || last) === 'slap' && (words.length === 1 || (words.length === 2 && words.includes('face')))) {
+    return role + '#slap';
+  }
   if (words.length < 2 || (!first && !last)) return role + '#' + action;
   const object = first ? words.slice(1) : words.slice(0, -1);
   if (first === 'bite' && object[0] === 'on') object.shift();
@@ -657,6 +662,7 @@ export function lintAndFixFrame(
   rawBaseNl: string,
   rawCharacters: ImageCharacterPrompt[],
   rawSize: Orientation,
+  { viewerId, removedEffects = [] }: { viewerId?: string; removedEffects?: string[] } = {},
 ): { tag: string; nl: string; characters: ImageCharacterPrompt[]; size: Orientation } {
   // 先检查整帧，角色块里的武器或伤势也能保护 Base 的战损细节，反之亦然。
   const inCombat = [rawBaseTag, rawBaseNl, ...rawCharacters.flatMap(ch => [ch.tag, ch.nl])]
@@ -686,7 +692,7 @@ export function lintAndFixFrame(
     return out;
   };
 
-  const base = splitTags(rawBaseTag);
+  const base = splitTags(scrubVisualTags(rawBaseTag, removedEffects, true));
   let baseTags = base.flatMap(t => {
     if (SPLIT_PANEL.test(tokenKey(t))) return [];
     if (/^side view$/i.test(t)) return ['from side'];
@@ -697,7 +703,7 @@ export function lintAndFixFrame(
   if (base.some(t => /\bcutaway\b/.test(tokenKey(t))) && !baseTags.some(t => CAMERA_ANGLE.test(tokenKey(t)))) {
     baseTags.push('from side');
   }
-  let baseNl = cleanVisualText(rawBaseNl)
+  let baseNl = cleanVisualText(scrubVisualNl(rawBaseNl, removedEffects))
     // NAI 4.5/V5 中整句包裹双引号会被解析为「画面内要画出来的文字」，普通叙事句严禁整句套引号！
     .replace(/^["“]([^"”]+)["”]$/g, '$1')
     .replace(/\b(?:a\s+)?(?:side\s+)?cutaway\s+(?:view|composition|shot)\s+splits?\s+(?:the\s+)?([^:.,]+)/gi,
@@ -707,8 +713,8 @@ export function lintAndFixFrame(
   let size: Orientation = rawSize;
 
   const chars = rawCharacters.map(ch => {
-    const nl = cleanVisualText(ch.nl);
-    const tags = splitTags(ch.tag).map(t => {
+    const nl = cleanVisualText(scrubVisualNl(ch.nl ?? '', removedEffects));
+    const tags = splitTags(scrubVisualTags(ch.tag, removedEffects)).map(t => {
       if (/^1girl$/i.test(t)) return 'girl';
       if (/^1boy$/i.test(t)) return 'boy';
       const key = tokenKey(t);
@@ -806,7 +812,7 @@ export function lintAndFixFrame(
     && (baseTags.some(t => kissLipRe.test(t)) || chars.some(ch => ch.tags.some(t => kissLipRe.test(t))))
     && !baseTags.some(t => kissNonLipRe.test(t))
     && !chars.some(ch => ch.tags.some(t => kissNonLipRe.test(t)));
-  if (isMutualLipKiss && baseTags.some(t => /^pov$/i.test(t))) {
+  if (!viewerId && isMutualLipKiss && baseTags.some(t => /^pov$/i.test(t))) {
     baseTags = baseTags.filter(t => !/^(?:pov|pov hands|pov hand|from slightly above|from above|high angle)$/i.test(t));
     if (!baseTags.some(t => /^(?:from side|three-quarter(?: side| front)? view)$/i.test(t))) {
       baseTags.push('three-quarter view');
@@ -841,11 +847,11 @@ export function lintAndFixFrame(
     observerView(baseNl) &&
     !observerOnScreen &&
     !chars.some((c) => c.tags.some((t) => /^(?:mutual#|looking at each other|kissing each other)/i.test(t)));
-  if (
+  if (!viewerId && (
     (hasMaleHeadVisible && (!nextEnabled() || !outsideObserver)) ||
     observerOnScreen ||
     (fullCharCount >= 2 && !outsideObserver)
-  ) {
+  )) {
     baseTags = baseTags.filter((t) => !/^pov$/i.test(t));
   }
 
@@ -917,19 +923,15 @@ export function lintAndFixFrame(
   if (chars.length === 2) {
     const [a, b] = chars;
     const syncPair = (from: typeof a, to: typeof b) => {
+      const existing = new Set(to.tags.map(contactKey));
       for (const t of from.tags) {
-        const ms = t.match(/^source#(.+)$/i);
-        if (ms) {
-          const act = ms[1].trim();
-          const want = `target#${act}`;
-          if (!to.tags.some(x => x.toLowerCase() === want.toLowerCase())) to.tags.push(want);
-        }
-        const mt = t.match(/^target#(.+)$/i);
-        if (mt) {
-          const act = mt[1].trim();
-          const want = `source#${act}`;
-          if (!to.tags.some(x => x.toLowerCase() === want.toLowerCase())) to.tags.push(want);
-        }
+        const match = t.match(/^(source|target)#(.+)$/i);
+        if (!match) continue;
+        const want = (match[1].toLowerCase() === 'source' ? 'target#' : 'source#') + match[2].trim();
+        const key = contactKey(want);
+        if (existing.has(key)) continue;
+        existing.add(key);
+        to.tags.push(want);
       }
     };
     syncPair(a, b);

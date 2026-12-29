@@ -758,3 +758,67 @@ describe('V3 双阶段编排', () => {
     expect(res.wardrobeDiagnostics[0].actors[0].removedMotionConflicts).toEqual(['red sweater']);
   });
 });
+
+describe('v3.5 选镜与零图状态', () => {
+  const male = { id: 'C04', canonical: '陈川', gender: 'boy', aliases: ['川哥'] };
+  const event = { id: 'e', actors: ['川哥'], wardrobePatch: { C04: { top: 'green shirt' } } };
+  const skipped = { id: 'skip', eventId: 'e', visible: ['川哥'], pos: 'P1' };
+  const segments = [{ id: 'P1', text: '陈川走进大厅。'.repeat(220), sourceLine: 0 }];
+  const empty = { identityUpdates: [male], events: [event], shots: [], visual: [], sceneEnd: { location: '大厅' } };
+
+  it.each([runV3SingleCallPipeline, runV3FloorPipeline])('%s 全男空镜及主动过滤均只记账不补投', async run => {
+    for (const shots of [[], [skipped]]) {
+      const { params, callLlm, storeBefore } = fixture({ ...empty, shots });
+      const res = await run({ ...params, segments, allowMissingRetry: true });
+      expect(callLlm).toHaveBeenCalledOnce();
+      expect(res.plan.images).toEqual([]);
+      expect(res.stats).toMatchObject({ planned: 0, missingShotIds: [], stage2Calls: 0 });
+      expect(res.nextStore.lastScene.location).toBe('大厅');
+      expect(res.nextStore.identities.get('C04')?.aliases).toContain('川哥');
+      expect(res.nextStore.wardrobes.get('C04@W1')?.top).toBe('green shirt');
+      expect(storeBefore.identities.size).toBe(0);
+    }
+  });
+
+  it.each(['girl', 'other', undefined])('长楼 %s 在场时保留静默拒答检测', async gender => {
+    const { params } = fixture({ ...empty, identityUpdates: [{ ...male, gender }] });
+    await expect(runV3SingleCallPipeline({ ...params, segments })).rejects.toMatchObject({ subKind: 'SILENT_ZERO' });
+  });
+
+  it('先过滤再限张，跳过的镜头不占用补翻位置，观察者按别名解析', async () => {
+    const plan = stage1(1);
+    const { params } = fixture({
+      ...plan, identityUpdates: [male, ...plan.identityUpdates],
+      shots: [skipped, { ...plan.shots[0], viewer: '川哥', camera: 'pov' }],
+      visual: [visual('s0', 'motion lines, rain')],
+    });
+    const res = await runV3SingleCallPipeline({ ...params, maxShots: 1 });
+    expect(res.stats).toMatchObject({ planned: 1, skippedMaleOnly: ['skip'], missingShotIds: [] });
+    expect(res.wardrobeDiagnostics[0]).toMatchObject({ viewerId: 'C04', removedEffects: ['motion lines'] });
+    expect(res.plan.images[0].tag).toContain('pov');
+  });
+
+  it.each(['slot', 'focus', 'whole'] as const)('%s 主动要求单男时保留', async taskMode => {
+    const { params } = fixture({ ...empty, shots: [skipped], visual: [visual('skip')] });
+    const result = await runV3SingleCallPipeline({ ...params, taskMode, userNote: taskMode === 'whole' ? '只画男主' : '' });
+    expect(result.plan.images[0].tag).toContain('1boy');
+  });
+
+  it('双棒跳过全男镜头，保留画外 POV，清理正向特效并记录，不修改负面词', async () => {
+    const plan = stage1(1);
+    const { params } = fixture({
+      ...plan, identityUpdates: [male, ...plan.identityUpdates],
+      shots: [skipped, { ...plan.shots[0], viewer: '我', camera: 'pov', visible: ['C04', 'C03'] }],
+    }, { images: [{
+      shotId: 's0', tag: '1.2::speed lines, rain::, raw photo', nl: 'She waves with motion blur.', negative: 'motion blur, raw photo',
+      characters: [{ name: '陈川', tag: 'boy, profile, afterimages' }, { name: '小青', tag: 'girl, waving', nl: 'She waves with speed lines.' }],
+    }] });
+    const res = await runV3FloorPipeline(params);
+    expect(batches().at(-1)).toEqual(['s0']);
+    expect(res.stats.missingShotIds).toEqual([]);
+    expect(res.plan.images[0]).toMatchObject({ nl: 'She waves.', negative: 'motion blur, raw photo',
+      characters: [{ tag: 'boy, profile' }, { nl: 'She waves.' }] });
+    expect(res.plan.images[0].tag).toContain('pov, 1.2::rain::');
+    expect(res.wardrobeDiagnostics[0].removedEffects).toEqual(expect.arrayContaining(['speed lines', 'afterimages', 'motion blur', 'raw photo']));
+  });
+});

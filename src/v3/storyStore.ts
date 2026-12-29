@@ -910,13 +910,19 @@ function returningWorld(
     }
   }
   const markers = ['我', '主角', '主人公', 'user', trim(protagonistName).toLowerCase()].filter(Boolean);
+  const comparable = new Set<string>();
+  for (const [key, body] of store.bodies) {
+    if (body.source === 'explicit' && LOOK.some(k => body[k])) comparable.add(key.split('@')[0]);
+  }
+  // 未解析 ID 无法判断是否为常驻人物，不凭局部重合猜测世界。
+  if ([...actors].some(id => !identities.has(id))) return;
   const cast = [...actors].filter(id => {
     const person = identities.get(id);
-    return !resident.has(id) && ![person?.canonical ?? id, ...(person?.aliases ?? [])]
+    return comparable.has(id) && !resident.has(id) && ![person?.canonical ?? id, ...(person?.aliases ?? [])]
       .some(name => markers.some(marker => name.toLowerCase().includes(marker)));
   });
   if (!era || !cast.length) return;
-  // 至少三分之二的非主角有明确外貌，且最优世界唯一。
+  // 有明确外貌可比的非主角至少三分之二来自同一世界，且最优世界唯一。
   let best: WorldRecord | undefined;
   let highest = 0;
   for (const candidate of candidates) {
@@ -939,6 +945,7 @@ export function buildStage2Payload(snapshot: ShotSnapshot | readonly ShotSnapsho
   const { shotId, pos, worldEra, location, lighting, camera, shotSize, size, action, evidence, characters } = snapshot;
   return {
     shotId, pos, worldEra, location, lighting, camera, shotSize, size, action, evidence,
+    ...(snapshot.viewerId && { viewer: characters.find(c => c.id === snapshot.viewerId)?.canonical ?? 'off-screen' }),
     characters: characters.map(({ canonical, gender, body, wardrobe, eyewearOff }) => {
       const visible = (value: string) => eyewearOff ? splitVisualTags(value).filter(tag => !hasEyewear(tag)).join(', ') : value;
       return {
@@ -1300,7 +1307,8 @@ export class V3StoryStore {
       const ref = !body && references?.get(person.id);
       const outfit = wardrobeAt(this.wardrobes.get(key), currentFloor);
       const label = [person.id, person.canonical, ...names.filter(n => n !== person.canonical)].join(' ');
-      const detail = [
+      const lightweight = person.gender === 'boy' && !body && !outfit && !ref;
+      const detail = lightweight ? ['boy', clip(person.notes, 36)].filter(Boolean).join(' ') : [
         person.gender, body && body.source + ' ' + describe(body, LOOK),
         ref && ('他界外貌参考@' + ref.worldId + ' ' + ref.body.source + ' ' + describe(ref.body, LOOK)),
         outfit && ('衣=' + (describe(outfit, SLOTS) || '空')), outfit?.state.join(', '), person.notes,
@@ -1379,21 +1387,22 @@ export class V3StoryStore {
 
     const lines: string[] = [];
     let needGirlCount = 0;
-    let needBoyCount = 0;
 
-    if (hits.length && worldId) {
-      hits.sort((a, b) => a.index - b.index);
+    const listed = hits.filter(h => h.gender !== 'boy' || h.outfit || h.closet?.length);
+    if (listed.length && worldId) {
+      listed.sort((a, b) => a.index - b.index);
       lines.push(
         `【本楼在场角色锁定衣橱（${worldId}；无换衣/穿脱严禁重发 wardrobePatch；换回已有套装用 mode:"use_preset"+usePreset:"O01"；补细节用 mode:"observe"）】`,
       );
-      for (const { id, canonical, gender, outfit, closet } of hits) {
+      for (const { id, canonical, gender, outfit, closet } of listed) {
         const activePreset = outfit?.activePresetId
           ? closet?.find(p => p.id === outfit.activePresetId)
           : undefined;
         const tagHeader = activePreset ? `[${activePreset.id} ${activePreset.name}] ` : '';
-        if (!outfit) {
-          if (gender === 'boy') needBoyCount++;
-          else needGirlCount++;
+        if (!outfit && gender === 'boy') {
+          lines.push('- ' + id + ' ' + canonical);
+        } else if (!outfit) {
+          needGirlCount++;
           lines.push(`- ${id} ${canonical}: (衣橱待初始化；正文有写按正文，未写可直接选用下方参考池模板 ID 或填具体英文四要素，禁留空)`);
         } else {
           const slotParts = SLOTS.filter(slot => !!outfit[slot]).map(slot => `${slot}=${outfit[slot]}`);
@@ -1431,16 +1440,15 @@ export class V3StoryStore {
     // 首楼或存在待初始化角色时，注入时代防撞衫推荐穿搭池（含模板 ID，LLM 可一键 usePreset 引用）
     if (!hits.length) {
       needGirlCount = 2;
-      needBoyCount = 1;
     }
-    if (needGirlCount > 0 || needBoyCount > 0) {
+    if (needGirlCount > 0) {
       const suggestion = buildWardrobeTemplateSuggestions({
         world,
         worldId: worldId || 'W1',
         wardrobes: this.wardrobes,
         targetText: story,
         needGirlCount,
-        needBoyCount,
+        needBoyCount: 0,
       });
       if (suggestion) lines.push(suggestion);
     }
@@ -1597,7 +1605,7 @@ export class V3StoryStore {
         });
         shotSnapshots[index] = structuredClone({
           shotId: shot.id, eventId: event.id, timeline: event.timeline ?? 'present',
-          floor,
+          floor, ...(shot.viewer && { viewerId: resolve(shot.viewer) }),
           pos: shot.pos || event.pos || '', worldId, worldEra: current.era,
           location: shot.location || eventScene.location, lighting: trim(shot.lighting),
           camera: shot.camera ?? 'third_person', shotSize: trim(shot.shotSize), size: shot.size ?? 'portrait',

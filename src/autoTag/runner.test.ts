@@ -300,6 +300,23 @@ describe('V3 runner 集成', () => {
     });
   });
 
+  it.each(['single', 'deep'] as const)('%s 全男长楼不触发静默补投，零图仍提交状态', async mode => {
+    config.v3CallMode = mode;
+    const story = '陈川走过大厅。'.repeat(220);
+    ctx.chat[0] = message(story);
+    ask.mockResolvedValueOnce(JSON.stringify({
+      world: { id: 'W7' }, identityUpdates: [{ id: 'C01', canonical: '陈川', gender: 'boy' }],
+      events: [{ id: 'e', actors: ['陈川'], wardrobePatch: { C01: { top: 'blue shirt' } } }],
+      sceneEnd: { location: '大厅' }, shots: [], visual: [],
+    }));
+    await requestFloorTags(0);
+    expect(ask).toHaveBeenCalledOnce();
+    expect(ctx.chat[0].mes).toBe(story);
+    expect(readV3FloorState(ctx.chat[0])?.snapshot).toMatchObject({
+      lastScene: { location: '大厅' }, identities: [['C01', { gender: 'boy' }]],
+      wardrobes: [['C01@W7', { top: 'blue shirt' }]],
+    });
+  });
   it('0 图无角色变化也提交，后楼从刚提交的前楼继承，未配置版本同样走 V3', async () => {
     Reflect.deleteProperty(config, 'pipelineVersion');
     const firstFloor = JSON.stringify({

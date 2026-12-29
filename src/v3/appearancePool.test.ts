@@ -14,9 +14,17 @@ import {
   PUPIL_STYLES,
   SKIN_TONES,
   buildAppearanceDiversityGuide,
+  hairLength,
   mergeBodySlotPreservingDims,
 } from './appearancePool';
 import { V3StoryStore, cleanBodyFragments } from './storyStore';
+
+it.each([
+  ['collarbone-length hair', 'medium'], ['shoulder_length wavy bob cut', 'medium'],
+  ['medium hair', 'medium'], ['medium wavy hair', 'medium'], ['pixie cut, long bangs', 'short'],
+  ['chin-length bob', 'short'], ['waist-length', 'long'], ['long curly hair', 'long'],
+  ['windblown hair', undefined],
+] as const)('三档发长 %s', (hair, length) => expect(hairLength(hair)).toBe(length));
 
 describe('日漫 8 维女性外貌特征库与动态防撞脸池', () => {
   it('涵盖全部 8 大维度且无临时辅具或脏词污染', () => {

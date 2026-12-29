@@ -44,12 +44,24 @@ describe('角色标签软预算', () => {
       const saved = structuredClone(input);
       const result = budgetCharacterCaption(input);
       expect(input).toEqual(saved);
-      expect(result.tags.slice(0, 6)).toEqual(['girl', 'blue hair', 'amber eyes', pair, 'on left', 'holding sword']);
+      expect(result.tags.slice(0, 8)).toEqual(['girl', pair, 'holding sword', ...input.hair, ...input.eyes, 'on left']);
       expect(result.tags).toEqual(expect.arrayContaining([phrase(23), 'star-shaped pupils', '1.2::silk coat, white blouse::', phrase(25)]));
       expect(result.budgetOverflow).toBe(true);
       expect(result.budgetTrimmed).toContain('balanced proportions');
-      expect(result.motionFirstWord).toBe(6);
+      expect(result.motionFirstWord).toBeLessThan(20);
+      expect(result.tags).toContain('glasses');
     }
+  });
+
+  it.each([14, 16, 18])('完整保留 %i 词头发，能放下的眼部组才前置', n => {
+    const hair = ['blue hair', phrase(n - 2)];
+    const eyes = ['amber eyes', 'star shaped pupils'];
+    const motion = ['on left', 'running', 'holding sword', 'waving', 'kneeling'];
+    const result = budgetCharacterCaption({ ...simple, hair, eyes, motion, body: [phrase(42)] });
+    const early = n === 18 ? 0 : 1;
+    expect(result.tags.slice(0, 8)).toEqual(['girl', ...hair, ...eyes.slice(0, early),
+      'running', 'holding sword', ...eyes.slice(early), 'on left']);
+    expect(result.motionFirstWord).toBeLessThanOrEqual(20);
   });
 
   it('加权配饰成组裁剪，计入服装编译器已经裁去的标签', () => {

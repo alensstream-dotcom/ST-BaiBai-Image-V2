@@ -38,6 +38,7 @@ import {
   vibeFingerprint,
   vibeMetaFromData,
 } from '@/backends/vibeStore';
+import { analyzeArtistPlacement } from '@/backends/naiStyleAnalysis';
 import NaiArtistLibrary from '@/pages/backend/panels/NaiArtistLibrary.vue';
 import NaiArtistPicker from '@/pages/backend/panels/NaiArtistPicker.vue';
 import NaiPreciseRefPanel from '@/pages/backend/panels/NaiPreciseRefPanel.vue';
@@ -284,9 +285,17 @@ const artistPickerOpen = ref(false);
  */
 const officialQuality = computed(() => naiDefaultQualityTags(plan.value.model));
 const officialNegative = computed(() => naiDefaultUndesired(plan.value.model));
-const qualityWarnings = computed(() =>
-  analyzeQualityTags(planArtist.value?.quality.trim() || officialQuality.value),
-);
+const effectiveQuality = computed(() => planArtist.value?.quality.trim() || officialQuality.value);
+const qualityWarnings = computed(() => analyzeQualityTags(effectiveQuality.value));
+const artistPlacement = computed(() => analyzeArtistPlacement(planArtist.value?.prompt ?? '', effectiveQuality.value));
+
+function applyArtistSplit() {
+  const artist = planArtist.value;
+  const analysis = artistPlacement.value;
+  if (!artist || planArtistBuiltin.value || !artist.quality.trim() || !analysis.hasMisplacedArtists) return;
+  artist.prompt = analysis.suggestedArtist;
+  artist.quality = analysis.suggestedQuality;
+}
 
 type WordsKey = 'quality' | 'negative';
 
@@ -1631,6 +1640,21 @@ async function removeVibe(vibe: NaiVibe) {
               >
                 {{ warning.message }}
               </p>
+              <div v-if="artistPlacement.hasMisplacedArtists || artistPlacement.styleConflicts.length" class="quality-warning">
+                <div v-for="message in artistPlacement.styleConflicts" :key="message">{{ message }}</div>
+                <template v-if="artistPlacement.hasMisplacedArtists">
+                  <div>正面质量词中可能混入了画师标签。</div>
+                  <details :key="planArtist?.id">
+                    <summary>预览拆分</summary>
+                    <div>画师串：{{ artistPlacement.suggestedArtist }}</div>
+                    <div>正面质量词：{{ artistPlacement.suggestedQuality || '留空，使用官方质量词' }}</div>
+                    <button v-if="planArtist && !planArtistBuiltin && isCustomWords('quality')" class="quiet-btn" type="button" @click="applyArtistSplit">
+                      移回画师串
+                    </button>
+                    <div v-else>可在画师串库中新建或复制一条预设，再按预览调整。</div>
+                  </details>
+                </template>
+              </div>
             </div>
             <div v-if="planFixed" class="grp-row is-stack">
               <span class="words-head">
@@ -2248,6 +2272,12 @@ async function removeVibe(vibe: NaiVibe) {
 .quality-warning.is-danger {
   border-inline-start-color: var(--bbi-danger);
   background: var(--bbi-danger-soft);
+}
+.quality-warning details {
+  overflow-wrap: anywhere;
+}
+.quality-warning summary {
+  cursor: pointer;
 }
 /* 质量词 / 负面词的行头:标签 + 状态药丸 + 右侧一个动作 */
 .words-head {

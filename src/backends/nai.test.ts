@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  analyzeNaiFrameBudget,
   analyzeQualityTags,
   applyPreciseRefs,
   applyVibes,
@@ -1044,6 +1045,48 @@ describe('buildNaiRequestInit', () => {
       'director_ref_1',
       'director_ref_0',
     ]);
+  });
+});
+
+describe('3-person coordinate conflicts and frame budget', () => {
+  it.each([
+    ['depth layers across base and characters', '3girls, foreground', ['center background', 'standing', 'left foreground']],
+    ['aligned positions with conflicting depth', '3girls', ['left foreground', 'center background', 'right background']],
+    ['grappling in a character tag', '3girls', ['left, restraining another', 'center, covering mouth', 'right']],
+    ['support in the base tags', '3girls, carrying under arm', ['left', 'center', 'right']],
+    ['POV', '3girls, pov', ['left', 'center', 'right']],
+    ['cropped observer', '3girls', ['left', 'center', 'right, head out of frame']],
+    ['duplicate sides', '3girls', ['left', 'right', 'right']],
+    ['inverted positions', '3girls', ['right', 'center', 'left']],
+    ['center in the first position', '3girls', ['center', 'standing', 'right']],
+  ])('suppresses coordinate spread for %s', (_label, prompt, tags) => {
+    const values = { prompt, characters: tags.map((tag, index) => ({ name: String(index), tag, nl: '' })) };
+    const params = buildNaiParameters(nai(), values);
+    expect(params.use_coords).toBe(false);
+    expect(params.v4_prompt).toMatchObject({
+      use_coords: false,
+      caption: { char_captions: tags.map(() => ({ centers: [{ x: 0.5, y: 0.5 }] })) },
+    });
+    expect(analyzeNaiFrameBudget(nai(), values).coordsRisk).toBe(true);
+  });
+
+  it('keeps an aligned lineup spread and estimates the positive captions without editing them', () => {
+    const config = nai({ artist: { id: 'art_example', name: 'Example', prompt: 'artist:custom', quality: 'detailed, photorealistic', negative: '' } });
+    const values = {
+      prompt: '3girls, seated', nl: 'Three people sit.',
+      characters: [
+        { name: 'A', tag: 'girl, on the left', nl: 'verbose '.repeat(20) },
+        { name: 'B', tag: 'girl, center', nl: '' },
+        { name: 'C', tag: 'girl, on the right', nl: '' },
+      ],
+    };
+    const before = JSON.stringify({ config, values });
+    expect(buildNaiParameters(config, values).use_coords).toBe(true);
+    expect(analyzeNaiFrameBudget(config, values)).toEqual({
+      artistEstimated: 3, qualityEstimated: 3, sceneEstimated: 3, baseNlWords: 3,
+      characterEstimated: 12, totalEstimated: 25, styleRisk: true, coordsRisk: false,
+    });
+    expect(JSON.stringify({ config, values })).toBe(before);
   });
 });
 

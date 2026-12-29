@@ -8,6 +8,7 @@ import {
   runNaiWithRetry,
   type NaiRetryInfo,
 } from '@/backends/naiRateLimit';
+import { analyzeArtistPlacement, BUILTIN_NAI_ARTISTS } from '@/backends/naiStyleAnalysis';
 import { preparePreciseRefImage } from '@/backends/preciseRefImage';
 import {
   clampPreciseRefFidelity,
@@ -27,7 +28,6 @@ import type {
   GenerationVibe,
 } from '@/generationMeta';
 import type {
-  NaiArtistPreset,
   NaiPreciseRef,
   NaiPreciseRefType,
   NaiRunConfig,
@@ -377,16 +377,7 @@ export interface NaiGenerateValues {
  * - 要下线某条内置配方,至少留一个版本再删:正选中它的用户会走既有
  *   「id 悬空 → 清成不使用」逻辑,画风静默变掉,需慎重。
  */
-export const BUILTIN_NAI_ARTISTS: readonly NaiArtistPreset[] = [
-  {
-    id: 'bi_default',
-    name: '默认画师串',
-    prompt:
-      '0.8::nnmbpx::,0.8::artist:yalmyu::,0.1::smilesmile1312,::,  artist:sh_(shinh), 0.4::chen bin::,0.4::dayama::,healthyman,bacheally,',
-    quality: '',
-    negative: '',
-  },
-];
+export { BUILTIN_NAI_ARTISTS };
 
 /** 该 id 是否是内置配方(面板据此只读化;用户条目 id 恒为 art_*,不可能撞上)。 */
 export function isBuiltinNaiArtist(id: string): boolean {
@@ -551,6 +542,31 @@ const CLOSE_CONTACT_RE =
   /\b(threesome|group sex|gangbang|group hug|piggyback|princess carry|pile|hug|kiss|sex|vaginal|oral|fellatio|paizuri|handjob|footjob|cunnilingus|straddling|sitting on lap|pinned|behind another|hostage|pov)\b/i;
 const RANGED_WEAPON_SCENE_RE =
   /\b(sword fighting|crossed swords|(?:holding|gripping|pointing)\s+(?:single\s+|one\s+|a\s+|drawn\s+)?(?:[\w-]+\s+){0,2}(?:sword|katana|jian|blade|gun|handgun|pistol|revolver|rifle|knife|dagger))\b/i;
+const GROUP_CONTACT_RE =
+  /\b(?:grappling|wrestling|hugging|supporting|carrying under (?:an? |the )?arm|covering (?:\w+['’]s |the )?mouth|holding|grabbing|restraining|clinging|leaning on|arm around|headlock|dragging|lifting|head out of frame)\b/i;
+const HORIZONTAL_POSITION_RE =
+  /^(?:(?:standing|sitting|seated|kneeling|crouching) )?(?:(?:on|at|in) (?:the )?)?(?:(?:foreground|midground|background)[ -])?(left|cent(?:er|re)|right)(?:most)?(?:$|[- ](?:side|foreground|midground|background)\b)/i;
+
+function hasHorizontalCoordConflict(characters: ImageCharacterPrompt[]): boolean {
+  let previous = -1;
+  const used = new Set<number>();
+  return characters.some(({ tag }, index) => {
+    const positions = new Set(tag.split(',').flatMap(part => {
+      const cue = part.trim().replaceAll('_', ' ').match(HORIZONTAL_POSITION_RE)?.[1].toLowerCase();
+      return cue ? [cue === 'left' ? 0 : cue === 'right' ? 2 : 1] : [];
+    }));
+    const [position] = positions;
+    if (position === undefined) return false;
+    const conflict = positions.size > 1 || position < previous ||
+      (characters.length === 3 && position !== index) ||
+      (position !== 1 && used.has(position)) ||
+      (index === 0 && position !== 0) ||
+      (index === characters.length - 1 && position !== 2);
+    used.add(position);
+    previous = position;
+    return conflict;
+  });
+}
 
 function shouldSpreadGroupCoords(
   basePrompt: string,
@@ -558,14 +574,41 @@ function shouldSpreadGroupCoords(
   orientation: Orientation,
 ): boolean {
   if (characters.length >= 3) {
-    return !/\b(threesome|group sex|gangbang|group hug|piggyback|pile)\b/i.test(basePrompt);
+    const combined = [basePrompt, ...characters.map(c => c.tag)].join(', ').replace(/[_-]/g, ' ');
+    if (CLOSE_CONTACT_RE.test(combined) || GROUP_CONTACT_RE.test(combined)) return false;
+    if (/\bforeground\b/i.test(combined) && /\bbackground\b/i.test(combined)) return false;
+    return !hasHorizontalCoordConflict(characters);
   }
   if (characters.length === 2 && orientation === 'landscape') {
-    const combined = `${basePrompt}, ${characters.map(c => c.tag).join(', ')}`;
+    const combined = [basePrompt, ...characters.map(c => c.tag)].join(', ');
     if (CLOSE_CONTACT_RE.test(combined)) return false;
     return RANGED_WEAPON_SCENE_RE.test(combined);
   }
   return false;
+}
+
+/** Estimates the positive captions sent to NAI. Risks are advisory and do not change the request. */
+export function analyzeNaiFrameBudget(nai: NaiRunConfig, values: NaiGenerateValues) {
+  const supportsCharacters = naiSupportsCharacterPrompts(nai.model);
+  const characters = supportsCharacters ? (values.characters ?? []) : [];
+  const artist = naiArtistPrompt(nai);
+  const quality = naiQualityTags(nai);
+  const placement = analyzeArtistPlacement(artist, quality);
+  const wordCount = (text: string) => (text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu) ?? []).length;
+  const estimate = (words: number) => Math.ceil(words * 1.15);
+  const artistEstimated = estimate(wordCount(artist));
+  const qualityEstimated = estimate(wordCount(quality));
+  const sceneEstimated = estimate(wordCount(values.prompt));
+  const baseNlWords = supportsCharacters ? wordCount(values.nl ?? '') : 0;
+  const omitVerboseNl = characters.length >= 2 && (isNai45(nai.model) || isNai5(nai.model));
+  const characterEstimated = estimate(characters.reduce((words, character) =>
+    words + wordCount(characterCaption(character, { omitVerboseNl })), 0));
+  const totalEstimated = artistEstimated + qualityEstimated + sceneEstimated + estimate(baseNlWords) + characterEstimated;
+  return {
+    artistEstimated, qualityEstimated, sceneEstimated, baseNlWords, characterEstimated, totalEstimated,
+    styleRisk: placement.hasMisplacedArtists || placement.styleConflicts.length > 0 || analyzeQualityTags(quality).length > 0,
+    coordsRisk: characters.length >= 3 && !shouldSpreadGroupCoords(values.prompt, characters, values.size ?? 'portrait'),
+  };
 }
 
 function groupCenters(index: number, total: number): [{ x: number; y: number }] {

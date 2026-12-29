@@ -181,6 +181,7 @@ export interface Stage1ShotInput {
   location?: string;
   lighting?: string;
   visible?: string[];
+  viewer?: string;
   camera?: CameraKind;
   shotSize?: string;
   size?: Orientation;
@@ -210,6 +211,7 @@ export interface ShotCharacterSnapshot {
 
 export interface ShotSnapshot {
   shotId: string;
+  viewerId?: string;
   eventId: string;
   timeline: TimelineKind;
   /** 本镜头所属楼层号（可选，用于区分当楼显式特殊穿着与隔楼残留）。 */
@@ -259,6 +261,12 @@ export interface ActorWardrobeDiagnostic {
 
 export interface WardrobeFrameDiagnostic {
   shotId: string;
+  sourceLine?: number;
+  promptHash?: string;
+  viewerId?: string;
+  removedEffects?: string[];
+  removedHairConflicts?: string[];
+  baseNlWords?: number;
   framing: string;
   backView: boolean;
   removedSceneConflicts: string[];
@@ -276,6 +284,7 @@ export interface Stage2CharacterPayload {
 
 export interface Stage2ShotPayload {
   shotId: string;
+  viewer?: string;
   pos: string;
   worldEra: WorldEra;
   location: string;

@@ -1861,3 +1861,32 @@ describe('全局接触动作同步清理', () => {
     expect(result.characters.map(c => c.tag).join()).not.toContain('#shoulder massage');
   });
 });
+
+describe('v3.5 画面清洗', () => {
+  it('明确观察者时保留双人互动 POV，未明确时维持旁观规则', () => {
+    const chars = [{ name: 'A', tag: 'girl, looking at each other', nl: '' },
+      { name: 'B', tag: 'boy, profile', nl: '' }];
+    expect(lintAndFixFrame('pov, from side', '', chars, 'portrait', { viewerId: 'C03' }).tag).toBe('pov');
+    expect(lintAndFixFrame('pov, from side', '', chars, 'portrait').tag).toBe('from side');
+  });
+  it('清理双棒的全部正向通道且重复执行结果不变', () => {
+    const removedEffects: string[] = [];
+    const result = lintAndFixFrame('raw photo, 1.3::motion blur, cafe::', 'She runs with action lines.', [
+      { name: 'A', tag: 'girl, afterimages, running', nl: 'She waves with motion trails.' },
+    ], 'portrait', { removedEffects });
+    expect(result).toMatchObject({ tag: '1.3::cafe::', nl: 'She runs.',
+      characters: [{ tag: 'girl, running', nl: 'She waves.' }] });
+    expect(removedEffects).toEqual(expect.arrayContaining(['raw photo', 'motion blur', 'action lines', 'afterimages', 'motion trails']));
+    expect(lintAndFixFrame(result.tag, result.nl, result.characters, result.size)).toEqual(result);
+  });
+  it.each(['slap', 'slaps', 'slapped', 'slapping'])('归一 %s 的双侧配对，保留首个动作和左右限定', verb => {
+    const first = "source#slapping another's face";
+    expect(contactKey(first)).toBe(contactKey('source#' + verb));
+    expect(contactKey('source#slapping left hand')).not.toBe(contactKey('source#slapping right hand'));
+    const result = lintAndFixFrame('2girls', '', [
+      { name: 'A', tag: 'girl, ' + first + ', source#' + verb, nl: '' },
+      { name: 'B', tag: 'girl, target#slapped', nl: '' },
+    ], 'portrait');
+    expect(result.characters.map(c => c.tag)).toEqual(['girl, ' + first, 'girl, target#slapped']);
+  });
+});

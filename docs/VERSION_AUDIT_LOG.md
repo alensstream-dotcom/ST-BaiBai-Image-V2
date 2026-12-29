@@ -250,6 +250,61 @@
 
 ---
 
+### 【版本 v3.4.3】手机实测审计与 NAI 4.5 剧情编译四件套
+
+- **版本提交**：`0841579`（基于 `v3.4.2` `1c00c3c`）
+- **实测环境快照**：`副 API = pg / pg-gemini-helium（单次分工）` ｜ `生图模型 = NAI V4.5 Full` ｜ `测试书目 = 《天山女侠》F1–F50（274 帧手机导出）`
+- **暴露的核心问题**：
+  1. 83/274 帧 `Base.tag` 缺少核心动作词，NAI 画面易退化成站桩；
+  2. 长角色 Caption 动辄 65+ 词把关键动作挤到末尾，软预算未覆盖整体角色长度；
+  3. 质量词前置在 `Base.nl` 之前，高权重/异常质量词挤占场景语义；
+  4. `appearancePool.ts` 子串匹配误伤，暗发/长发/白肤在大规模角色下仍视觉同质化。
+- **本轮修改与落地**：
+  - `src/v3/composer.ts`：在 `lintAndFixFrame()` 后新增 `promoteActionAnchors()` 提拔 1~2 个安全动作锚点；
+  - `src/v3/captionBudget.ts`：新增单角色软预算（60/50/42 词）与动作前置；
+  - `src/v3/appearancePool.ts`：改词边界最长匹配 + 视觉大桶饱和配额；
+  - `src/v3/storyStore.ts`：修复 `observe` 顺手固化临时配饰；
+  - `src/backends/nai.ts` + UI：质量词移至 `Base.nl` 之后并新增 `analyzeQualityTags()` 预警条。
+- **验证**：`vue-tsc --noEmit` 0 错，112/112 测试文件（3,209 通过）。
+
+---
+
+### 【版本 v3.5.0】实测审计与第一人称沉浸式改造闭环
+
+- **实测环境快照**：`副 API = pg / pg-gemini-helium（单次分工）` ｜ `生图模型 = NAI V4.5 Full` ｜ `测试书目 = 《韩娱之光影交错》F1–F50 有效 31 楼 / 167 帧（SFW 实测，全量 167 张真图导出 + 15 张关键帧目审 + 双大脑盲审）`
+
+#### 1. 🟢 比之前变好的地方
+- `v3.4.2` 的 `shots → visual` 1:1 忠实直译与 `v3.4.3` 的动作锚点上浮已在正常 POV/单女镜头上见效（`F3_3` 握手、`F6_0` 戴墨镜、`F15_2` 惊讶表情画风稳定、剧情还原准确）。
+
+#### 2. 🆕 比之前多出的新问题 & 🔴 表现更糟糕的地方
+1. **头发劈裂与常驻发饰被误裁（`v3.4.3` 副作用）**：`captionBudget.ts` 长 Caption 动作前置把锁定 `hair` 劈成两半（126/188 女角槽位中间插入中位数 8 个动作词），且软预算把 `pearl hairpin`（48 次）、`white flower hair ornament`（24/24 次）等首件常驻发饰频频裁掉；叠加 `composer.ts` 缺少 `medium` 档发长分类，导致 `F25_4` 短发因 `wet hair plastered to face and shoulders` 变长发、`F12_5` 波浪发因 `messy hair` 变直发。
+2. **质量词误贴 11 个画师名在质量词后置后画风衰减**：用户将 11 个加权画师名贴在 `quality` 栏（`artist` 为空），`v3.4.3` 将质量词移到 `Base.nl` 之后使画师词落到 370+ token 复杂三人帧的最尾部，诱发 `F24_5` / `F29_0` 画风漂移。
+3. **三人前后景/贴身接触坐标硬拉扯**：`nai.ts` 对三人帧无条件开 `use_coords` 按 `0.2/0.5/0.8` 强排，而 `composer.ts` 未识别 `center background / left foreground / right foreground`，导致 `F24_5` 空间左右倒挂、`F29_1` 贴身挟持被强行扯开。
+4. **纯男画面泛滥与男角喧宾夺主**：自动整楼跳过旧版 `selectShots()` 纯男拦截，产出 12 帧纯男图（0 女角）且大量双人/三人帧里男角完整占半壁画幅（50 词级完整外观与穿搭），缺少沉浸式第一人称/指定旁观者 POV。
+5. **残影与运动线污染**：内置范例 `D13`/`D52` 主动示范 `dynamic angle, motion lines, motion blur`（在 F29 注入生效），引发 6 帧残影/重影；`protocol.ts` 缺 `slap` 动词归一导致 `F1_0` 双重重复配对。
+6. **剧情不符的深层根因**：中文分镜跨句拼帧（`F29_0` 拼了 P93.1+P94.2+P96.1）、规则强迫填满双手导致编造手位（`F8_2`）、`Base.nl` 过长（均 48.4 词、最高 84 词）。
+
+#### 3. 🛠️ 本轮修改方案与实际改动（→ 发布 v3.5.0）
+- **沉浸 POV 与纯男门禁**：新建 `src/v3/shotPolicy.ts`（自动整楼 0 纯男帧 + 显式要求/`slot`/`focus` 豁免），联动 `pipeline.ts` & `outerFilter.ts` 对纯男 0 图楼免除 `SILENT_ZERO` 误重试；`types.ts` / `storyStore.ts` / `composer.ts` / `protocol.ts` 落地 `shots[].viewer` 显式观察者投影（纯看 0 男块、接触仅露局部），男角轻量建档且第三人称男配角启用 `supportingMale` 紧缩预算（26/22 词）。
+- **头发防漂移根治**：`captionBudget.ts` 保持 `[lead, ...hair]` 绝对原子连续并保护女角首件常驻发饰 `extra[0]` 不进常规裁剪；`appearancePool.ts` & `composer.ts` 升级 `short/medium/long` 三档发长校验，柔化 `messy hair`（卷发/盘发）与 `wet hair plastered to ... shoulders`（短/中发），移除 `HAIR_DOWN` 中的 `flowing hair` 与 `HAIR_UP` 中的 `hairpin`。
+- **残影全通道根治**：清理 `directorExemplarLibrary.ts` 的 `D13`/`D52` 并调整 `D35`/`D47`/`D48`/`D51` 为第一人称/单焦点示范；新建 `src/autoTag/visualEffects.ts` 正向全通道清洗运动线/残影/动态视角（不误伤 `blurred background`/`dynamic lighting` 及负向词）；`protocol.ts` 补齐 `slap` 动词归一与 `syncPair` 按 `contactKey` 去重。
+- **三人坐标与画师错填修复**：`nai.ts` `shouldSpreadGroupCoords()` 禁用近距接触/POV/前后景分层/左右冲突三人帧的强制坐标，新增 `analyzeNaiFrameBudget()`；`composer.ts` 扩展 `horizontalSlot()`；新建 `src/backends/naiStyleAnalysis.ts`（含数字开头画师名如 `0.60::96yottea::` 支持）并在 `NaiPanel.vue` / `NaiArtistLibrary.vue` 提供非破坏性「预览拆分 → 移回画师串」按钮；`exportReport.ts` 按 `promptHash`/`sourceLine`/阵容景别对齐 `diagnosticShotId`。
+- **提示词瘦身升级**：`src/v3/prompts.ts` 同步更新三份系统提示词（`V3_SINGLE_SYSTEM` 从 3999 字瘦身至 **3899 字 / 1751 est tokens**），引入 `viewer`、单核心静止帧、未写手位不编造、约 18~28 词单句 `Base.nl` 与第一人称单女 JSON 示例。
+
+#### 4. ✅ 167 帧真实样本量化回放与全量验证
+- **全量校验**：`npm run typecheck` 0 错；`npm test` **115/115 测试文件、3,299 通过 | 3 跳过**（净增 90 条新测试）；`npm run build` 通过。
+- **《韩娱》167 帧实测回放结果**：
+  - 纯男帧拦截：`12 → 0`（12/12 拦截，155 含女角帧 0 误杀）；
+  - 女角头发劈裂（188 槽位）：`126 → 0`；首件常驻发饰 `extra[0]` 被裁：`95+ → 0`；
+  - 残影/运动线/动态视角：`6 → 0`（`F1_0`/`F4_0`/`F11_1`/`F18_2`/`F20_4`/`F29_0` 全清零，`F1_0` 双重 `slap` 合并为唯一配对）；
+  - 三人错位坐标：`F24_5` 与 `F29_1` `use_coords` 均变为 `false`；
+  - 真实用户 `quality` 画师拆分：全部 10 个权重块 / 11 个画师名（含 `0.60::96yottea::` 与 `0.50::wanke, mochizuki_kei::`）100% 检出，保留 `-3::artist_collaboration::` 与 `2.00::full_color::`。
+
+#### 5. 🎯 下版实测重点复验样本
+- 实测切到 `v3.5.0` 并点「预览拆分 → 移回画师串」后，重点复核：纯男楼是否零出图、男女互动是否默认进男主/指定旁观者 POV、长楼连画同一女角发长/发型/发饰是否稳定、扇耳光等激烈动作是否零残影、`Base.nl` 长度是否稳定在 18–32 词。
+
+---
+
 ## 五、新版本实测追加模板（下次实测直接复制使用）
 
 ```markdown

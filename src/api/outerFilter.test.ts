@@ -4,12 +4,19 @@ import {
   detectContentFilter,
   detectSafetyRefusal,
   getRememberedOuterFilterTier,
+  isSuspectedSilentZeroRefusal,
   rememberOuterFilterTier,
   sanitizeMessagesForOuterFilter,
   sanitizeTextForOuterFilter,
 } from './outerFilter';
 
 describe('outerFilter 检测与自然脱敏', () => {
+  it('仅当明确排除女角候选时豁免长楼零帧', () => {
+    const empty = { storyLength: 1200, maxShots: 2, eventsCount: 1, shotsCount: 0 };
+    expect(isSuspectedSilentZeroRefusal(empty)).toBe(true);
+    expect(isSuspectedSilentZeroRefusal({ ...empty, hasFemaleCandidate: true })).toBe(true);
+    expect(isSuspectedSilentZeroRefusal({ ...empty, hasFemaleCandidate: false })).toBe(false);
+  });
   beforeEach(() => {
     clearOuterFilterMemory();
   });

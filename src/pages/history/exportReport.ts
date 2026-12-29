@@ -24,7 +24,7 @@ import {
   settings,
 } from '@/state/settings';
 import { findV3StateBeforeFloor, readV3FloorState } from '@/v3/storyStore';
-import type { V3FloorStateExtra } from '@/v3/types';
+import type { V3FloorStateExtra, WardrobeFrameDiagnostic } from '@/v3/types';
 import { PLUGIN_VERSION } from '@/version';
 
 export const EXPORT_SCHEMA_VERSION = 1;
@@ -71,6 +71,7 @@ export interface ExportSlotItem {
     after: string;
   };
   image: ExportSlotImage | null;
+  diagnosticShotId?: string;
 }
 
 export interface FloorDiagnosticReport {
@@ -302,17 +303,64 @@ export function listExportableFloors(
 function extractSlotProseContext(rawMes: string, rawTag: string, searchFrom: number): {
   before: string;
   after: string;
+  offset: number;
   nextCursor: number;
 } {
   const idx = rawMes.indexOf(rawTag, searchFrom);
-  if (idx < 0) return { before: '', after: '', nextCursor: searchFrom };
+  if (idx < 0) return { before: '', after: '', offset: idx, nextCursor: searchFrom };
   const beforeSlice = stripImageTags(rawMes.slice(Math.max(0, idx - 700), idx)).trim();
   const afterSlice = stripImageTags(rawMes.slice(idx + rawTag.length, idx + rawTag.length + 500)).trim();
   return {
     before: beforeSlice.slice(-450),
     after: afterSlice.slice(0, 350),
+    offset: idx,
     nextCursor: idx + rawTag.length,
   };
+}
+
+type MatchableWardrobeDiagnostic = WardrobeFrameDiagnostic & { promptHash?: string; sourceLine?: number };
+
+const FRAMING_TAG = /^(?:(?:extreme )?close ?up|portrait|upper body|lower body|(?:wide )?medium shot|cowboy shot|full body|wide shot|long shot)$/;
+
+function wardrobeSignature(names: string[], framing: string): string {
+  const cast = [...new Set(names.map(name => name.trim().toLowerCase()).filter(Boolean))].sort();
+  return JSON.stringify([cast, framing]);
+}
+
+function linkWardrobeDiagnostics(
+  slots: ExportSlotItem[],
+  sourceLines: Array<number | undefined>,
+  diagnostics: readonly MatchableWardrobeDiagnostic[],
+): void {
+  const normalizeFraming = (text: string) => text.trim().toLowerCase().replace(/[_\s-]+/g, ' ').replace(/close ?up/g, 'close up');
+  const slotSignatures = slots.map(({ parsed }) => wardrobeSignature(
+    parsed.characters.map(character => character.name),
+    parsed.tag.split(',').map(normalizeFraming).find(tag => FRAMING_TAG.test(tag)) ?? '',
+  ));
+  const available = new Set(diagnostics.filter(diagnostic => typeof diagnostic?.shotId === 'string' && diagnostic.shotId));
+  const passes: Array<(diagnostic: MatchableWardrobeDiagnostic, slot: ExportSlotItem) => boolean> = [
+    (diagnostic, slot) => diagnostic.promptHash === slot.hash,
+    (diagnostic, slot) => !diagnostic.promptHash && diagnostic.sourceLine !== undefined &&
+      diagnostic.sourceLine === sourceLines[slot.seq],
+    (diagnostic, slot) => slot.parsed.kind !== 'comic' && (!diagnostic.promptHash || diagnostic.promptHash === slot.hash) &&
+      (diagnostic.sourceLine === undefined || diagnostic.sourceLine === sourceLines[slot.seq]) &&
+      Array.isArray(diagnostic.actors) && typeof diagnostic.framing === 'string' &&
+      wardrobeSignature(diagnostic.actors.map(actor => actor.canonical), normalizeFraming(diagnostic.framing)) ===
+        slotSignatures[slot.seq],
+  ];
+
+  // Resolve stronger matches across the entire floor before consulting weaker evidence.
+  for (const matches of passes) {
+    const unmatched = slots.filter(slot => slot.diagnosticShotId === undefined);
+    const pairs = unmatched.map(slot => ({ slot, candidates: [...available].filter(diagnostic => matches(diagnostic, slot)) }));
+    for (const { slot, candidates } of pairs) {
+      if (candidates.length !== 1) continue;
+      const [diagnostic] = candidates;
+      if (pairs.some(pair => pair.slot !== slot && pair.candidates.includes(diagnostic))) continue;
+      slot.diagnosticShotId = diagnostic.shotId;
+      available.delete(diagnostic);
+    }
+  }
 }
 
 function findPrevFloorTail(chat: readonly STMessage[], floor: number): string {
@@ -367,11 +415,23 @@ export function buildFloorDiagnosticReport(opts: BuildFloorDiagnosticOptions): F
   const imgStore = msg ? readStore(msg) : null;
 
   const rawTags = parseImageTags(rawText);
+  const after = readV3FloorState(msg);
+  const sourceLines: Array<number | undefined> = [];
+  let sourceLine = 0;
   let cursor = 0;
   const slots: ExportSlotItem[] = rawTags.map((rawTag, seq) => {
     const hash = promptHash(rawTag);
     const parsed = parseImageTagContent(rawTag);
     const ctxSlice = extractSlotProseContext(rawText, rawTag, cursor);
+    if (ctxSlice.offset >= 0) {
+      const between = rawText.slice(cursor, ctxSlice.offset);
+      sourceLine += (between.match(/\r\n|\r|\n/g) ?? []).length;
+      // injectImageTags prepends one line break per standalone tag, even on a shared source line.
+      if (/[\r\n][\t ]*$/.test(between) && /^[\t ]*(?:\r\n|\r|\n|$)/.test(rawText.slice(ctxSlice.nextCursor))) {
+        sourceLine--;
+      }
+      sourceLines[seq] = sourceLine;
+    }
     cursor = ctxSlice.nextCursor;
 
     const fresh = latestEntry(imgStore, swipeId, hash, seq);
@@ -397,6 +457,7 @@ export function buildFloorDiagnosticReport(opts: BuildFloorDiagnosticOptions): F
       image,
     };
   });
+  if (after?.wardrobeDiagnostics?.length) linkWardrobeDiagnostics(slots, sourceLines, after.wardrobeDiagnostics);
 
   const matched = historyRecords
     .filter(r => extractFloorFromRecord(r) === floor)
@@ -425,7 +486,7 @@ export function buildFloorDiagnosticReport(opts: BuildFloorDiagnosticOptions): F
     slots,
     v3State: {
       before: findV3StateBeforeFloor(chat, floor),
-      after: readV3FloorState(msg),
+      after,
     },
     historyRecords: {
       llm: matched.filter((r): r is LlmRecord => r.kind === 'llm'),
