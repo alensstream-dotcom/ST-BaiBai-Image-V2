@@ -8,7 +8,44 @@ export type GenderKind = 'girl' | 'boy' | 'other';
 
 export type BodySource = 'explicit' | 'inferred';
 
-export type WardrobePatchMode = 'replace_all' | 'patch' | 'undress_all';
+export type WardrobeSource = 'explicit' | 'inferred' | 'template';
+
+export type WardrobePatchMode = 'replace_all' | 'patch' | 'undress_all' | 'use_preset' | 'observe';
+
+export type OuterClosure = 'closed' | 'open';
+export type OuterPlacement = 'worn' | 'draped' | 'waist' | 'held';
+export type SleeveStyle = 'normal' | 'rolled';
+export type CollarStyle = 'normal' | 'open';
+
+export type ConditionSlot = 'outer' | 'dress' | 'top' | 'bottom' | 'legwear' | 'footwear';
+
+/** 跨楼持续的穿戴态（不随 2 楼瞬态污损过期，直到剧情改变） */
+export interface WardrobeWearState {
+  outerClosure?: OuterClosure;
+  outerPlacement?: OuterPlacement;
+  sleeves?: SleeveStyle;
+  collar?: CollarStyle;
+}
+
+/** 附着在具体衣物槽位上的局部污损/淋湿（脱掉该衣物时自动脱离，绝不传染内搭） */
+export type SlotConditionMap = Partial<Record<ConditionSlot, string[]>>;
+
+/** 命名套装预设：用于跨数十/数百楼 100% 精准复现校服、运动服、睡衣、常服等 */
+export interface OutfitPreset {
+  id: string;
+  name: string;
+  occasion?: string;
+  source: WardrobeSource;
+  outer: string;
+  dress: string;
+  top: string;
+  bottom: string;
+  legwear: string;
+  footwear: string;
+  innerwear: string;
+  accessory: string;
+  wear?: WardrobeWearState;
+}
 
 export type CameraKind = 'pov' | 'third_person';
 
@@ -53,6 +90,14 @@ export interface WardrobeRecord {
   stateUpdatedAt?: number;
   /** 仅供本地公共场景投影，不属于当前衣槽或模型上下文。 */
   lastClothed?: Partial<Record<'outer' | 'dress' | 'top' | 'bottom' | 'legwear' | 'footwear', string>>;
+  /** 当前衣橱可信度（explicit > inferred > template），用于后期 observe 精细补全。 */
+  source?: WardrobeSource;
+  /** 当前激活的命名套装 ID（如 O01，实体存于 V3StoryStore.closets）。 */
+  activePresetId?: string;
+  /** 跨楼持续的穿戴态（外套开合/搭肩/系腰/手持/卷袖/松领）。 */
+  wear?: WardrobeWearState;
+  /** 附着在具体衣物槽位上的污损/淋湿条件（脱衣时随该槽清空，不传染其他衣物）。 */
+  slotConditions?: SlotConditionMap;
 }
 
 export interface SceneRecord {
@@ -64,6 +109,22 @@ export interface SceneRecord {
 
 export interface WardrobePatchInput {
   mode?: WardrobePatchMode;
+  /** 切回衣橱里已保存的命名套装（如 "O01" 或 "校服"）。 */
+  usePreset?: string;
+  /** 新建或重命名套装时的简短名称（如 "校服"、"运动服"、"风衣常服"）。 */
+  presetName?: string;
+  /** 场合标签（daily/school/work/gym/home/sleep/swim/formal/hospital）。 */
+  occasion?: string;
+  /** 服装事实来源（explicit/inferred/template）。 */
+  source?: WardrobeSource;
+  /** 持久穿戴态增量，填 null 表示恢复默认穿戴态。 */
+  wear?: WardrobeWearState | null;
+  /** 单件槽位污损增量，填 null 表示清空单件污损。 */
+  slotConditions?: SlotConditionMap | null;
+  /** 增量追加可换配饰（不影响其余既有配饰）。 */
+  addAccessory?: string[];
+  /** 精准移除指定配饰（不影响其余既有配饰）。 */
+  removeAccessory?: string[];
   outer?: string | null;
   dress?: string | null;
   top?: string | null;
@@ -141,6 +202,8 @@ export interface ShotCharacterSnapshot {
   gender: GenderKind;
   body: BodyRecord | null;
   wardrobe: WardrobeRecord | null;
+  /** 当前激活套装的简短展示名（仅用于诊断，不污染提示词）。 */
+  activePresetName?: string;
   /** 仅在当前事件取镜时使用，不写入档案或模型请求。 */
   eyewearOff?: boolean;
 }
@@ -149,6 +212,8 @@ export interface ShotSnapshot {
   shotId: string;
   eventId: string;
   timeline: TimelineKind;
+  /** 本镜头所属楼层号（可选，用于区分当楼显式特殊穿着与隔楼残留）。 */
+  floor?: number;
   pos: string;
   worldId: string;
   worldEra: WorldEra;
@@ -160,6 +225,39 @@ export interface ShotSnapshot {
   action: string;
   evidence: string;
   characters: ShotCharacterSnapshot[];
+}
+
+export type SlotVisibilityLevel = 'FULL' | 'PARTIAL' | 'HIDDEN';
+
+export interface SlotVisibilityEntry {
+  slot: string;
+  level: SlotVisibilityLevel;
+  reason?: string;
+  compiled?: string;
+}
+
+export interface ActorWardrobeDiagnostic {
+  id: string;
+  canonical: string;
+  activePresetId?: string;
+  activePresetName?: string;
+  source?: WardrobeSource;
+  wear?: WardrobeWearState;
+  restoredPublic?: boolean;
+  visibility: SlotVisibilityEntry[];
+  removedMotionConflicts: string[];
+  removedActorNlConflicts: string[];
+  finalClothingTags: string[];
+  estimatedClothingTokens: number;
+}
+
+export interface WardrobeFrameDiagnostic {
+  shotId: string;
+  framing: string;
+  backView: boolean;
+  removedSceneConflicts: string[];
+  removedBaseNlConflicts: string[];
+  actors: ActorWardrobeDiagnostic[];
 }
 
 export interface Stage2CharacterPayload {
@@ -210,6 +308,8 @@ export interface V3StoryStoreSnapshot {
   identities: Array<[string, IdentityRecord]>;
   bodies: Array<[string, BodyRecord]>;
   wardrobes: Array<[string, WardrobeRecord]>;
+  /** 可选角色命名套装衣橱（v3.4.0 新增，旧快照缺失时自动从 wardrobes/lastClothed 幂等迁移）。 */
+  closets?: Array<[string, OutfitPreset[]]>;
   lastScene: SceneRecord;
 }
 
@@ -219,6 +319,8 @@ export interface V3FloorStateExtra {
   floor: number;
   worldId: string;
   snapshot: V3StoryStoreSnapshot;
+  /** 本楼逐镜服装编译诊断（可选，供楼层诊断导出排查穿帮/遮挡/冲突清洗）。 */
+  wardrobeDiagnostics?: WardrobeFrameDiagnostic[];
 }
 
 export interface V3SentenceAnchor {
@@ -249,6 +351,8 @@ export interface Stage1PromptOptions {
   stage1SystemPrompt?: string;
   /** 动态生成的同世界女角外貌总表与未占用 8 维特征建议池（不占常驻系统提示词字数）。 */
   appearanceGuideText?: string;
+  /** 动态生成的本楼在场角色带槽位锁定衣橱总表（独立于 1500 字核心记忆，避免被长外貌截断）。 */
+  wardrobeGuideText?: string;
   bookMemoryText?: string;
   userNote?: string;
   /** 选段/单槽局部任务说明 */

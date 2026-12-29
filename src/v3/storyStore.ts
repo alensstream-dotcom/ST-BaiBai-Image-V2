@@ -2,16 +2,22 @@ import { tokenKey } from '@/autoTag/visibilityMask';
 import type { STMessage } from '@/st/context';
 import { buildAppearanceDiversityGuide, mergeBodySlotPreservingDims } from './appearancePool';
 import type {
-  BodyPatchInput, BodyRecord, IdentityRecord, IdentityUpdateInput, SceneRecord, ShotSnapshot,
-  Stage1EventInput, Stage1Output, Stage2ShotPayload, V3FloorStateExtra, V3StoryStoreSnapshot,
-  WardrobePatchInput, WardrobeRecord, WorldRecord,
+  BodyPatchInput, BodyRecord, ConditionSlot, IdentityRecord, IdentityUpdateInput, OutfitPreset,
+  SceneRecord, ShotSnapshot, SlotConditionMap, Stage1EventInput, Stage1Output, Stage2ShotPayload,
+  V3FloorStateExtra, V3StoryStoreSnapshot, WardrobeFrameDiagnostic, WardrobePatchInput, WardrobeRecord,
+  WardrobeSource, WardrobeWearState, WorldRecord,
 } from './types';
+import {
+  buildWardrobeTemplateSuggestions, getWardrobeTemplateById, templateToPreset,
+} from './wardrobePool';
 
 export const BBI_V3_STATE_EXTRA_KEY = 'bbi_v3_state';
 
 export const SLOTS = ['outer', 'dress', 'top', 'bottom', 'legwear', 'footwear', 'innerwear', 'accessory'] as const;
+export const CONDITION_SLOTS: readonly ConditionSlot[] = ['outer', 'dress', 'top', 'bottom', 'legwear', 'footwear'] as const;
 const LOOK = ['hair', 'eyes', 'body', 'extra'] as const;
 const SCENE = ['location', 'timeOfDay', 'summary'] as const;
+const MAX_PRESETS_PER_CHARACTER = 12;
 const trim = (s?: string) => s?.trim() ?? '';
 const unique = (values: string[]) => [...new Set(values.filter(Boolean))];
 const emptyScene = (worldId: string): SceneRecord => ({ worldId, location: '', timeOfDay: '', summary: '' });
@@ -327,12 +333,176 @@ const TRANSIENT = new RegExp(
   + '|scuffed|torn|ripped|disheveled|messy|rumpled|wrinkled|flower crown|vine crown|crying'
   + '|flushed|frightened|pale|anxious|embarrassed|shy|angry|shocked|plastic bag|head covered|covered with'
   + '|blindfold(?:ed)?|gagged|handcuffed|tied up|bound|in sea|in water|lying on|drunk|aroused|just woke up'
-  + '|sleeping|unconscious|asleep|passed out|fainted|half undressed|unbuttoned|unzipped|open fly'
+  + '|sleeping|unconscious|asleep|passed out|fainted|half undressed|unbuttoned (?:shirt|blouse|pants|trousers|fly)|unzipped|open fly'
   + '|lowered (?:trousers|pants)|(?:pants|trousers) down|pulled down pants|exposed (?:penis|pussy|breasts)'
   + '|(?:semen|cum)[- ]?stained|cum on|torn crotch'
   + '|exposed makeshift bomb vest|dead|erection)\\b|' + TRANSIENT_MARK.source,
 );
 const transient = (tag: string) => TRANSIENT.test(words(tag));
+
+const SOURCE_RANK: Record<WardrobeSource, number> = { template: 1, inferred: 2, explicit: 3 };
+
+function cleanWearState(wear?: WardrobeWearState | null): WardrobeWearState | undefined {
+  if (!wear) return undefined;
+  const out: WardrobeWearState = {};
+  if (wear.outerClosure === 'open' || wear.outerClosure === 'closed') out.outerClosure = wear.outerClosure;
+  if (wear.outerPlacement === 'worn' || wear.outerPlacement === 'draped'
+    || wear.outerPlacement === 'waist' || wear.outerPlacement === 'held') {
+    out.outerPlacement = wear.outerPlacement;
+  }
+  if (wear.sleeves === 'normal' || wear.sleeves === 'rolled') out.sleeves = wear.sleeves;
+  if (wear.collar === 'normal' || wear.collar === 'open') out.collar = wear.collar;
+  return Object.keys(out).length ? out : undefined;
+}
+
+function cleanSlotConditions(map?: SlotConditionMap | null): SlotConditionMap | undefined {
+  if (!map) return undefined;
+  const out: SlotConditionMap = {};
+  for (const slot of CONDITION_SLOTS) {
+    const raw = map[slot];
+    if (!Array.isArray(raw)) continue;
+    const cleaned = unique(raw.flatMap(stableStateTags));
+    if (cleaned.length) out[slot] = cleaned;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+function cloneSlotConditions(map?: SlotConditionMap): SlotConditionMap | undefined {
+  if (!map) return undefined;
+  const out: SlotConditionMap = {};
+  for (const slot of CONDITION_SLOTS) {
+    if (map[slot]?.length) out[slot] = [...map[slot]!];
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+function mergeSlotConditions(
+  base: SlotConditionMap | undefined,
+  patch: SlotConditionMap | null | undefined,
+): SlotConditionMap | undefined {
+  if (patch === null) return undefined;
+  if (!patch) return cloneSlotConditions(base);
+  const next: SlotConditionMap = cloneSlotConditions(base) ?? {};
+  for (const slot of CONDITION_SLOTS) {
+    if (!(slot in patch)) continue;
+    const raw = patch[slot];
+    if (!raw || !raw.length) {
+      delete next[slot];
+      continue;
+    }
+    const cleaned = unique(raw.flatMap(stableStateTags));
+    if (cleaned.length) next[slot] = cleaned;
+    else delete next[slot];
+  }
+  return Object.keys(next).length ? next : undefined;
+}
+
+function applyAccessoryDelta(current: string, add?: string[], remove?: string[]): string {
+  let items = splitVisualTags(current);
+  if (remove?.length) {
+    const needles = remove.map(r => words(r)).filter(Boolean);
+    items = items.filter(item => {
+      const k = words(item);
+      return !needles.some(needle => k === needle || k.includes(needle));
+    });
+  }
+  if (add?.length) {
+    const seen = new Set(items.map(tokenKey));
+    for (const raw of add) {
+      for (const tag of splitVisualTags(raw).filter(isStableTag)) {
+        const key = tokenKey(tag);
+        if (!seen.has(key)) {
+          seen.add(key);
+          items.push(tag);
+        }
+      }
+    }
+  }
+  return items.join(', ');
+}
+
+function clonePreset(preset: OutfitPreset): OutfitPreset {
+  return {
+    ...preset,
+    ...(preset.wear && { wear: { ...preset.wear } }),
+  };
+}
+
+function findMatchingPreset(closet: readonly OutfitPreset[] | undefined, query: string): OutfitPreset | undefined {
+  const q = trim(query);
+  if (!q || !closet?.length) return undefined;
+  const upper = q.toUpperCase();
+  const byId = closet.find(p => p.id.toUpperCase() === upper);
+  if (byId) return byId;
+  const lower = q.toLowerCase();
+  const exactName = closet.find(p => p.name.toLowerCase() === lower);
+  if (exactName) return exactName;
+  return closet.find(p => p.name.toLowerCase().includes(lower) || lower.includes(p.name.toLowerCase()));
+}
+
+export function inferPresetName(
+  outfit: Pick<WardrobeRecord, 'outer' | 'dress' | 'top' | 'bottom' | 'innerwear'>,
+  explicitName?: string,
+  occasion?: string,
+  existingCount = 0,
+): string {
+  const custom = trim(explicitName);
+  if (custom) {
+    if (custom.length <= 32) return custom;
+    const cut = custom.slice(0, 32);
+    const spaceIdx = cut.lastIndexOf(' ');
+    return spaceIdx >= 12 ? cut.slice(0, spaceIdx) : cut;
+  }
+  const all = [outfit.outer, outfit.dress, outfit.top, outfit.bottom, outfit.innerwear].map(words).join(', ');
+  if (occasion === 'school' || /\b(?:school (?:uniform|blazer|shirt|skirt)|sailor (?:uniform|blouse|collar)|academy)\b|校服/.test(all)) return '校服';
+  if (occasion === 'gym' || /\b(?:tracksuit|track jacket|athletic|gym (?:wear|uniform)|sportswear)\b|运动服|运动装/.test(all)) return '运动服';
+  if (occasion === 'swim' || SWIMWEAR.test(all)) return '泳装';
+  if (occasion === 'sleep' || SLEEPWEAR.test(all)) return '睡衣';
+  if (occasion === 'hospital' || HOSPITAL_WEAR.test(all)) return '病号服';
+  if (occasion === 'formal' || /\b(?:evening gown|ball gown|formal dress|tuxedo)\b|礼服/.test(all)) return '礼服';
+  if (occasion === 'work' || /\b(?:suit jacket|pencil skirt|office|business suit)\b|西装|职业装/.test(all)) return '职场正装';
+  if (occasion === 'home' || /\b(?:lounge|loungewear|indoor slippers)\b|居家服/.test(all)) return '居家服';
+  if (outfit.outer && /\btrench|overcoat|wool coat\b/i.test(outfit.outer)) return '风衣日常装';
+  if (outfit.outer && /\bcardigan\b/i.test(outfit.outer)) return '开衫日常装';
+  if (outfit.outer && /\bjacket|blazer\b/i.test(outfit.outer)) return '夹克日常装';
+  if (outfit.dress) return '连衣裙装';
+  return existingCount === 0 ? '日常装' : `日常装${existingCount + 1}`;
+}
+
+export function inferPresetOccasion(
+  outfit: Pick<WardrobeRecord, 'outer' | 'dress' | 'top' | 'bottom' | 'innerwear'>,
+  explicitOccasion?: string,
+): string {
+  const custom = trim(explicitOccasion).toLowerCase();
+  if (custom) return custom;
+  const all = [outfit.outer, outfit.dress, outfit.top, outfit.bottom, outfit.innerwear].map(words).join(', ');
+  if (SWIMWEAR.test(all)) return 'swim';
+  if (SLEEPWEAR.test(all)) return 'sleep';
+  if (HOSPITAL_WEAR.test(all)) return 'hospital';
+  if (/\b(?:school|sailor|academy)\b|校服/.test(all)) return 'school';
+  if (/\b(?:tracksuit|athletic|gym|sportswear)\b|运动/.test(all)) return 'gym';
+  if (/\b(?:evening gown|ball gown|formal)\b|礼服/.test(all)) return 'formal';
+  if (/\b(?:lounge|loungewear)\b|居家/.test(all)) return 'home';
+  if (/\b(?:business suit|pencil skirt|office)\b|职场/.test(all)) return 'work';
+  return 'daily';
+}
+
+function samePresetSignature(a: Pick<OutfitPreset, typeof SLOTS[number]>, b: Pick<OutfitPreset, typeof SLOTS[number]>): boolean {
+  return (['outer', 'dress', 'top', 'bottom'] as const).every(k => words(a[k]) === words(b[k]));
+}
+
+function allocatePresetId(closet: readonly OutfitPreset[]): string {
+  const used = new Set(closet.map(p => p.id.toUpperCase()));
+  for (let i = 1; ; i++) {
+    const id = 'O' + String(i).padStart(2, '0');
+    if (!used.has(id)) return id;
+  }
+}
+
+function presetSummary(preset: OutfitPreset): string {
+  const main = [preset.outer, preset.dress, preset.top, preset.bottom].filter(Boolean).slice(0, 2);
+  return `${preset.id} ${preset.name}${main.length ? '(' + main.join(' / ') + ')' : ''}`;
+}
 
 function wardrobeAt(outfit: WardrobeRecord | undefined, floor: number) {
   if (!outfit?.state.length) return outfit;
@@ -384,6 +554,9 @@ export const SWIMWEAR = /\b(?:swimsuit|bikini|one[ -]piece|swim trunks|swimwear)
 export const SLEEPWEAR = /\b(?:pajamas?|pyjamas?|nightgown|nightdress|sleepwear|bathrobe|bath towel|shower cap)\b/;
 export const HOSPITAL_WEAR = /\b(?:hospital gown|hospital pants|patient gown|patient uniform)\b/;
 export const APRON_WEAR = /\b(?:kitchen apron|apron)\b/;
+const OVER_TOP_DRESS = /\b(?:pinafore|jumper dress|suspender skirt|overall dress|overalls|apron dress|salopette)\b|背带裙|吊带罩裙/i;
+const REDUNDANT_DRESS_SKIRT = /\bskirt\b|裙/i;
+const NON_SKIRT_BOTTOM = /\b(?:pants|jeans|shorts|trousers|leggings|slacks|culottes)\b|裤/i;
 
 export function isSpecialSceneGarment(value: string): boolean {
   const key = words(value);
@@ -424,30 +597,122 @@ function clothingHistory(outfit: WardrobeRecord, previous: WardrobeRecord['lastC
   return everydayClothes(outfit) ?? previous;
 }
 
-export function mergeWardrobe(old: WardrobeRecord | undefined, patch: WardrobePatchInput, floor: number) {
-  const mode = patch.mode ?? 'patch';
-  const base = mode === 'patch' ? wardrobeAt(old, floor) : undefined;
+function syncWearAndConditionsOnSlotChange(
+  next: WardrobeRecord,
+  old: WardrobeRecord | undefined,
+  cleared: (key: typeof SLOTS[number]) => boolean,
+) {
+  if (next.slotConditions) {
+    const conds: SlotConditionMap = { ...next.slotConditions };
+    for (const slot of CONDITION_SLOTS) {
+      if (cleared(slot) || !next[slot].trim() || (old && old[slot] && next[slot] !== old[slot])) {
+        delete conds[slot];
+      }
+    }
+    if (Object.keys(conds).length) next.slotConditions = conds;
+    else delete next.slotConditions;
+  }
+  if (next.wear && (cleared('outer') || !next.outer.trim())) {
+    const w: WardrobeWearState = { ...next.wear };
+    delete w.outerClosure;
+    delete w.outerPlacement;
+    if (Object.keys(w).length) next.wear = w;
+    else delete next.wear;
+  }
+}
+
+export function mergeWardrobe(
+  old: WardrobeRecord | undefined,
+  patch: WardrobePatchInput,
+  floor: number,
+  closet?: readonly OutfitPreset[],
+) {
+  const effectiveMode = patch.mode ?? (trim(patch.usePreset) ? 'use_preset' : 'patch');
+  const previous = old && clothingHistory(old, old.lastClothed);
+
+  if (effectiveMode === 'undress_all') {
+    const bare: WardrobeRecord = {
+      outer: '', dress: '', top: '', bottom: '', legwear: '', footwear: '', innerwear: '', accessory: '',
+      state: [], updatedAt: floor,
+    };
+    if (previous) bare.lastClothed = { ...previous };
+    return bare;
+  }
+
+  if (
+    effectiveMode !== 'patch'
+    && effectiveMode !== 'replace_all'
+    && effectiveMode !== 'use_preset'
+    && effectiveMode !== 'observe'
+  ) {
+    throw new TypeError('未知衣橱模式 ' + effectiveMode);
+  }
+
+  // 1) 解析基底：use_preset 优先查角色衣橱，再查本地模板池 ID；未命中则安全退回 patch 保底不清空！
+  let resolvedMode: 'patch' | 'replace_all' | 'observe' = effectiveMode === 'use_preset' ? 'patch' : effectiveMode;
+  let base: WardrobeRecord | undefined;
+  let switchedPreset = false;
+
+  if (effectiveMode === 'use_preset') {
+    const query = trim(patch.usePreset);
+    const matchedPreset = query ? findMatchingPreset(closet, query) : undefined;
+    const matchedTemplate = !matchedPreset && query ? getWardrobeTemplateById(query) : undefined;
+    const targetPreset = matchedPreset ?? (matchedTemplate ? templateToPreset(matchedTemplate, '') : undefined);
+    if (targetPreset) {
+      switchedPreset = true;
+      base = {
+        outer: targetPreset.outer,
+        dress: targetPreset.dress,
+        top: targetPreset.top,
+        bottom: targetPreset.bottom,
+        legwear: targetPreset.legwear,
+        footwear: targetPreset.footwear,
+        innerwear: targetPreset.innerwear,
+        accessory: targetPreset.accessory,
+        state: [],
+        updatedAt: floor,
+        ...(targetPreset.id && { activePresetId: targetPreset.id }),
+        source: targetPreset.source,
+        ...(targetPreset.wear && { wear: { ...targetPreset.wear } }),
+      };
+    } else {
+      // 未命中任何套装时保守退回现有衣橱，绝不置空变裸体
+      base = wardrobeAt(old, floor);
+    }
+  } else if (effectiveMode === 'patch' || effectiveMode === 'observe') {
+    base = wardrobeAt(old, floor);
+  }
+
   const next: WardrobeRecord = {
     outer: '', dress: '', top: '', bottom: '', legwear: '', footwear: '', innerwear: '', accessory: '',
-    ...base, state: [...(base?.state ?? [])], updatedAt: floor,
+    ...base,
+    state: [...(base?.state ?? [])],
+    updatedAt: floor,
+    ...(base?.wear && { wear: { ...base.wear } }),
+    ...(base?.slotConditions && { slotConditions: cloneSlotConditions(base.slotConditions) }),
   };
-  const previous = old && clothingHistory(old, old.lastClothed);
-  if (mode === 'undress_all') {
-    if (previous) next.lastClothed = { ...previous };
-    return next;
+  if (resolvedMode === 'replace_all') {
+    delete next.wear;
+    delete next.slotConditions;
+    delete next.activePresetId;
+    delete next.source;
   }
-  if (mode !== 'patch' && mode !== 'replace_all') throw new TypeError('未知衣橱模式 ' + mode);
+
   const cleared = (key: typeof SLOTS[number]) => patch[key] === null || patch.clearSlots?.includes(key)
     || (key === 'legwear' && EMPTY_VISUAL.test(trim(patch.legwear ?? '')));
   const inner: string[] = [];
+  const incomingRank = SOURCE_RANK[patch.source ?? (resolvedMode === 'observe' ? 'explicit' : 'inferred')];
+  const existingRank = SOURCE_RANK[next.source ?? 'inferred'];
+
   for (const key of SLOTS) {
     const value = patch[key];
-    if (cleared(key)) next[key] = '';
-    else if (value) {
+    if (cleared(key)) {
+      if (resolvedMode !== 'observe') next[key] = '';
+    } else if (value) {
       let parts = splitVisualTags(value).filter(isStableTag);
       if (key === 'bottom') {
         const { bottom, legwear } = splitBottom(parts);
-        if (legwear.length && (mode === 'patch' || bottom.length)) {
+        if (legwear.length && (resolvedMode !== 'replace_all' || bottom.length)) {
           // legwear 在 bottom 之后处理，明写的袜装或清空指令仍优先。
           next.legwear = legwear.join(', ');
           parts = bottom;
@@ -455,7 +720,13 @@ export function mergeWardrobe(old: WardrobeRecord | undefined, patch: WardrobePa
       }
       const garment = parts.join(', ');
       if (!garment) continue;
-      if (mode === 'patch' && next[key]) {
+      if (resolvedMode === 'observe') {
+        if (isGenericGarment(garment)) continue;
+        if (next[key] && incomingRank < existingRank) continue;
+        next[key] = garment;
+        continue;
+      }
+      if (resolvedMode === 'patch' && next[key]) {
         if ((key === 'top' || key === 'bottom') && isPureInnerwear(garment, key)) {
           inner.push(garment);
           continue;
@@ -465,18 +736,78 @@ export function mergeWardrobe(old: WardrobeRecord | undefined, patch: WardrobePa
       next[key] = garment;
     }
   }
+
+  // 独立配饰增删：addAccessory / removeAccessory 绝不冲掉其余未提及配饰。
+  if (patch.addAccessory?.length || patch.removeAccessory?.length) {
+    next.accessory = applyAccessoryDelta(next.accessory, patch.addAccessory, patch.removeAccessory);
+  }
+
+  // 连衣裙与上下装互斥防叠穿：
+  // 1) 跨轮 patch 换穿连衣裙时，自动清空旧上下装（背带裙/罩裙保留内搭 top，仅清 bottom）；
+  // 2) 跨轮 patch 同时换穿具体新上下装时，自动清空旧连衣裙；
+  // 3) 同一次补丁里同时写连衣裙与重复裙摆描述（无独立上衣、bottom 仅为裙）时，去重清空冗余 bottom。
+  const newDress = !cleared('dress') && isSpecificGarment(patch.dress ?? '');
+  const newTop = !cleared('top') && isSpecificGarment(patch.top ?? '') && !isPureInnerwear(patch.top ?? '', 'top');
+  const newBottom = !cleared('bottom') && isSpecificGarment(patch.bottom ?? '') && !isPureInnerwear(patch.bottom ?? '', 'bottom');
+  const redundantDressSkirt = newDress && newBottom && !newTop && !!next.dress && !OVER_TOP_DRESS.test(next.dress)
+    && REDUNDANT_DRESS_SKIRT.test(next.bottom) && !NON_SKIRT_BOTTOM.test(next.bottom);
+  if (redundantDressSkirt) next.bottom = '';
+  const effectiveNewBottom = newBottom && !redundantDressSkirt;
+  if (resolvedMode === 'patch' && (old || switchedPreset)) {
+    if (newDress && !newTop && !effectiveNewBottom && next.dress) {
+      if (OVER_TOP_DRESS.test(next.dress)) next.bottom = '';
+      else { next.top = ''; next.bottom = ''; }
+    } else if (!newDress && newTop && effectiveNewBottom && next.dress) {
+      next.dress = '';
+    }
+  }
   // 旧快照的袜装可能仍附在裙裤后，清空时一并移除。
-  if (mode === 'patch' && cleared('legwear')) {
+  if (resolvedMode === 'patch' && cleared('legwear')) {
     next.bottom = splitBottom(splitVisualTags(next.bottom)).bottom.join(', ');
   }
   // 明写的内衣槽和清空指令优先；上下两件同时误写时保留两件。
   if (inner.length && !cleared('innerwear') && !trim(patch.innerwear ?? '')) next.innerwear = unique(inner).join(', ');
   // 整套都没有新细节时不叠加占位上衣、裤装。显式清空仍优先，state 沿用整套更新语义。
-  if (mode === 'replace_all' && old && !SLOTS.some(k => isSpecificGarment(next[k]))
+  let revertedReplaceAll = false;
+  if (resolvedMode === 'replace_all' && old && !SLOTS.some(k => isSpecificGarment(next[k]))
     && !(specialOutfit(old) && SLOTS.some(k => next[k]))
     && SLOTS.some(k => isSpecificGarment(old[k]))) {
+    revertedReplaceAll = true;
     for (const key of SLOTS) if (!cleared(key)) next[key] = old[key];
+    if (old.wear) next.wear = { ...old.wear };
+    if (old.activePresetId) next.activePresetId = old.activePresetId;
+    if (old.source) next.source = old.source;
+    if (old.slotConditions) next.slotConditions = cloneSlotConditions(old.slotConditions);
   }
+
+  // 持久穿戴态 wear 合并
+  if (patch.wear === null) {
+    delete next.wear;
+  } else if (patch.wear) {
+    const mergedWear = cleanWearState({ ...(next.wear ?? {}), ...patch.wear });
+    if (mergedWear) next.wear = mergedWear;
+    else delete next.wear;
+  }
+
+  // 单件污损 slotConditions 合并与清槽联动
+  if (patch.slotConditions !== undefined) {
+    const mergedConds = mergeSlotConditions(next.slotConditions, patch.slotConditions);
+    if (mergedConds) next.slotConditions = mergedConds;
+    else delete next.slotConditions;
+  }
+  if (!revertedReplaceAll && resolvedMode !== 'replace_all') {
+    syncWearAndConditionsOnSlotChange(next, switchedPreset ? base : old, cleared);
+  }
+
+  // 来源标注（仅在显式提供或 observe/use_preset 升级时维护，避免污染旧快照）
+  if (patch.source) {
+    next.source = resolvedMode === 'observe' && next.source && SOURCE_RANK[next.source] > SOURCE_RANK[patch.source]
+      ? next.source
+      : patch.source;
+  } else if (resolvedMode === 'observe') {
+    next.source = 'explicit';
+  }
+
   const tags = unique((patch.state ?? []).flatMap(stableStateTags));
   delete next.stateUpdatedAt;
   if (patch.clearState || patch.state === null || patch.clearSlots?.includes('state')) next.state = [];
@@ -631,12 +962,193 @@ function addLook(
   plan.looks.set(id, patches);
 }
 
+function upsertClosetPreset(
+  closetMap: Map<string, OutfitPreset[]>,
+  key: string,
+  outfit: WardrobeRecord,
+  patch: WardrobePatchInput,
+): OutfitPreset | undefined {
+  const effectiveMode = patch.mode ?? (trim(patch.usePreset) ? 'use_preset' : 'patch');
+  const existing = (closetMap.get(key) ?? []).map(clonePreset);
+
+  if (effectiveMode === 'undress_all') return undefined;
+
+  const hasCore = DAILY_CORE.some(slot => isSpecificGarment(outfit[slot]));
+
+  // 1) use_preset 命中已有衣柜套装：不新建；若来自模板池（activePresetId 为空），则落库建新 preset
+  const requestedPreset = trim(patch.usePreset);
+  if (effectiveMode === 'use_preset' && requestedPreset) {
+    const matched = outfit.activePresetId
+      ? existing.find(p => p.id === outfit.activePresetId)
+      : findMatchingPreset(existing, requestedPreset);
+    if (matched) {
+      outfit.activePresetId = matched.id;
+      return matched;
+    }
+    if (!hasCore) return undefined;
+  }
+
+  // 2) observe 后期正文补全细节：若当前激活有套装，直接把新细节回写进该套装
+  if (effectiveMode === 'observe' && outfit.activePresetId) {
+    const target = existing.find(p => p.id === outfit.activePresetId);
+    if (target) {
+      for (const slot of SLOTS) {
+        if (outfit[slot]) target[slot] = outfit[slot];
+      }
+      if (outfit.wear) target.wear = { ...outfit.wear };
+      if (outfit.source && SOURCE_RANK[outfit.source] >= SOURCE_RANK[target.source]) {
+        target.source = outfit.source;
+      }
+      closetMap.set(key, existing);
+      return target;
+    }
+  }
+
+  // 3) patch 模式：保护原有套装不被临时脱外套破坏！仅在衣柜为空且首次凑齐具体衣槽时建 O01，
+  //    或为已有套装的空槽/template 槽温和补全。
+  if (effectiveMode === 'patch' && existing.length > 0) {
+    const current = outfit.activePresetId
+      ? existing.find(p => p.id === outfit.activePresetId)
+      : undefined;
+    if (current) {
+      let changed = false;
+      for (const slot of SLOTS) {
+        if (!current[slot] && outfit[slot] && isSpecificGarment(outfit[slot])) {
+          current[slot] = outfit[slot];
+          changed = true;
+        } else if (
+          current.source === 'template'
+          && patch.source === 'explicit'
+          && patch[slot]
+          && outfit[slot]
+        ) {
+          current[slot] = outfit[slot];
+          current.source = 'explicit';
+          changed = true;
+        }
+      }
+      if (changed) closetMap.set(key, existing);
+      return current;
+    }
+    return undefined;
+  }
+
+  if (!hasCore) return undefined;
+
+  const tpl = requestedPreset ? getWardrobeTemplateById(requestedPreset) : undefined;
+  const presetName = inferPresetName(outfit, patch.presetName ?? tpl?.name, patch.occasion ?? tpl?.occasion, existing.length);
+  const occasion = inferPresetOccasion(outfit, patch.occasion ?? tpl?.occasion);
+  const source: WardrobeSource = outfit.source ?? (tpl ? 'template' : patch.source ?? 'inferred');
+
+  // 若已有同名或核心 4 槽完全相同的套装，原地更新并复用 ID（防止重复刷出一堆一模一样的 O01..O12）
+  const same = existing.find(p =>
+    (trim(patch.presetName) && p.name.toLowerCase() === presetName.toLowerCase())
+    || samePresetSignature(p, outfit),
+  );
+  if (same) {
+    for (const slot of SLOTS) same[slot] = outfit[slot];
+    same.name = presetName;
+    same.occasion = occasion;
+    same.source = SOURCE_RANK[source] >= SOURCE_RANK[same.source] ? source : same.source;
+    if (outfit.wear) same.wear = { ...outfit.wear };
+    else delete same.wear;
+    outfit.activePresetId = same.id;
+    closetMap.set(key, existing);
+    return same;
+  }
+
+  const id = allocatePresetId(existing);
+  const created: OutfitPreset = {
+    id,
+    name: presetName,
+    occasion,
+    source,
+    outer: outfit.outer,
+    dress: outfit.dress,
+    top: outfit.top,
+    bottom: outfit.bottom,
+    legwear: outfit.legwear,
+    footwear: outfit.footwear,
+    innerwear: outfit.innerwear,
+    accessory: outfit.accessory,
+    ...(outfit.wear && { wear: { ...outfit.wear } }),
+  };
+  const updated = [...existing, created];
+  // 超过衣橱上限时淘汰最旧的非激活套装，保留 O01 核心套装优先
+  while (updated.length > MAX_PRESETS_PER_CHARACTER) {
+    const dropIndex = updated.findIndex((p, idx) => idx > 0 && p.id !== id);
+    updated.splice(dropIndex >= 0 ? dropIndex : 0, 1);
+  }
+  outfit.activePresetId = id;
+  closetMap.set(key, updated);
+  return created;
+}
+
+function migrateLegacyClosets(store: V3StoryStore) {
+  for (const [key, outfit] of store.wardrobes) {
+    if (store.closets.has(key)) continue;
+    const list: OutfitPreset[] = [];
+    if (DAILY_CORE.some(slot => isSpecificGarment(outfit[slot]))) {
+      const id = 'O01';
+      list.push({
+        id,
+        name: inferPresetName(outfit, undefined, undefined, 0),
+        occasion: inferPresetOccasion(outfit),
+        source: outfit.source ?? 'inferred',
+        outer: outfit.outer,
+        dress: outfit.dress,
+        top: outfit.top,
+        bottom: outfit.bottom,
+        legwear: outfit.legwear,
+        footwear: outfit.footwear,
+        innerwear: outfit.innerwear,
+        accessory: outfit.accessory,
+        ...(outfit.wear && { wear: { ...outfit.wear } }),
+      });
+      if (!outfit.activePresetId) outfit.activePresetId = id;
+    }
+    if (outfit.lastClothed) {
+      const lc: OutfitPreset = {
+        id: list.length ? 'O02' : 'O01',
+        name: inferPresetName(
+          {
+            outer: outfit.lastClothed.outer ?? '',
+            dress: outfit.lastClothed.dress ?? '',
+            top: outfit.lastClothed.top ?? '',
+            bottom: outfit.lastClothed.bottom ?? '',
+            innerwear: '',
+          },
+          undefined,
+          'daily',
+          list.length,
+        ),
+        occasion: 'daily',
+        source: 'inferred',
+        outer: outfit.lastClothed.outer ?? '',
+        dress: outfit.lastClothed.dress ?? '',
+        top: outfit.lastClothed.top ?? '',
+        bottom: outfit.lastClothed.bottom ?? '',
+        legwear: outfit.lastClothed.legwear ?? '',
+        footwear: outfit.lastClothed.footwear ?? '',
+        innerwear: '',
+        accessory: '',
+      };
+      if (DAILY_CORE.some(slot => isSpecificGarment(lc[slot]))
+        && !list.some(p => samePresetSignature(p, lc))) {
+        list.push(lc);
+      }
+    }
+    if (list.length) store.closets.set(key, list);
+  }
+}
+
 export class V3StoryStore {
   private currentFloor = 0;
   worlds = new Map<string, WorldRecord>();
   identities = new Map<string, IdentityRecord>();
   bodies = new Map<string, BodyRecord>();
   wardrobes = new Map<string, WardrobeRecord>();
+  closets = new Map<string, OutfitPreset[]>();
   lastScene = emptyScene('');
 
   toSnapshot(): V3StoryStoreSnapshot {
@@ -646,8 +1158,15 @@ export class V3StoryStore {
       identities: [...this.identities].map(([key, person]) => [key, { ...person, aliases: [...person.aliases] }]),
       bodies: [...this.bodies].map(([key, body]) => [key, { ...body }]),
       wardrobes: [...this.wardrobes].map(([key, outfit]) => [key, {
-        ...outfit, state: [...outfit.state], ...(outfit.lastClothed && { lastClothed: { ...outfit.lastClothed } }),
+        ...outfit,
+        state: [...outfit.state],
+        ...(outfit.lastClothed && { lastClothed: { ...outfit.lastClothed } }),
+        ...(outfit.wear && { wear: { ...outfit.wear } }),
+        ...(outfit.slotConditions && { slotConditions: cloneSlotConditions(outfit.slotConditions) }),
       }]),
+      ...(this.closets.size > 0 && {
+        closets: [...this.closets].map(([key, list]) => [key, list.map(clonePreset)]),
+      }),
       lastScene: { ...this.lastScene },
     };
   }
@@ -659,6 +1178,7 @@ export class V3StoryStore {
     store.identities = new Map(snap.identities);
     store.bodies = new Map(snap.bodies);
     store.wardrobes = new Map(snap.wardrobes);
+    store.closets = new Map((snap.closets ?? []).map(([key, list]) => [key, list.map(clonePreset)]));
     store.lastScene = snap.lastScene;
     return store;
   }
@@ -682,10 +1202,22 @@ export class V3StoryStore {
     }
     for (const [key, outfit] of store.wardrobes) {
       const hadDetails = hasOutfitDetails(outfit);
-      for (const key of SLOTS) outfit[key] = cleanLook(outfit[key], key);
+      for (const slot of SLOTS) outfit[slot] = cleanLook(outfit[slot], slot);
       outfit.state = outfit.state.flatMap(stableStateTags);
+      if (outfit.wear) {
+        const cleaned = cleanWearState(outfit.wear);
+        if (cleaned) outfit.wear = cleaned;
+        else delete outfit.wear;
+      }
+      if (outfit.slotConditions) {
+        const cleaned = cleanSlotConditions(outfit.slotConditions);
+        if (cleaned) outfit.slotConditions = cleaned;
+        else delete outfit.slotConditions;
+      }
       if (hadDetails && !hasOutfitDetails(outfit)) store.wardrobes.delete(key);
     }
+    // 旧快照若没有 closets，自动将现有服装与 lastClothed 幂等迁移为 O01/O02 命名套装
+    if (!snap.closets) migrateLegacyClosets(store);
     return store;
   }
 
@@ -761,6 +1293,112 @@ export class V3StoryStore {
       worldId,
       targetText,
     });
+  }
+
+  /**
+   * 独立生成本楼命中角色的带槽位衣橱总表 + 已保存命名套装目录 + 时代防撞衫推荐池，
+   * 彻底避免因 1500 字核心记忆被多角色 8 维外貌占满而截断服装信息。
+   */
+  buildWardrobeGuide(currentWorldHint?: string | Partial<WorldRecord>, targetText = '', currentFloor = this.currentFloor) {
+    const hint = (typeof currentWorldHint === 'string' ? currentWorldHint :
+      currentWorldHint?.id || currentWorldHint?.name) || this.lastScene.worldId;
+    const world = this.worlds.get(hint) ?? [...this.worlds.values()].find(w => w.name === hint);
+    const worldId = world?.id ?? trim(hint);
+    const story = trim(targetText);
+    if (!story) return '';
+
+    const hits: Array<{
+      id: string;
+      canonical: string;
+      gender: IdentityRecord['gender'];
+      index: number;
+      outfit: WardrobeRecord | undefined;
+      closet: readonly OutfitPreset[] | undefined;
+    }> = [];
+    for (const person of this.identities.values()) {
+      const names = [person.canonical, ...person.aliases].filter(name => name && story.includes(name)
+        && (name === person.canonical || findIdentity(this.identities, name) === person));
+      if (!names.length) continue;
+      const key = worldId ? person.id + '@' + worldId : '';
+      hits.push({
+        id: person.id,
+        canonical: person.canonical,
+        gender: person.gender,
+        index: Math.min(...names.map(n => story.indexOf(n))),
+        outfit: key ? wardrobeAt(this.wardrobes.get(key), currentFloor) : undefined,
+        closet: key ? this.closets.get(key) : undefined,
+      });
+    }
+
+    const lines: string[] = [];
+    let needGirlCount = 0;
+    let needBoyCount = 0;
+
+    if (hits.length && worldId) {
+      hits.sort((a, b) => a.index - b.index);
+      lines.push(
+        `【本楼在场角色锁定衣橱（${worldId}；无换衣/穿脱严禁重发 wardrobePatch；换回已有套装用 mode:"use_preset"+usePreset:"O01"；补细节用 mode:"observe"）】`,
+      );
+      for (const { id, canonical, gender, outfit, closet } of hits) {
+        const activePreset = outfit?.activePresetId
+          ? closet?.find(p => p.id === outfit.activePresetId)
+          : undefined;
+        const tagHeader = activePreset ? `[${activePreset.id} ${activePreset.name}] ` : '';
+        if (!outfit) {
+          if (gender === 'boy') needBoyCount++;
+          else needGirlCount++;
+          lines.push(`- ${id} ${canonical}: (衣橱待初始化；正文有写按正文，未写可直接选用下方参考池模板 ID 或填具体英文四要素，禁留空)`);
+        } else {
+          const slotParts = SLOTS.filter(slot => !!outfit[slot]).map(slot => `${slot}=${outfit[slot]}`);
+          if (outfit.wear) {
+            const wParts = [
+              outfit.wear.outerClosure && `outer:${outfit.wear.outerClosure}`,
+              outfit.wear.outerPlacement && outfit.wear.outerPlacement !== 'worn' && `place:${outfit.wear.outerPlacement}`,
+              outfit.wear.sleeves && outfit.wear.sleeves !== 'normal' && `sleeves:${outfit.wear.sleeves}`,
+              outfit.wear.collar && outfit.wear.collar !== 'normal' && `collar:${outfit.wear.collar}`,
+            ].filter(Boolean);
+            if (wParts.length) slotParts.push(`wear={${wParts.join(',')}}`);
+          }
+          if (outfit.slotConditions) {
+            const cParts = CONDITION_SLOTS
+              .filter(s => outfit.slotConditions?.[s]?.length)
+              .map(s => `${s}:${outfit.slotConditions![s]!.join('+')}`);
+            if (cParts.length) slotParts.push(`cond={${cParts.join(',')}}`);
+          }
+          if (outfit.state.length) slotParts.push(`state=[${outfit.state.join(', ')}]`);
+          if (!slotParts.length) {
+            lines.push(`- ${id} ${canonical}: (当前全裸；若进入公共场景请用 use_preset 或 replace_all 换回具体常服)`);
+          } else {
+            lines.push(`- ${id} ${canonical}: ${tagHeader}${slotParts.join(' | ')}`);
+          }
+        }
+        if (closet?.length) {
+          const others = closet.filter(p => p.id !== outfit?.activePresetId);
+          if (others.length) {
+            lines.push(`  ↳ 已存套装可复用: ${others.map(presetSummary).join(' | ')}`);
+          }
+        }
+      }
+    }
+
+    // 首楼或存在待初始化角色时，注入时代防撞衫推荐穿搭池（含模板 ID，LLM 可一键 usePreset 引用）
+    if (!hits.length) {
+      needGirlCount = 2;
+      needBoyCount = 1;
+    }
+    if (needGirlCount > 0 || needBoyCount > 0) {
+      const suggestion = buildWardrobeTemplateSuggestions({
+        world,
+        worldId: worldId || 'W1',
+        wardrobes: this.wardrobes,
+        targetText: story,
+        needGirlCount,
+        needBoyCount,
+      });
+      if (suggestion) lines.push(suggestion);
+    }
+
+    return lines.join('\n');
   }
 
   applyStage1Delta(floor: number, output: Stage1Output, options: { protagonistName?: string } = {}) {
@@ -857,6 +1495,7 @@ export class V3StoryStore {
       // 单事件临时增量，非现实分支取镜后直接丢弃。
       const bodies = new Map<string, BodyRecord>();
       const outfits = new Map<string, WardrobeRecord>();
+      const eventClosets = new Map<string, OutfitPreset[]>();
       const eyewearOff = new Set<string>();
       for (const [ref, patch] of Object.entries(event.bodyPatch ?? {})) addLook(plan, resolve(ref), patch, false, true);
       for (const [id, patches] of looks) {
@@ -868,27 +1507,50 @@ export class V3StoryStore {
       for (const [ref, patch] of Object.entries(event.wardrobePatch ?? {})) {
         const key = resolve(ref) + '@' + worldId;
         const old = outfits.get(key) ?? this.wardrobes.get(key);
+        const currentCloset = eventClosets.get(key) ?? this.closets.get(key);
         // mergeWardrobe 会丢弃否定词。仅给本事件的镜头保留摘镜信号，不写入跨楼状态。
         if (!patch.clearState && !patch.clearSlots?.includes('state') && patch.mode !== 'undress_all'
           && patch.state?.flatMap(visualFragments).some(isAbsentEyewear)) eyewearOff.add(key);
-        const outfit = mergeWardrobe(old, patch, floor);
+        const outfit = mergeWardrobe(old, patch, floor, currentCloset);
         // 缺档表示未知，首次仅有占位的补丁不能被投影成已脱衣。
-        if (old || patch.mode === 'undress_all' || hasOutfitDetails(outfit)) outfits.set(key, outfit);
+        if (old || patch.mode === 'undress_all' || hasOutfitDetails(outfit)) {
+          if (!eventClosets.has(key) && currentCloset) {
+            eventClosets.set(key, currentCloset.map(clonePreset));
+          }
+          upsertClosetPreset(eventClosets, key, outfit, patch);
+          // 若当前无 lastClothed 或当前为非日常特殊服，尝试从衣橱找到最近日常套装兜底，防止公共场景回穿残缺
+          const updatedCloset = eventClosets.get(key) ?? currentCloset;
+          if (!outfit.lastClothed && updatedCloset?.length) {
+            const dailyPreset = [...updatedCloset].reverse().find(p =>
+              p.occasion === 'daily' || p.occasion === 'school' || p.occasion === 'work',
+            );
+            const fallback = dailyPreset && everydayClothes(dailyPreset);
+            if (fallback) outfit.lastClothed = { ...fallback };
+          }
+          outfits.set(key, outfit);
+        }
       }
       for (const index of indices) {
         const shot = shots[index];
         const characters = unique((shot.visible ?? []).map(resolve)).map(id => {
           const key = id + '@' + worldId;
           const person = (present ? this.identities : identities).get(id);
+          const wardrobe = outfits.get(key) ?? wardrobeAt(this.wardrobes.get(key), floor) ?? null;
+          const closet = eventClosets.get(key) ?? this.closets.get(key);
+          const activePresetName = wardrobe?.activePresetId
+            ? closet?.find(p => p.id === wardrobe.activePresetId)?.name
+            : undefined;
           return {
             id, canonical: person?.canonical ?? id, gender: person?.gender ?? 'other',
             body: bodies.get(key) ?? this.bodies.get(key) ?? null,
-            wardrobe: outfits.get(key) ?? wardrobeAt(this.wardrobes.get(key), floor) ?? null,
+            wardrobe,
+            ...(activePresetName && { activePresetName }),
             ...(eyewearOff.has(key) && { eyewearOff: true }),
           };
         });
         shotSnapshots[index] = structuredClone({
           shotId: shot.id, eventId: event.id, timeline: event.timeline ?? 'present',
+          floor,
           pos: shot.pos || event.pos || '', worldId, worldEra: current.era,
           location: shot.location || eventScene.location, lighting: trim(shot.lighting),
           camera: shot.camera ?? 'third_person', shotSize: trim(shot.shotSize), size: shot.size ?? 'portrait',
@@ -900,6 +1562,7 @@ export class V3StoryStore {
         this.worlds.set(worldId, current);
         for (const [key, body] of bodies) this.bodies.set(key, body);
         for (const [key, outfit] of outfits) this.wardrobes.set(key, outfit);
+        for (const [key, list] of eventClosets) this.closets.set(key, list);
         scene = eventScene;
       }
     }
@@ -923,6 +1586,46 @@ function validRows(rows: unknown, valid: (row: Row, key: string) => boolean) {
     typeof pair[0] === 'string' && !!pair[0] && object(pair[1]) && valid(pair[1], pair[0]));
 }
 
+function validWear(v: unknown): boolean {
+  if (v === undefined) return true;
+  if (!object(v)) return false;
+  return (v.outerClosure === undefined || v.outerClosure === 'open' || v.outerClosure === 'closed')
+    && (v.outerPlacement === undefined || v.outerPlacement === 'worn' || v.outerPlacement === 'draped'
+      || v.outerPlacement === 'waist' || v.outerPlacement === 'held')
+    && (v.sleeves === undefined || v.sleeves === 'normal' || v.sleeves === 'rolled')
+    && (v.collar === undefined || v.collar === 'normal' || v.collar === 'open');
+}
+
+function validSlotConditions(v: unknown): boolean {
+  if (v === undefined) return true;
+  if (!object(v)) return false;
+  return Object.entries(v).every(([k, val]) =>
+    (CONDITION_SLOTS as readonly string[]).includes(k) && strings(val),
+  );
+}
+
+function validWardrobeSource(v: unknown): boolean {
+  return v === undefined || v === 'explicit' || v === 'inferred' || v === 'template';
+}
+
+function validPreset(v: unknown): boolean {
+  return object(v)
+    && typeof v.id === 'string' && !!v.id
+    && typeof v.name === 'string'
+    && (v.occasion === undefined || typeof v.occasion === 'string')
+    && (v.source === 'explicit' || v.source === 'inferred' || v.source === 'template')
+    && fields(v, SLOTS)
+    && validWear(v.wear);
+}
+
+function validClosets(v: unknown): boolean {
+  if (v === undefined) return true;
+  return Array.isArray(v) && v.every(pair =>
+    Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string' && !!pair[0]
+    && Array.isArray(pair[1]) && pair[1].every(validPreset),
+  );
+}
+
 function validSnapshot(s: unknown): s is V3StoryStoreSnapshot {
   return object(s) && s.version === 3 && object(s.lastScene) && fields(s.lastScene, ['worldId', ...SCENE]) &&
     validRows(s.worlds, (w, id) => w.id === id && fields(w, ['name', 'era', 'dressCode', 'summary'])) &&
@@ -931,7 +1634,12 @@ function validSnapshot(s: unknown): s is V3StoryStoreSnapshot {
     validRows(s.bodies, b => fields(b, LOOK) && (b.source === 'explicit' || b.source === 'inferred')) &&
     validRows(s.wardrobes, w => fields(w, SLOTS) && index(w.updatedAt) && strings(w.state)
       && (w.stateUpdatedAt === undefined || index(w.stateUpdatedAt))
-      && (w.lastClothed === undefined || (object(w.lastClothed) && Object.values(w.lastClothed).every(v => typeof v === 'string'))));
+      && (w.lastClothed === undefined || (object(w.lastClothed) && Object.values(w.lastClothed).every(v => typeof v === 'string')))
+      && validWardrobeSource(w.source)
+      && (w.activePresetId === undefined || typeof w.activePresetId === 'string')
+      && validWear(w.wear)
+      && validSlotConditions(w.slotConditions)) &&
+    validClosets(s.closets);
 }
 
 type FloorMessage = Pick<STMessage, 'extra' | 'swipe_id'>;
@@ -941,13 +1649,26 @@ export function readV3FloorState(message: FloorMessage | undefined): V3FloorStat
   if (!object(extra) || extra.version !== 3 || !index(extra.floor) || !index(extra.swipe) ||
     typeof extra.worldId !== 'string' || !validSnapshot(extra.snapshot)) return null;
   const { floor, swipe, worldId, snapshot } = extra;
-  return { version: 3, floor, swipe, worldId, snapshot };
+  const wardrobeDiagnostics = Array.isArray(extra.wardrobeDiagnostics)
+    ? (extra.wardrobeDiagnostics as WardrobeFrameDiagnostic[])
+    : undefined;
+  return {
+    version: 3, floor, swipe, worldId, snapshot,
+    ...(wardrobeDiagnostics?.length && { wardrobeDiagnostics }),
+  };
 }
 
 export function makeV3FloorStateExtra(
-  floor: number, swipe: number, worldId: string, store: V3StoryStore,
+  floor: number,
+  swipe: number,
+  worldId: string,
+  store: V3StoryStore,
+  wardrobeDiagnostics?: WardrobeFrameDiagnostic[],
 ): V3FloorStateExtra {
-  return { version: 3, floor, swipe, worldId, snapshot: store.toSnapshot() };
+  return {
+    version: 3, floor, swipe, worldId, snapshot: store.toSnapshot(),
+    ...(wardrobeDiagnostics?.length && { wardrobeDiagnostics }),
+  };
 }
 
 export function findV3StateBeforeFloor(chat: readonly FloorMessage[], floor: number) {

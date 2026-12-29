@@ -1,25 +1,41 @@
 import { describe, expect, it } from 'vitest';
 import { V3_SINGLE_SYSTEM, V3_STAGE1_SYSTEM, V3_STAGE2_SYSTEM } from './prompts';
 
-describe('V3 常驻系统提示词预算', () => {
-  it('单次分工不超过 3200 字且保留完整分镜和视觉协议', () => {
-    expect(V3_SINGLE_SYSTEM.length).toBeLessThanOrEqual(3200);
-    for (const field of ['identityUpdates', 'events', 'shots', 'visual']) {
+/**
+ * 贴近主流大模型（Gemini / GPT / DeepSeek）词表的轻量 Token 估算器：
+ * - 汉字约 0.85 token/字（高频双字词常合并为 1 token）
+ * - 英文/数字词约 1.25 token/词
+ * - 标点/结构符号约 0.5 token/字符
+ */
+function estimateTokens(text: string): number {
+  const hanCount = (text.match(/\p{Script=Han}/gu) ?? []).length;
+  const wordCount = (text.match(/[A-Za-z0-9_]+/g) ?? []).length;
+  const stripped = text.replace(/\p{Script=Han}+|[A-Za-z0-9_]+|\s+/gu, '');
+  return Math.ceil(hanCount * 0.85 + wordCount * 1.25 + stripped.length * 0.5);
+}
+
+describe('V3 常驻系统提示词预算（字符 + 估算 Token 双重门禁）', () => {
+  it('单次分工不超过 4000 字 / 2500 tokens 且保留完整分镜、命名衣橱和视觉协议', () => {
+    expect(V3_SINGLE_SYSTEM.length).toBeLessThanOrEqual(4000);
+    expect(estimateTokens(V3_SINGLE_SYSTEM)).toBeLessThanOrEqual(2500);
+    for (const field of ['identityUpdates', 'events', 'wardrobePatch', 'use_preset', 'observe', 'wear', 'slotConditions', 'clearSlots', 'shots', 'visual']) {
       expect(V3_SINGLE_SYSTEM.includes(field), field).toBe(true);
     }
   });
 
-  it('第一阶段不超过 3500 字且保留身份、事件与镜头协议', () => {
+  it('第一阶段不超过 4200 字 / 2600 tokens 且保留身份、命名衣橱、事件与镜头协议', () => {
     expect(V3_STAGE1_SYSTEM.length).toBeGreaterThan(0);
-    expect(V3_STAGE1_SYSTEM.length).toBeLessThanOrEqual(3500);
-    for (const field of ['identityUpdates', 'events', 'shots']) {
+    expect(V3_STAGE1_SYSTEM.length).toBeLessThanOrEqual(4200);
+    expect(estimateTokens(V3_STAGE1_SYSTEM)).toBeLessThanOrEqual(2600);
+    for (const field of ['identityUpdates', 'events', 'wardrobePatch', 'use_preset', 'observe', 'wear', 'slotConditions', 'clearSlots', 'shots']) {
       expect(V3_STAGE1_SYSTEM.includes(field), field).toBe(true);
     }
   });
 
-  it('第二阶段不超过 2800 字且保留图片协议', () => {
+  it('第二阶段不超过 2800 字 / 1900 tokens 且保留图片协议', () => {
     expect(V3_STAGE2_SYSTEM.length).toBeGreaterThan(0);
     expect(V3_STAGE2_SYSTEM.length).toBeLessThanOrEqual(2800);
+    expect(estimateTokens(V3_STAGE2_SYSTEM)).toBeLessThanOrEqual(1900);
     expect(V3_STAGE2_SYSTEM.includes('images')).toBe(true);
   });
 });

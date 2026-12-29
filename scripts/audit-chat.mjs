@@ -217,6 +217,9 @@ const metrics = {
   snapshotDirtyBodies: [],
   sparseGirlProfiles: [],
   exactDuplicateGirlHair: [],
+  dressAndTopBottomOverlap: [],
+  closetPresetStats: { charactersWithCloset: 0, totalPresets: 0 },
+  wardrobeConflictsBlocked: 0,
 };
 
 const EXTRA_POLLUTION_RE = /\b(walking crutch|crutch|plaster cast|wheelchair|iv drip|hospital doctor|school backpack|kitchen apron)\b/i;
@@ -238,6 +241,14 @@ let latestSnap = null;
 
 for (const f of scopedFloors) {
   if (f.v3State?.snapshot) latestSnap = f.v3State.snapshot;
+  if (Array.isArray(f.v3State?.wardrobeDiagnostics)) {
+    for (const d of f.v3State.wardrobeDiagnostics) {
+      metrics.wardrobeConflictsBlocked +=
+        (d.removedSceneConflicts?.length || 0)
+        + (d.removedBaseNlConflicts?.length || 0)
+        + (d.actors || []).reduce((acc, a) => acc + (a.removedMotionConflicts?.length || 0) + (a.removedActorNlConflicts?.length || 0), 0);
+    }
+  }
   if (f.tagCount > 0) {
     metrics.taggedFloors++;
   } else {
@@ -406,6 +417,15 @@ for (const f of scopedFloors) {
       metrics.outerFilterLeak.push(id);
     }
   }
+  if (Array.isArray(latestSnap.closets)) {
+    metrics.closetPresetStats.charactersWithCloset = latestSnap.closets.length;
+    metrics.closetPresetStats.totalPresets = latestSnap.closets.reduce((sum, [, list]) => sum + (Array.isArray(list) ? list.length : 0), 0);
+  }
+  for (const [k, w] of latestSnap.wardrobes || []) {
+    if (w?.dress && !/\b(?:pinafore|jumper dress|suspender skirt|overall dress|overalls|apron dress|salopette)\b/i.test(w.dress) && w.top && w.bottom) {
+      metrics.dressAndTopBottomOverlap.push({ key: k, dress: w.dress, top: w.top, bottom: w.bottom });
+    }
+  }
 }
 
 if (latestSnap?.identities) {
@@ -442,6 +462,15 @@ if (latestSnap?.identities) {
           hairSeen.set(normHair, `${info.id} ${info.canonical}`);
         }
       }
+    }
+  }
+  if (Array.isArray(latestSnap.closets)) {
+    metrics.closetPresetStats.charactersWithCloset = latestSnap.closets.length;
+    metrics.closetPresetStats.totalPresets = latestSnap.closets.reduce((sum, [, list]) => sum + (Array.isArray(list) ? list.length : 0), 0);
+  }
+  for (const [k, w] of latestSnap.wardrobes || []) {
+    if (w?.dress && !/\b(?:pinafore|jumper dress|suspender skirt|overall dress|overalls|apron dress|salopette)\b/i.test(w.dress) && w.top && w.bottom) {
+      metrics.dressAndTopBottomOverlap.push({ key: k, dress: w.dress, top: w.top, bottom: w.bottom });
     }
   }
 }
@@ -497,6 +526,9 @@ const summary = {
     snapshotDirtyBodies: metrics.snapshotDirtyBodies.length,
     sparseGirlProfiles: metrics.sparseGirlProfiles.length,
     exactDuplicateGirlHair: metrics.exactDuplicateGirlHair.length,
+    dressAndTopBottomOverlap: metrics.dressAndTopBottomOverlap.length,
+    wardrobeConflictsBlocked: metrics.wardrobeConflictsBlocked,
+    closetPresetsSaved: metrics.closetPresetStats.totalPresets,
   },
   identitySplits: metrics.identitySplits,
   samples: {

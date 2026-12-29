@@ -1058,4 +1058,385 @@ describe('历史真坑回归博物馆', () => {
     expect(captured[0]).toContain('新女角 8 维未占用特征建议池');
     expect(captured[0]).toContain('瞳孔样式:');
   });
+
+  it('[v3.3.2-R01] 多人长外貌场景下，独立带槽位衣橱总表永不被 1500 字核心记忆截断', async () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1', name: '星光学院', era: 'modern' },
+      identityUpdates: Array.from({ length: 6 }, (_, i) => ({
+        id: `C0${i + 1}`,
+        canonical: `角色${i + 1}`,
+        gender: 'girl' as const,
+        body: {
+          hair: 'chestnut brown hair, waist-length voluminous wavy hair, airy see-through bangs',
+          eyes: 'icy crystalline blue eyes, sharp almond-shaped eyes, detailed glowing concentric irises',
+          body: '20 years old, fair porcelain skin, delicate oval face, graceful medium build, medium breasts',
+          extra: 'delicate silver chain hair ornament, small pearl stud earrings, beauty mark under left eye',
+          source: 'explicit' as const,
+        },
+      })),
+      events: [{
+        id: 'e1',
+        wardrobePatch: {
+          C01: { mode: 'replace_all', outer: 'hazy blue cropped trench coat', top: 'white high-neck knit top', bottom: 'light gray pleated skirt', legwear: 'sheer black pantyhose' },
+          C06: { mode: 'replace_all', dress: 'starry deep blue velvet off-shoulder gown', footwear: 'silver strappy heels' },
+        },
+      }],
+    });
+    const story = '角色1、角色2、角色3、角色4、角色5和角色6齐聚礼堂准备排练。';
+    const guide = store.buildWardrobeGuide('W1', story, 2);
+    expect(guide).toContain('C01 角色1: [O01 风衣日常装] outer=hazy blue cropped trench coat | top=white high-neck knit top | bottom=light gray pleated skirt | legwear=sheer black pantyhose');
+    expect(guide).toContain('C06 角色6: [O01 连衣裙装] dress=starry deep blue velvet off-shoulder gown | footwear=silver strappy heels');
+    expect(guide).toContain('C02 角色2: (衣橱待初始化');
+    expect(guide).toContain('本时代未撞衫参考穿搭池');
+  });
+
+  it('[v3.3.2-R02] 连衣裙与上下装在 patch 切换时自动互斥、同套裙摆自动去重，背带裙保留内搭', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [{ id: 'C01', canonical: '苏晚晴', gender: 'girl' }],
+      events: [{ id: 'e1', wardrobePatch: { C01: { top: 'white puff-sleeve cotton blouse', bottom: 'olive green midi skirt' } } }],
+    });
+    // 跨轮 patch 换穿连衣裙：自动清掉旧 top 与 bottom
+    store.applyStage1Delta(2, {
+      events: [{ id: 'e2', wardrobePatch: { C01: { dress: 'champagne gold satin slip dress', bottom: 'champagne gold satin long skirt' } } }],
+    });
+    expect(store.wardrobes.get('C01@W1')).toMatchObject({
+      dress: 'champagne gold satin slip dress',
+      top: '',
+      bottom: '',
+    });
+    // 跨轮 patch 换回上下装：自动清掉旧 dress
+    store.applyStage1Delta(3, {
+      events: [{ id: 'e3', wardrobePatch: { C01: { top: 'cream knit sweater', bottom: 'navy pleated mini skirt' } } }],
+    });
+    expect(store.wardrobes.get('C01@W1')).toMatchObject({
+      dress: '',
+      top: 'cream knit sweater',
+      bottom: 'navy pleated mini skirt',
+    });
+    // 背带裙 pinafore 保留内搭 top，仅清 bottom
+    store.applyStage1Delta(4, {
+      events: [{ id: 'e4', wardrobePatch: { C01: { dress: 'dark denim pinafore dress' } } }],
+    });
+    expect(store.wardrobes.get('C01@W1')).toMatchObject({
+      dress: 'dark denim pinafore dress',
+      top: 'cream knit sweater',
+      bottom: '',
+    });
+  });
+
+  it('[v3.3.2-R03] composer 拦截 motion 静态冲突外衣词，同时 100% 放行局部衣物动态与形变词', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [{ id: 'C01', canonical: '林知夏', gender: 'girl' }],
+      events: [{
+        id: 'e1',
+        wardrobePatch: {
+          C01: {
+            mode: 'replace_all',
+            outer: 'hazy blue cropped trench coat',
+            top: 'white high-neck knit top',
+            bottom: 'light gray pleated skirt',
+          },
+        },
+      }],
+    });
+    const { frame } = composeOne(
+      store,
+      2,
+      {
+        events: [{ id: 'e2', actors: ['C01'] }],
+        shots: [{ id: 's2', eventId: 'e2', visible: ['C01'], pos: 'P1.1', shotSize: 'medium shot' }],
+      },
+      {
+        scene: ['outdoors', 'campus'],
+        actors: [{
+          ref: 'C01',
+          motion: [
+            'red hoodie',
+            'wearing green dress',
+            'blue jeans',
+            'skirt hem swaying in breeze',
+            'trench coat hem fluttering',
+            'unbuttoned collar',
+            'smiling',
+          ],
+        }],
+        nl: '',
+        negative: [],
+      },
+    );
+    const tag = frame.characters[0].tag;
+    expect(tag).toContain('hazy blue cropped trench coat');
+    expect(tag).toContain('white high-neck knit top');
+    expect(tag).toContain('light gray pleated skirt');
+    expect(tag).toContain('skirt hem swaying in breeze');
+    expect(tag).toContain('trench coat hem fluttering');
+    expect(tag).toContain('unbuttoned collar');
+    expect(tag).not.toMatch(/red hoodie|green dress|blue jeans/i);
+  });
+
+  it('[v3.4.0-R01] 命名套装衣橱跨多套轮换 100% 精准复用，临时脱外套不破坏衣柜原设计', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1', name: '现代校园', era: 'modern' },
+      identityUpdates: [{ id: 'C01', canonical: '林知夏', gender: 'girl' }],
+      events: [{
+        id: 'e1', actors: ['C01'],
+        wardrobePatch: {
+          C01: {
+            mode: 'replace_all', presetName: '校服', occasion: 'school', source: 'explicit',
+            outer: 'navy blue school blazer', top: 'white collared school shirt',
+            bottom: 'gray plaid pleated skirt', accessory: 'red ribbon tie',
+          },
+        },
+      }],
+    });
+    // 脱外套不应破坏衣柜 O01 里的 navy blue school blazer
+    store.applyStage1Delta(2, {
+      events: [{ id: 'e2', actors: ['C01'], wardrobePatch: { C01: { mode: 'patch', clearSlots: ['outer'] } } }],
+    });
+    expect(store.wardrobes.get('C01@W1')?.outer).toBe('');
+    expect(store.closets.get('C01@W1')?.[0].outer).toBe('navy blue school blazer');
+
+    // 中间换穿运动服与睡衣
+    store.applyStage1Delta(3, {
+      events: [{
+        id: 'e3', actors: ['C01'],
+        wardrobePatch: { C01: { mode: 'replace_all', presetName: '运动服', top: 'white athletic tee', bottom: 'navy shorts' } },
+      }],
+    });
+    store.applyStage1Delta(4, {
+      events: [{
+        id: 'e4', actors: ['C01'],
+        wardrobePatch: { C01: { mode: 'replace_all', presetName: '睡衣', top: 'blue striped pajama shirt', bottom: 'blue striped pajama pants' } },
+      }],
+    });
+
+    // 隔多套后切回 O01 校服，原装 100% 还原
+    store.applyStage1Delta(10, {
+      events: [{ id: 'e10', actors: ['C01'], wardrobePatch: { C01: { mode: 'use_preset', usePreset: 'O01' } } }],
+    });
+    expect(store.wardrobes.get('C01@W1')).toMatchObject({
+      activePresetId: 'O01',
+      outer: 'navy blue school blazer',
+      top: 'white collared school shirt',
+      bottom: 'gray plaid pleated skirt',
+      accessory: 'red ribbon tie',
+    });
+  });
+
+  it('[v3.4.0-R02] 闭合外套遮挡降级 PARTIAL 露领口，单件污损脱外套零传染内搭，独立配饰删围巾保留手套', () => {
+    const store = new V3StoryStore();
+    const d1 = store.applyStage1Delta(1, {
+      world: { id: 'W1', name: '现代都市', era: 'modern' },
+      identityUpdates: [{ id: 'C01', canonical: '林知夏', gender: 'girl' }],
+      events: [{
+        id: 'e1', actors: ['C01'],
+        wardrobePatch: {
+          C01: {
+            mode: 'replace_all', presetName: '风衣常服',
+            outer: 'light blue belted trench coat',
+            top: 'white ribbed turtleneck sweater',
+            bottom: 'charcoal pleated skirt',
+            accessory: 'cream cashmere scarf, brown leather gloves',
+            wear: { outerClosure: 'closed', outerPlacement: 'worn' },
+            slotConditions: { outer: ['wet'] },
+          },
+        },
+      }],
+      shots: [{ id: 's1', eventId: 'e1', visible: ['C01'], pos: 'P1.1', shotSize: 'full body' }],
+    });
+    const frameClosed = composeFrameFromSnapshot(
+      d1.shotSnapshots[0],
+      { shotId: 's1', scene: ['street', 'full body'], actors: [{ ref: 'C01', motion: ['walking'] }] },
+      { nlOn: false, lockedSize: null, resolveRef: d1.resolveRef, segmented: buildV3SegmentedStory([{ id: 'P1', sourceLine: 0, text: '测试' }]) },
+    );
+    expect(frameClosed.characters[0].tag).toContain('light blue belted trench coat');
+    expect(frameClosed.characters[0].tag).toContain('white turtleneck collar');
+    expect(frameClosed.characters[0].tag).not.toContain('white ribbed turtleneck sweater');
+    expect(frameClosed.characters[0].tag).toContain('wet trench coat');
+
+    // 脱掉淋湿外套并只摘围巾：内搭完全干爽无 wet，手套仍完好保留
+    const { frame: frameIndoors } = composeOne(
+      store,
+      2,
+      {
+        events: [{
+          id: 'e2', actors: ['C01'],
+          wardrobePatch: { C01: { mode: 'patch', clearSlots: ['outer'], removeAccessory: ['scarf'] } },
+        }],
+        shots: [{ id: 's2', eventId: 'e2', visible: ['C01'], pos: 'P1.1', shotSize: 'upper body' }],
+      },
+      { scene: ['classroom', 'upper body'], actors: [{ ref: 'C01', motion: ['sitting'] }], nl: '', negative: [] },
+    );
+    const indoorsTag = frameIndoors.characters[0].tag;
+    expect(indoorsTag).toContain('white ribbed turtleneck sweater');
+    expect(indoorsTag).toContain('brown leather gloves');
+    expect(indoorsTag).not.toContain('scarf');
+    expect(indoorsTag).not.toContain('wet');
+  });
+
+  it('[v3.4.0-R03] 全通道冲突清洗拦截 Base.scene/Base.nl/actor.nl 违章衣服，背面视角剥离正面领结', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1', name: '现代校园', era: 'modern' },
+      identityUpdates: [{ id: 'C01', canonical: '林知夏', gender: 'girl' }],
+      events: [{
+        id: 'e1', actors: ['C01'],
+        wardrobePatch: {
+          C01: {
+            mode: 'replace_all', presetName: '校服',
+            outer: 'navy blue school blazer', top: 'white collared shirt',
+            bottom: 'gray pleated skirt', accessory: 'red ribbon tie, cream scarf',
+          },
+        },
+      }],
+    });
+    const { frame } = composeOne(
+      store,
+      2,
+      {
+        events: [{ id: 'e2', actors: ['C01'] }],
+        shots: [{ id: 's2', eventId: 'e2', visible: ['C01'], pos: 'P1.1', shotSize: 'full body' }],
+      },
+      {
+        scene: ['school hallway', 'from behind', 'crimson dress', 'full body'],
+        nl: 'A girl in a yellow sundress walks down the hallway.',
+        actors: [{
+          ref: 'C01',
+          motion: ['walking away', 'green hoodie'],
+          nl: 'She is wearing a red evening gown while walking.',
+        }],
+        negative: [],
+      },
+    );
+    expect(frame.tag).not.toContain('crimson dress');
+    expect(frame.nl).not.toContain('yellow sundress');
+    expect(frame.characters[0].tag).not.toContain('green hoodie');
+    expect(frame.characters[0].tag).not.toContain('red ribbon tie');
+    expect(frame.characters[0].tag).toContain('cream scarf');
+    expect(frame.characters[0].nl).not.toContain('red evening gown');
+  });
+
+  it('[v3.4.0-R04] 当楼原文显式睡衣外出豁免，隔楼无证据则公共场合恢复常服；observe 补全同步回写衣柜', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1', name: '现代校园', era: 'modern' },
+      identityUpdates: [{ id: 'C01', canonical: '林知夏', gender: 'girl' }],
+      events: [{
+        id: 'e1', actors: ['C01'],
+        wardrobePatch: {
+          C01: {
+            mode: 'replace_all', presetName: '日常装', occasion: 'daily', source: 'template',
+            top: 'cream knit sweater', bottom: 'gray skirt',
+          },
+        },
+      }],
+    });
+    // observe 补全裙子细节并同步回写 O01
+    store.applyStage1Delta(2, {
+      events: [{
+        id: 'e2', actors: ['C01'],
+        wardrobePatch: { C01: { mode: 'observe', source: 'explicit', bottom: 'white pearl-button pleated skirt' } },
+      }],
+    });
+    expect(store.closets.get('C01@W1')?.[0].bottom).toBe('white pearl-button pleated skirt');
+
+    // 当楼穿着睡衣下楼取快递 -> 街道场景豁免保留睡衣
+    const { frame: pajamaDelivery } = composeOne(
+      store,
+      3,
+      {
+        events: [{
+          id: 'e3', actors: ['C01'],
+          wardrobePatch: { C01: { mode: 'replace_all', presetName: '睡衣', top: 'blue striped pajama shirt', bottom: 'blue striped pajama pants' } },
+          evidence: '她穿着睡衣匆忙跑到楼下街道取外卖。',
+        }],
+        shots: [{ id: 's3', eventId: 'e3', visible: ['C01'], pos: 'P1.1', shotSize: 'full body' }],
+      },
+      { scene: ['street', 'outdoors', 'full body'], actors: [{ ref: 'C01', motion: ['holding bag'] }], nl: '', negative: [] },
+    );
+    expect(pajamaDelivery.characters[0].tag).toContain('blue striped pajama shirt');
+
+    // 隔两楼在办公室且原文未提睡衣 -> 公共场合自动恢复含新补全白裙的常服
+    const { frame: nextDayOffice } = composeOne(
+      store,
+      5,
+      {
+        events: [{ id: 'e5', actors: ['C01'], evidence: '第二天上午她在办公室整理文件。' }],
+        shots: [{ id: 's5', eventId: 'e5', visible: ['C01'], pos: 'P1.1', shotSize: 'full body' }],
+      },
+      { scene: ['office', 'indoors', 'full body'], actors: [{ ref: 'C01', motion: ['standing'] }], nl: '', negative: [] },
+    );
+    expect(nextDayOffice.characters[0].tag).not.toContain('pajama');
+    expect(nextDayOffice.characters[0].tag).toContain('white pearl-button pleated skirt');
+  });
+
+  it('[v3.4.0-R05] 多人同框仅一方背对镜头时逐角色独立判背影，不误删正面角色红领结；straight-on 不否决 from behind', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1', name: '现代校园', era: 'modern' },
+      identityUpdates: [
+        { id: 'C01', canonical: '林知夏', gender: 'girl' },
+        { id: 'C02', canonical: '陆明远', gender: 'boy' },
+      ],
+      events: [{
+        id: 'e1', actors: ['C01', 'C02'],
+        wardrobePatch: {
+          C01: {
+            mode: 'replace_all', presetName: '校服',
+            outer: 'navy blue fitted school blazer', top: 'white collared dress shirt',
+            bottom: 'light gray plaid pleated mini skirt', accessory: 'bright red ribbon bow tie',
+          },
+          C02: {
+            mode: 'replace_all', presetName: '常服',
+            outer: 'charcoal minimalist zip jacket', top: 'white t-shirt', bottom: 'black trousers',
+            accessory: 'striped navy necktie',
+          },
+        },
+      }],
+    });
+    const { frame } = composeOne(
+      store,
+      2,
+      {
+        events: [{ id: 'e2', actors: ['C01', 'C02'] }],
+        shots: [{ id: 's2', eventId: 'e2', visible: ['C01', 'C02'], pos: 'P1.1', shotSize: 'medium shot' }],
+      },
+      {
+        scene: ['indoors', 'school hallway', 'marble staircase', 'three-quarter view', 'medium shot'],
+        nl: '',
+        actors: [
+          { ref: 'C01', motion: ['walking down stairs', 'waving hand', 'happy smile', 'looking down at boy'] },
+          { ref: 'C02', motion: ['standing', 'from behind three-quarter view', 'looking up at girl'] },
+        ],
+        negative: [],
+      },
+    );
+    const girlTag = frame.characters.find(c => c.name === '林知夏')?.tag ?? '';
+    const boyTag = frame.characters.find(c => c.name === '陆明远')?.tag ?? '';
+    expect(girlTag).toContain('bright red ribbon bow tie');
+    expect(boyTag).not.toContain('striped navy necktie');
+
+    // 正后方平拍 (from behind, straight-on) 仍须准确识别为背影并剥离正面领结
+    const { frame: backSolo } = composeOne(
+      store,
+      3,
+      {
+        events: [{ id: 'e3', actors: ['C01'] }],
+        shots: [{ id: 's3', eventId: 'e3', visible: ['C01'], pos: 'P1.1', shotSize: 'full body' }],
+      },
+      {
+        scene: ['outdoors', 'running track', 'from behind', 'straight-on', 'full body'],
+        nl: '',
+        actors: [{ ref: 'C01', motion: ['facing away', 'jogging'] }],
+        negative: [],
+      },
+    );
+    expect(backSolo.characters[0].tag).not.toContain('bright red ribbon bow tie');
+  });
 });

@@ -680,4 +680,81 @@ describe('V3 双阶段编排', () => {
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
     expect(callLlm).toHaveBeenCalledTimes(2);
   });
+
+  it('v3.4.0 单次分工解析五模式衣橱协议（含省略 mode 仅填 usePreset 容错）并输出完整服装诊断', async () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1', name: '现代校园', era: 'modern' },
+      identityUpdates: [{ id: 'C01', canonical: '林知夏', gender: 'girl' }],
+      events: [{
+        id: 'E0', actors: ['C01'],
+        wardrobePatch: {
+          C01: {
+            mode: 'replace_all', presetName: '校服', occasion: 'school', source: 'explicit',
+            outer: 'navy school blazer', top: 'white collared shirt', bottom: 'gray pleated skirt',
+            accessory: 'red ribbon tie, cream scarf',
+          },
+        },
+      }],
+    });
+
+    const singleOut = {
+      world: { id: 'W1', era: 'modern' },
+      events: [{
+        id: 'E1', pos: 'P1.1', timeline: 'present', actors: ['C01'],
+        wardrobePatch: {
+          C01: {
+            // 故意省略 mode，仅填 usePreset，验证自动识别为 use_preset 并叠加 wear/slotConditions/removeAccessory
+            usePreset: 'O01',
+            wear: { outerClosure: 'closed', sleeves: 'rolled', outerPlacement: 'invalid_ignored' },
+            slotConditions: { outer: 'wet', bottom: null },
+            removeAccessory: ['scarf'],
+            addAccessory: ['silver brooch'],
+          },
+        },
+      }],
+      shots: [{ id: 'S1', eventId: 'E1', pos: 'P1.1', visible: ['C01'], shotSize: 'full body' }],
+      visual: [{
+        shotId: 'S1',
+        scene: ['outdoors', 'school gate', 'crimson dress', 'full body'],
+        nl: 'A girl in a green hoodie stands near the gate.',
+        actors: [{ ref: 'C01', motion: ['standing', 'red sweater', 'smiling'] }],
+      }],
+    };
+
+    const res = await runV3SingleCallPipeline({
+      floor: 2,
+      swipe: 0,
+      segments: [{ id: 'P1', sourceLine: 0, text: '林知夏穿着校服站在校门口。' }],
+      storeBefore: store,
+      minShots: 1,
+      maxShots: 1,
+      usePreset: false,
+      nlOn: true,
+      lockedSize: null,
+      callLlm: async (_m, _l, validate) => {
+        const raw = JSON.stringify(singleOut);
+        validate(raw);
+        return raw;
+      },
+    });
+
+    const c01 = res.nextStore.wardrobes.get('C01@W1')!;
+    expect(c01.activePresetId).toBe('O01');
+    expect(c01.wear).toEqual({ outerClosure: 'closed', sleeves: 'rolled' });
+    expect(c01.slotConditions).toEqual({ outer: ['wet'] });
+    expect(c01.accessory).toBe('red ribbon tie, silver brooch');
+
+    expect(res.plan.images[0].tag).not.toContain('crimson dress');
+    expect(res.plan.images[0].nl).not.toContain('green hoodie');
+    expect(res.plan.images[0].characters[0].tag).toContain('navy school blazer');
+    expect(res.plan.images[0].characters[0].tag).toContain('white shirt collar');
+    expect(res.plan.images[0].characters[0].tag).toContain('wet blazer');
+    expect(res.plan.images[0].characters[0].tag).not.toContain('red sweater');
+
+    expect(res.wardrobeDiagnostics).toHaveLength(1);
+    expect(res.wardrobeDiagnostics[0].removedSceneConflicts).toEqual(['crimson dress']);
+    expect(res.wardrobeDiagnostics[0].removedBaseNlConflicts).toHaveLength(1);
+    expect(res.wardrobeDiagnostics[0].actors[0].removedMotionConflicts).toEqual(['red sweater']);
+  });
 });

@@ -149,4 +149,24 @@ describe('日漫 8 维女性外貌特征库与动态防撞脸池', () => {
       expect(cleaned, `被 cleanBodyFragments 误杀或截断: ${item.tag}`).toBe(item.tag);
     }
   });
+
+  it('人物外貌特征不受世界观时代限制：现代日常首楼同样平等开放亮眼发色、瞳色与日漫瞳孔', () => {
+    const guide = buildAppearanceDiversityGuide({
+      identities: new Map(),
+      bodies: new Map(),
+      world: { id: 'W1', name: '现代都市', era: 'modern', dressCode: '现代日常装', summary: '' },
+      worldId: 'W1',
+      targetText: '周一清晨，她拎着早餐走进写字楼电梯。',
+    });
+    expect(guide).toContain('不受世界观时代限制');
+    const hairLine = guide.split('\n').find(l => l.startsWith('- 发色:')) ?? '';
+    const eyeLine = guide.split('\n').find(l => l.startsWith('- 瞳色:')) ?? '';
+    // 现代首楼同样推送 3 自然 + 3 二次元发色、2 自然 + 3 二次元瞳色
+    expect(hairLine.split(' / ').length).toBe(6);
+    expect(eyeLine.split(' / ').length).toBe(5);
+    const hasFantasyHair = HAIR_COLORS_FANTASY.some(t => hairLine.includes(t.tag));
+    const hasFantasyEye = EYE_COLORS_FANTASY.some(t => eyeLine.includes(t.tag));
+    expect(hasFantasyHair).toBe(true);
+    expect(hasFantasyEye).toBe(true);
+  });
 });

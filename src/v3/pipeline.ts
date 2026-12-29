@@ -14,11 +14,12 @@ import { FORBIDDEN_SUBTAG } from '@/st/imageTagRegex';
 import { cleanVisualNl, composeFrameFromSnapshot } from './composer';
 import { buildSingleCallMessages, buildStage1Messages, buildStage2Messages } from './prompts';
 import { buildV3SegmentedStory, normalizeV3Anchor, resolveAnchor } from './segmenter';
-import { buildStage2Payload, groupShots, SLOTS, splitVisualTags, type V3StoryStore } from './storyStore';
+import { buildStage2Payload, CONDITION_SLOTS, groupShots, SLOTS, splitVisualTags, type V3StoryStore } from './storyStore';
 import type {
   BodyPatchInput, IdentityUpdateInput, ShotSnapshot, SingleCallOutput, SingleVisualShot,
-  Stage1EventInput, Stage1Output, Stage1PromptOptions,
-  Stage1ShotInput, Stage2ImageOutput, Stage2Output, V3SegmentedStory, WardrobePatchInput,
+  SlotConditionMap, Stage1EventInput, Stage1Output, Stage1PromptOptions,
+  Stage1ShotInput, Stage2ImageOutput, Stage2Output, V3SegmentedStory, WardrobeFrameDiagnostic,
+  WardrobePatchInput, WardrobeWearState,
 } from './types';
 
 type Row = Record<string, unknown>;
@@ -93,10 +94,68 @@ function body(input: Row): BodyPatchInput {
   };
 }
 
+function parseWear(v: unknown): WardrobeWearState | null | undefined {
+  if (v === null) return null;
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const row = v as Row;
+  const out: WardrobeWearState = {};
+  if (row.outerClosure === 'open' || row.outerClosure === 'closed') out.outerClosure = row.outerClosure;
+  if (row.outerPlacement === 'worn' || row.outerPlacement === 'draped'
+    || row.outerPlacement === 'waist' || row.outerPlacement === 'held') {
+    out.outerPlacement = row.outerPlacement;
+  }
+  if (row.sleeves === 'normal' || row.sleeves === 'rolled') out.sleeves = row.sleeves;
+  if (row.collar === 'normal' || row.collar === 'open') out.collar = row.collar;
+  return Object.keys(out).length ? out : undefined;
+}
+
+function parseSlotConditions(v: unknown): SlotConditionMap | null | undefined {
+  if (v === null) return null;
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const row = v as Row;
+  const out: SlotConditionMap = {};
+  for (const slot of CONDITION_SLOTS) {
+    if (!(slot in row)) continue;
+    const raw = row[slot];
+    if (raw === null) out[slot] = [];
+    else if (Array.isArray(raw)) out[slot] = list(raw);
+    else if (typeof raw === 'string') out[slot] = raw.trim() ? [raw.trim()] : [];
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 function wardrobe(input: Row): WardrobePatchInput {
-  const mode = text(input.mode) || 'patch';
-  if (mode !== 'patch' && mode !== 'replace_all' && mode !== 'undress_all') throw new Error('未知衣橱模式 ' + mode);
+  const usePreset = text(input.usePreset);
+  const rawMode = text(input.mode);
+  const mode = rawMode || (usePreset ? 'use_preset' : 'patch');
+  if (
+    mode !== 'patch'
+    && mode !== 'replace_all'
+    && mode !== 'undress_all'
+    && mode !== 'use_preset'
+    && mode !== 'observe'
+  ) {
+    throw new Error('未知衣橱模式 ' + mode);
+  }
   const patch: WardrobePatchInput = { mode };
+  if (usePreset) patch.usePreset = usePreset;
+  if (text(input.presetName)) patch.presetName = text(input.presetName);
+  if (text(input.occasion)) patch.occasion = text(input.occasion);
+  if (input.source === 'explicit' || input.source === 'inferred' || input.source === 'template') {
+    patch.source = input.source;
+  }
+  const wear = parseWear(input.wear);
+  if (wear !== undefined) patch.wear = wear;
+  const slotConditions = parseSlotConditions(input.slotConditions);
+  if (slotConditions !== undefined) patch.slotConditions = slotConditions;
+  if (Array.isArray(input.addAccessory)) {
+    const items = list(input.addAccessory);
+    if (items.length) patch.addAccessory = items;
+  }
+  if (Array.isArray(input.removeAccessory)) {
+    const items = list(input.removeAccessory);
+    if (items.length) patch.removeAccessory = items;
+  }
   for (const key of SLOTS) {
     if (input[key] === null || typeof input[key] === 'string') patch[key] = input[key];
   }
@@ -313,8 +372,9 @@ function prepareFloor(params: V3FloorPipelineParams) {
   const segmented = buildV3SegmentedStory(segments);
   const memoryBlock = storeBefore.buildStage1Memory(undefined, segmented.formattedText, params.floor);
   const appearanceGuideText = storeBefore.buildAppearanceGuide(undefined, segmented.formattedText);
+  const wardrobeGuideText = storeBefore.buildWardrobeGuide(undefined, segmented.formattedText, params.floor);
   const prompt = {
-    memoryBlock, appearanceGuideText, formattedStory: segmented.formattedText, minShots, maxShots, usePreset,
+    memoryBlock, appearanceGuideText, wardrobeGuideText, formattedStory: segmented.formattedText, minShots, maxShots, usePreset,
     jailbreakPrompt, stage1SystemPrompt, bookMemoryText, userNote, taskMode, taskHint,
   };
   return { segmented, prompt };
@@ -350,7 +410,8 @@ function applyPlan(
     });
   }
   const plan: ImagePlan = { images: [], changes };
-  const result = { plan, nextStore, worldId, stats };
+  const wardrobeDiagnostics: WardrobeFrameDiagnostic[] = [];
+  const result = { plan, nextStore, worldId, stats, wardrobeDiagnostics };
   return { result, shots, resolveRef: delta.resolveRef };
 }
 
@@ -405,7 +466,12 @@ export async function runV3SingleCallPipeline(params: V3FloorPipelineParams) {
   for (const shot of shots) {
     const visual = visualByShotId.get(shot.shotId);
     if (!visual) result.stats.missingShotIds.push(shot.shotId);
-    else result.plan.images.push(composeFrameFromSnapshot(shot, visual, { nlOn, lockedSize, resolveRef, segmented }));
+    else {
+      result.plan.images.push(composeFrameFromSnapshot(shot, visual, {
+        nlOn, lockedSize, resolveRef, segmented,
+        onDiagnostic: diag => result.wardrobeDiagnostics.push(diag),
+      }));
+    }
   }
   return result;
 }

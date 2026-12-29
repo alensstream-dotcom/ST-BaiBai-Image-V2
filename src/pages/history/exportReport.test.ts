@@ -56,7 +56,24 @@ function makeCtx(): { ctx: STContext; tag0: string; tag1: string } {
     mes: `苏晴走进咖啡馆坐下。\n${tag0}\n喝完咖啡后她走出门外。\n${tag1}`,
     swipe_id: 0,
     extra: {
-      [BBI_V3_STATE_EXTRA_KEY]: makeV3FloorStateExtra(2, 0, 'W1', store2),
+      [BBI_V3_STATE_EXTRA_KEY]: makeV3FloorStateExtra(2, 0, 'W1', store2, [{
+        shotId: 'S1',
+        framing: 'upper body',
+        backView: false,
+        removedSceneConflicts: [],
+        removedBaseNlConflicts: ['in a yellow dress'],
+        actors: [{
+          id: 'C01',
+          canonical: '苏晴',
+          activePresetId: 'O01',
+          activePresetName: '日常装',
+          visibility: [{ slot: 'top', level: 'FULL', compiled: 'red coat' }],
+          removedMotionConflicts: ['blue hoodie'],
+          removedActorNlConflicts: [],
+          finalClothingTags: ['red coat'],
+          estimatedClothingTokens: 3,
+        }],
+      }]),
       [BBI_IMAGE_EXTRA_KEY]: {
         '0': {
           [promptHash(tag0)]: [{
@@ -199,6 +216,8 @@ describe('请求历史与单楼排错包导出', () => {
     });
     expect(report.v3State.before?.floor).toBe(1);
     expect(report.v3State.after?.floor).toBe(2);
+    expect(report.v3State.after?.wardrobeDiagnostics?.[0]?.removedBaseNlConflicts).toEqual(['in a yellow dress']);
+    expect(report.v3State.after?.wardrobeDiagnostics?.[0]?.actors[0]?.removedMotionConflicts).toEqual(['blue hoodie']);
     expect(report.historyRecords.llm).toHaveLength(1);
     expect(report.historyRecords.llm[0].messages).toHaveLength(2);
     expect(report.historyRecords.image).toHaveLength(1);

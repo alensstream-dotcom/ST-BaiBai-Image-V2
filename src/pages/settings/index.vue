@@ -209,7 +209,7 @@ const TAG_PROMPT_METAS: TagPromptMeta[] = [
     label: 'V3 单次分工 · 场记与视觉规范',
     hint: '「单次分工（1 次/楼）」模式实际发给模型的完整场记规则、分镜思维与 NAI 4.5 动态视觉写词规范。修改后下一楼立即生效；请保留输出 JSON 字段结构。留空回落内置默认。',
     builtin: V3_SINGLE_SYSTEM,
-    recommendedMaxChars: 3200,
+    recommendedMaxChars: 4000,
     macros: [],
   },
   {
@@ -217,7 +217,7 @@ const TAG_PROMPT_METAS: TagPromptMeta[] = [
     label: 'V3 双棒第一棒 · 场记与选镜规范',
     hint: '仅在「双棒深度」模式第一棒生效：纯中文提取世界/人物/衣着事件并精选 0.1 秒分镜。留空回落内置默认。',
     builtin: V3_STAGE1_SYSTEM,
-    recommendedMaxChars: 3500,
+    recommendedMaxChars: 4200,
     macros: [],
   },
   {

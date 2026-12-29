@@ -216,8 +216,6 @@ export const FACE_AND_JEWELRY_EXTRAS: readonly AppearanceTrait[] = [
   { tag: 'subtle coral lip gloss', zh: '淡珊瑚唇蜜', keys: ['coral lip gloss', 'coral lips'] },
 ];
 
-const ANIME_OR_FANTASY_TEXT = /异世界|魔法|奇幻|仙侠|科幻|动漫|二次元|异色瞳|星形瞳|心形瞳|六眼|结晶|银白|银发|樱花粉|紫发|蓝发|金发|精灵|哥特|角色扮演|cos|姬发|双螺旋|狼尾/i;
-
 function clipCompact(text: string, max: number): string {
   const clean = text.replace(/[\r\n|]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (clean.length <= max) return clean;
@@ -261,7 +259,7 @@ export interface AppearanceDiversityInput {
  * 放在 user 上下文独立区块中，既不膨胀常驻系统提示词，又能让模型看清 15+ 位已有女角并避免撞脸。
  */
 export function buildAppearanceDiversityGuide(input: AppearanceDiversityInput): string {
-  const { identities, bodies, world, worldId, targetText = '' } = input;
+  const { identities, bodies, worldId } = input;
   const girlEntries: Array<{ id: string; name: string; body: BodyRecord }> = [];
   const hairTexts: string[] = [];
   const eyeTexts: string[] = [];
@@ -282,20 +280,13 @@ export function buildAppearanceDiversityGuide(input: AppearanceDiversityInput): 
   }
 
   const girlCount = girlEntries.length;
-  const era = (world?.era ?? '').toLowerCase();
-  const isFantasyEra = !!era && era !== 'modern' && era !== '现代';
-  const openAnimePalette = isFantasyEra || girlCount >= 6 || ANIME_OR_FANTASY_TEXT.test(targetText);
   const offset = girlCount * 3;
 
-  const hairColors = openAnimePalette
-    ? [
-      ...pickUnused(HAIR_COLORS_MODERN, hairTexts, 3, offset),
-      ...pickUnused(HAIR_COLORS_FANTASY, hairTexts, 3, offset + 1),
-    ]
-    : [
-      ...pickUnused(HAIR_COLORS_MODERN, hairTexts, 4, offset),
-      ...pickUnused(HAIR_COLORS_FANTASY, hairTexts, 2, offset),
-    ];
+  // 人物外貌多样性不受世界观/时代限制，全量平等开放自然与高辨识日漫发色、瞳色、瞳孔与肤色；仅服装与场景受时代约束。
+  const hairColors = [
+    ...pickUnused(HAIR_COLORS_MODERN, hairTexts, 3, offset),
+    ...pickUnused(HAIR_COLORS_FANTASY, hairTexts, 3, offset + 1),
+  ];
 
   const shortStyles = pickUnused(HAIR_STYLES.filter(s => s.length === 'short'), hairTexts, 2, offset);
   const medStyles = pickUnused(HAIR_STYLES.filter(s => s.length === 'medium'), hairTexts, 2, offset + 1);
@@ -303,15 +294,10 @@ export function buildAppearanceDiversityGuide(input: AppearanceDiversityInput): 
   const hairStyles = [...shortStyles, ...medStyles, ...longStyles];
 
   const bangs = pickUnused(BANGS_STYLES, hairTexts, 4, offset);
-  const eyeColors = openAnimePalette
-    ? [
-      ...pickUnused(EYE_COLORS_MODERN, eyeTexts, 2, offset),
-      ...pickUnused(EYE_COLORS_FANTASY, eyeTexts, 3, offset + 1),
-    ]
-    : [
-      ...pickUnused(EYE_COLORS_MODERN, eyeTexts, 3, offset),
-      ...pickUnused(EYE_COLORS_FANTASY, eyeTexts, 2, offset),
-    ];
+  const eyeColors = [
+    ...pickUnused(EYE_COLORS_MODERN, eyeTexts, 2, offset),
+    ...pickUnused(EYE_COLORS_FANTASY, eyeTexts, 3, offset + 1),
+  ];
   const eyeShapes = pickUnused(EYE_SHAPES, eyeTexts, 3, offset + 1);
   const pupilStyles = [
     ...pickUnused(PUPIL_STYLES.filter(p => p.tier === 'realistic'), eyeTexts, 1, offset),
@@ -343,7 +329,7 @@ export function buildAppearanceDiversityGuide(input: AppearanceDiversityInput): 
     }
   }
 
-  lines.push('【新女角 8 维未占用特征建议池（原文已写特征绝对优先，仅用下列未占用词补满原文未提的空白维度，新建档必填满 hair/eyes/body/extra 4 槽）】');
+  lines.push('【新女角 8 维未占用特征建议池（原文已写绝对优先；外貌发色/瞳色/瞳孔/肤色不受世界观时代限制，可大胆多样化，仅服装与场景须遵循时代；新建档必填满 hair/eyes/body/extra 4 槽）】');
   lines.push(`- 发色: ${hairColors.map(t => t.tag).join(' / ')}`);
   lines.push(`- 发型(短/中/长): ${hairStyles.map(t => t.tag).join(' / ')}`);
   lines.push(`- 刘海: ${bangs.map(t => t.tag).join(' / ')}`);

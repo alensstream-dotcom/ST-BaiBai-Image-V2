@@ -7,9 +7,9 @@
 
 ## 1. 按代码模块索引的必守硬约束
 
-### `src/v3/prompts.ts` & `src/v3/appearancePool.ts`（提示词预算红线与 8 维防撞脸池）
-- 严守 `src/v3/promptBudget.test.ts`：`V3_SINGLE_SYSTEM <= 3200` 字、`V3_STAGE1_SYSTEM <= 3500` 字、`V3_STAGE2_SYSTEM <= 2800` 字。
-- 能用确定性 TypeScript 逻辑兜底的规则，**一律不写进系统提示词**；日漫 8 维外貌特征库（发色/发型/刘海/瞳色/眼型/瞳孔样式/肤色/脸型体型/常驻发饰与面饰首饰）必须驻留在 `src/v3/appearancePool.ts`，按楼动态剔除已占用特征后作为独立 `user` 上下文块注入，绝不塞进常驻系统提示词。
+### `src/v3/prompts.ts` & `src/v3/appearancePool.ts` & `src/v3/wardrobePool.ts`（提示词预算与外貌/穿搭双池）
+- 严守 `src/v3/promptBudget.test.ts`：`V3_SINGLE_SYSTEM <= 4000` 字 / `<= 2500` 估算 tokens、`V3_STAGE1_SYSTEM <= 4200` 字 / `<= 2600` tokens、`V3_STAGE2_SYSTEM <= 2800` 字 / `<= 1900` tokens。
+- 能用确定性 TypeScript 逻辑兜底的规则，**一律不写进系统提示词**；日漫 8 维外貌特征库（`appearancePool.ts`，**不受世界观时代限制**）与 44 套分时代穿搭原型库（`wardrobePool.ts`，**严格守世界观时代**）均作为独立 `user` 上下文块按需注入，绝不塞进常驻系统提示词。
 - 建档三大原则：**原文优先**（原文明写外貌绝对采用）→ **4 槽零留白**（`hair/eyes/body/extra` 全部填满防生图自由发挥）→ **老角色锁定**（已建档角色绝不重发或篡改 `body`）。
 
 ### `src/v3/storyStore.ts`（身份、固定外貌与衣橱状态）
@@ -19,11 +19,14 @@
 - **特殊场景装与内衣路由**：泳装/睡衣/居家服/运动装/制服/病号服/围裙切回常服或非对应场景时须允许替换或剥离；判断围裙场地须仅看 `setting`（并排除 `kitchen apron` 自身词防自证豁免）；纯内衣项误填到 `top/bottom` 时自动改路由至 `innerwear` 不覆盖外衣；早孕等非视觉状态 `pregnant` 严禁进入状态槽。
 - **已建档外貌死锁与维度保留升级**：已成熟建档（≥2 槽非空）的 `explicit` 角色在普通例行 `identityUpdates`（无 `eventId`/非 `bodyPatch`）中禁止被覆写已有槽位（仅允许补空或经显式事件更改）；旧 `inferred` 档案首次遇正文 `explicit` 揭晓部分外貌时，走 `mergeBodySlotPreservingDims` 替换冲突维度并保留其余未提维度，绝不缩水留白。
 - **双胞胎与成对发饰区分**：`isKinshipClonePhrase` 拦截真双胞胎克隆词，同时豁免 `twin drills / twin spiral curls / twin ribbons / twin bows / twin clips / twin hairpins`。
+- **系统级命名衣橱与三层分离（`v3.4.0`）**：`V3StoryStore.closets` 独立存储每角色最多 12 套命名套装（`O01..O12`），`use_preset` 跨百楼零重描述精准复现（并支持 `Preset + Delta` 局部覆盖）；临时脱外套（`patch + clearSlots`）只清当前穿着、绝不破坏衣柜原套装设计；`observe` 按 `explicit > inferred > template` 补揭局部细节并同步回写对应套装；持久穿戴态 `wear`（`open/closed/draped/waist/held/rolled/collar`）跨楼持续不随 2 楼瞬态过期；单件污损 `slotConditions` 随脱衣/换槽自动清零不传染内搭；配饰用 `addAccessory/removeAccessory` 精准增删；`dress` 与 `top+bottom` 跨轮自动互斥（背带裙保留 `top`）；独立 `buildWardrobeGuide` 永不被 1500 字核心记忆截断；`fromSnapshot` 对旧快照幂等迁移初始 `O01/O02`。
 - **旧档加载自愈**：`V3StoryStore.fromSnapshot` 载入历史旧快照时，自动清洗 `body/extra` 中的非永久污染词并纠偏明显女相外貌却被旧版误标为 `boy` 的角色性别。
 
-### `src/v3/composer.ts`（逐镜确定性合成器）
+### `src/v3/composer.ts` & `src/v3/clothingCompiler.ts`（逐镜确定性合成器与遮挡裁剪编译器）
+- **分层遮挡与部位级景别裁剪**：外套显式闭合（`wear.outerClosure='closed'` 或原文闭合词）时将内搭降级为 `PARTIAL` 露领口（无领 T 恤/吊带 `HIDDEN`）并补正向 `closed coat/jacket`；背影判定**按角色独立**（场景背影 OR 本人 `from behind/facing away`，且 `straight-on` 不否决背影，防止同帧一方背影误删另一名正面角色的红领结）；特写裁剪裙长词与腰部以下配饰；单件污损仅在对应槽位可见时编译；单角色服装按同框人数执行 512 T5 软预算优先保留主衣。
+- **全通道静态服装冲突清洗**：同步清扫 `actor.motion`、`visual.scene`、`visual.nl`、`actor.nl` 中与已锁衣橱矛盾的静态衣服词/穿戴从句，同时 100% 放行同色同款一致描述与动态衣物形变词，并产出 `WardrobeFrameDiagnostic` 写入楼层快照供排错导出。
 - **裸身判据**：仅检查核心主衣槽 `['outer', 'dress', 'top', 'bottom', 'innerwear']` 全空即判裸身并补 `nude`（上身景别补 `bare shoulders`），允许保留 `legwear`/`accessory`（如黑丝、耳环）而不触发脑补穿衣。
-- **公共场合防护**：公共/非亲密场地自动恢复常服并剥离残留的暴露/体液/束缚状态；无衣橱记录（`wardrobe === null`）的在场角色在非亲密场需防同帧裸体传染。
+- **公共场合防护（含正文豁免）**：公共/非亲密场地自动恢复常服并剥离残留的暴露/体液/束缚状态（优先复用衣橱日常套装）；仅当本楼原文明确写出非裸体病号服/睡衣外出时放行豁免；无衣橱记录（`wardrobe === null`）的在场角色在非亲密场需防同帧裸体传染。
 - **景别与状态联动**：`upper body / close-up / portrait` 裁掉下装/鞋袜时，同步清理下身暴露状态词与鞋袜词，避免画成「有上衣无下装」。
 - **POV 观察者护栏**：`pov` 禁写 `full body`、禁写男方发型与面部特征；纯观看型 POV 剥离空壳 `boy, head out of frame` 槽位防凭空长出前景手；单手动作降级复数 `pov hands` 为单数；全裸 POV 观察者需补 `nude` / `bare arms` 防画成长袖黑衣。
 - **多人排序、外貌防漂移与视觉词纠偏**：多人角色数组按 `on/at left -> in center -> on/at right` 自动排序；过滤 `scene` 误混入的 `third_person / first_person` 枚举词；基于锁定 `body` 拦截 `motion` 中冲突的发色、发长（短 vs 长）、眼色（含异色瞳 `heterochromatic`）与肤色词；将中式直译 `wheat-tan skin` 自动归一为标准 Danbooru `athletic tanned skin, tanned`；`red ears -> ear blush`、`reddened eyes / reddened wet eyes -> teary eyes`；亲属词过滤防单槽无性克隆；`closed eyes` 角色剥离固定瞳色与视线词。
@@ -51,6 +54,8 @@
 | `body.extra` 剥离辅具/职业/包具（`storyStore.ts`） | 误删合法稳定饰品（眼镜、耳环、发卡） | 验证 `thin-framed glasses`、`pearl earrings`、`hair clip` 仍正常留存 |
 | `upper body` 裁下装时同步清下身状态（`composer.ts`） | 误清真正全裸/半裸特写的合理暴露词 | 验证 `nude`/`bottomless` 帧不受影响，仅非裸身穿衣上身景别生效 |
 | `closed eyes` 清洗瞳色与视线（`composer.ts`） | 误伤 `half-closed eyes`（半睁眼可看人） | 验证 `half-closed eyes` 保留瞳色与视线，`closed eyes` 彻底清空 |
+| 闭合外套遮挡降级（`clothingCompiler.ts`） | 误把未标注闭合的日漫敞开外套/T 恤处理错 | 验证仅 `wear.outerClosure='closed'` 或显式闭合词触发 `PARTIAL`；`t-shirt` 早于 `shirt` 判 `HIDDEN`；背带裙/敞开外套保持 `FULL` |
+| 全通道 `Base.nl` 服装冲突清洗（`clothingCompiler.ts`） | 误删合法一致穿着描写或多人中另一人衣服 | 验证与在场任意角色衣橱匹配的穿戴从句 100% 放行，仅全员锁定且确凿矛盾时摘除 |
 | 静默 0 图软拒答自动补投（`pipeline.ts`/`runner.ts`） | 误把真正无画面的短过渡楼无限重试 | 验证短楼或明确 `maxShots=0` 或无互动纯叙述楼不触发误重投，且最多补投 1 次 |
 | 调整默认破限提示词（`settings.ts`） | 触发上游模型防越狱警觉导致拒答率上升 | 严禁删除 `<nvwa_safety_guardrails>` 结构块，只做增量任务类型授权 |
 
@@ -66,7 +71,7 @@
 
 ---
 
-## 4. 当前活跃待修清单（`v3.3.1` 已结项）
+## 4. 当前活跃待修清单（`v3.4.0` 已结项）
 
 - [x] **P0-1 永久外貌槽防火墙**（`v3.2.3`）：`storyStore.ts` 禁止医疗辅具/职业头衔/包具入 `body.extra`、禁止私密解剖词入 `fixedLook.body`（含 `fromSnapshot` 旧档自愈）；`composer.ts` 对穿衣未暴露帧二次剥离私密词。
 - [x] **P0-2 景别下身状态联动与场景装衰减**（`v3.2.3`）：`upper body/close-up/portrait` 裁 `bottom` 且非裸身时同步剥离 `wardrobe.state` 中 `no panties / erect / bare legs / damp crotch`；`kitchen apron / apron / hospital gown / shower cap` 纳入跨场景衰减。
@@ -76,3 +81,4 @@
 - [x] **P1-3 固化历史车祸博物馆单测与全历史体检探针**（`v3.2.3` → `v3.3.1`）：`src/v3/regressionMuseum.test.ts` 扩充至 26 条跨版本用例，`scripts/audit-chat.mjs` 扩充至 34 项自动体检探针。
 - [x] **v3.3.0 老版 V2 清理 + 5 份 V3 提示词可编辑暴露**：移除 NAI V2 冗余管线与老世界书（包体减 305 KB），设置页「自定义提示词」开放 5 份现役 V3 提示词（含 54 套导演范例库双向编辑）。
 - [x] **v3.3.1 14+ 女角防撞脸、8 维日漫特征池与跨楼外貌死锁**：新增 `src/v3/appearancePool.ts`（日漫 8 维特征库 + 动态去重建议池 + 维度保留合并），`storyStore.ts` 成熟 `explicit` 死锁与 `inferred -> explicit` 升级不丢维度，`composer.ts` 发长/眼色/肤色单帧防漂移 + `at left/right` 排序 + `wheat-tan -> tanned` 归一，已通过酒馆 14 女角 / 14 楼 / 20 张 NAI 4.5 真图全链路验收。
+- [x] **v3.4.0 系统级服装一致性架构（命名衣橱 × 三层分离 × 遮挡裁剪 × 全通道清洗）**：取消外貌世界观时代限制（仅服装与场景守时代）；新增 `src/v3/wardrobePool.ts`（44 套四时代防撞衫参考穿搭池）与 `src/v3/clothingCompiler.ts`（闭合遮挡 `PARTIAL` 露领口、逐角色背影剥离正面细节、特写去裙长腰带、单件污损可见性绑定、四通道冲突清洗、`WardrobeFrameDiagnostic` 导出诊断）；`storyStore.ts` 落地 `closets` 命名套装复用、`wear` 持久穿戴态、`slotConditions` 脱衣不传染、`add/removeAccessory`、`observe` 补全与旧快照幂等迁移；已通过 24 楼黄金单测 + `regressionMuseum` 34/34 与酒馆 `pg-gemini-helium` 12 楼 / 13+1 张 NAI 4.5 真图全链路验收。
