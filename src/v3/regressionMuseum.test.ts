@@ -865,4 +865,197 @@ describe('历史真坑回归博物馆', () => {
     expect(frame.characters[1].tag).toContain('gray coat');
     expect(frame.characters[1].tag).not.toContain('nude');
   });
+
+  it('[v3.3.1-R01] 已成熟 explicit 角色档案禁止被后续普通 identityUpdates 偷偷换脸改发色，仅允许补空或显式事件修改', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1', name: '星光学院', era: 'modern' },
+      identityUpdates: [{
+        id: 'C01',
+        canonical: '顾星晚',
+        gender: 'girl',
+        body: {
+          hair: 'jet black hair, hime cut, long straight hair, blunt straight bangs',
+          eyes: 'icy crystalline blue eyes, sharp almond-shaped eyes, detailed glowing crystalline irises',
+          body: 'young woman, fair porcelain skin, delicate oval face, slim build',
+          extra: 'delicate gold chain hair ornament',
+          source: 'explicit',
+        },
+      }],
+      events: [{ id: 'e1', actors: ['C01'] }],
+    });
+    // 第 5 楼普通例行 identityUpdates 误报不同发色/瞳色/肤色，必须被锁死拦截
+    store.applyStage1Delta(5, {
+      identityUpdates: [{
+        id: 'C01',
+        canonical: '顾星晚',
+        body: {
+          hair: 'dark brown hair, short bob cut',
+          eyes: 'dark brown eyes',
+          body: 'athletic tanned skin',
+          extra: 'round glasses',
+          source: 'explicit',
+        },
+      }],
+      events: [{ id: 'e5', actors: ['C01'] }],
+    });
+    expect(store.bodies.get('C01@W1')).toMatchObject({
+      hair: 'jet black hair, hime cut, long straight hair, blunt straight bangs',
+      eyes: 'icy crystalline blue eyes, sharp almond-shaped eyes, detailed glowing crystalline irises',
+      body: 'young woman, fair porcelain skin, delicate oval face, slim build',
+      extra: 'delicate gold chain hair ornament',
+      source: 'explicit',
+    });
+    // 若剧情真的通过 event.bodyPatch 显式剪发，则合法生效
+    store.applyStage1Delta(8, {
+      events: [{
+        id: 'e8',
+        actors: ['C01'],
+        bodyPatch: { C01: { hair: 'jet black hair, sleek short bob cut, blunt straight bangs', source: 'explicit' } },
+      }],
+    });
+    expect(store.bodies.get('C01@W1')?.hair).toContain('sleek short bob cut');
+  });
+
+  it('[v3.3.1-R02] 首楼 inferred 满格档案在后楼首次遇正文 explicit 揭晓外貌时，修正揭晓维度且不丢其余已填维度', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1', name: '星光学院', era: 'modern' },
+      identityUpdates: [{
+        id: 'C01',
+        canonical: '林知夏',
+        gender: 'girl',
+        body: {
+          hair: 'chestnut brown hair, loose low ponytail, airy see-through bangs',
+          eyes: 'dark brown eyes, large round doe eyes, clear glossy pupils',
+          body: 'young woman, warm light skin, delicate oval face, graceful medium build',
+          extra: 'small pearl hairpin, beauty mark under left eye',
+          source: 'inferred',
+        },
+      }],
+      events: [{ id: 'e1', actors: ['C01'] }],
+    });
+    // 第 12 楼首次在正文点出浅茶棕齐肩微卷发与琥珀杏眼，未提刘海/瞳孔/肤色/饰品
+    store.applyStage1Delta(12, {
+      identityUpdates: [{
+        id: 'C01',
+        canonical: '林知夏',
+        body: {
+          hair: 'light tea-brown hair, wavy shoulder-length hair',
+          eyes: 'warm amber eyes, sharp almond-shaped eyes',
+          source: 'explicit',
+        },
+      }],
+      events: [{ id: 'e12', actors: ['C01'] }],
+    });
+    const updated = store.bodies.get('C01@W1');
+    expect(updated?.source).toBe('explicit');
+    expect(updated?.hair).toContain('light tea-brown hair');
+    expect(updated?.hair).toContain('wavy shoulder-length hair');
+    expect(updated?.hair).toContain('airy see-through bangs');
+    expect(updated?.hair).not.toContain('chestnut brown hair');
+    expect(updated?.eyes).toContain('warm amber eyes');
+    expect(updated?.eyes).toContain('clear glossy pupils');
+    expect(updated?.eyes).not.toContain('dark brown eyes');
+    expect(updated?.body).toContain('warm light skin');
+    expect(updated?.extra).toContain('small pearl hairpin');
+  });
+
+  it('[v3.3.1-R03] composer 单帧防漂移守卫：拦截 motion 冲突的发长、眼色与肤色词，不误伤动态发丝与表情词', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1', name: '星光学院', era: 'modern' },
+      identityUpdates: [{
+        id: 'C01',
+        canonical: '许燃',
+        gender: 'girl',
+        body: {
+          hair: 'espresso brown hair, boyish short hair, side-swept bangs',
+          eyes: 'emerald green eyes, tsurime, vertical slit pupils',
+          body: 'young woman, athletic tanned skin, slender face, slim athletic build',
+          extra: 'colorful snap hair clips on one side',
+          source: 'explicit',
+        },
+      }],
+      events: [{ id: 'e1', wardrobePatch: { C01: { top: 'white track jersey', bottom: 'navy running shorts' } } }],
+    });
+    const { frame } = composeOne(
+      store,
+      2,
+      {
+        events: [{ id: 'e2', actors: ['C01'] }],
+        shots: [{ id: 's2', eventId: 'e2', visible: ['C01'], pos: 'P1.1', shotSize: 'medium shot' }],
+      },
+      {
+        scene: ['outdoors', 'running track'],
+        actors: [{
+          ref: 'C01',
+          motion: [
+            'long hair',
+            'blue eyes',
+            'fair porcelain skin',
+            'wide eyes',
+            'windblown hair',
+            'smiling',
+          ],
+        }],
+        nl: '',
+        negative: [],
+      },
+    );
+    const tag = frame.characters[0].tag;
+    expect(tag).toContain('boyish short hair');
+    expect(tag).toContain('emerald green eyes');
+    expect(tag).toContain('athletic tanned skin');
+    expect(tag).toContain('wide eyes');
+    expect(tag).toContain('windblown hair');
+    expect(tag).not.toMatch(/\blong hair\b|\bblue eyes\b|\bfair porcelain skin\b/i);
+  });
+
+  it('[v3.3.1-R04] 单次分工管线向模型注入同世界全部已建档女角外貌总表与未占用 8 维特征建议池', async () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1', name: '星光学院', era: 'modern' },
+      identityUpdates: Array.from({ length: 12 }, (_, i) => ({
+        id: `C${String(i + 1).padStart(2, '0')}`,
+        canonical: `社员${i + 1}`,
+        gender: 'girl' as const,
+        body: {
+          hair: `haircolor${i} hair, style${i}`,
+          eyes: `eyecolor${i} eyes`,
+          body: 'young woman, warm light skin',
+          extra: `ornament${i}`,
+          source: 'explicit' as const,
+        },
+      })),
+    });
+    const captured: string[] = [];
+    const params: V3FloorPipelineParams = {
+      floor: 2,
+      swipe: 0,
+      segments: [{ id: 'P1', text: '新成员推开门走进活动室，自我介绍叫周明月。', sourceLine: 0 }],
+      storeBefore: store,
+      minShots: 0,
+      maxShots: 1,
+      usePreset: false,
+      nlOn: true,
+      lockedSize: null,
+      callLlm: vi.fn(async (messages) => {
+        captured.push(messages.map((m: { content: string }) => m.content).join('\n'));
+        return JSON.stringify({
+          world: { id: 'W1', name: '星光学院', era: 'modern' },
+          sceneEnd: { location: '活动室', timeOfDay: '白天', summary: '新成员登场' },
+          identityUpdates: [],
+          events: [{ id: 'E1', pos: 'P1.1', world: 'W1', timeline: 'present', type: 'interaction', actors: ['C01'], summary: '交谈', evidence: '新成员走进活动室' }],
+          shots: [],
+          visual: [],
+        });
+      }),
+    };
+    await runV3SingleCallPipeline(params);
+    expect(captured[0]).toContain('同世界已建档女角外貌总表（W1 共 12 位');
+    expect(captured[0]).toContain('C12 社员12');
+    expect(captured[0]).toContain('新女角 8 维未占用特征建议池');
+    expect(captured[0]).toContain('瞳孔样式:');
+  });
 });

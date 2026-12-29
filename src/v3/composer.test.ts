@@ -1215,4 +1215,31 @@ describe('W3-1 裸身与非主衣槽', () => {
     expect(compose({ characters: [{ ...girl, wardrobe: null }] }, { actors: [actor('C01', 'naked except earrings')] })
       .characters[0].tag).toContain('nude, bare shoulders');
   });
+
+  it('v3.3.1 过滤 scene 里的 third_person/first_person 枚举词，并拦截 motion 冲突的发长、异色瞳眼色与小麦肤色', () => {
+    const animeGirl = {
+      ...girl,
+      body: {
+        hair: 'jet black hair, long straight hime-cut hair, blunt bangs',
+        eyes: 'heterochromatic eyes, left amber and right pale violet, star-shaped pupils',
+        body: 'young woman, healthy wheat-tan skin, slim athletic build',
+        extra: 'delicate silver chain hair ornament',
+        source: 'explicit' as const,
+      },
+    };
+    const frame = compose(
+      { characters: [animeGirl], shotSize: 'medium shot' },
+      {
+        scene: ['third_person', 'first_person', 'outdoors', 'sunset'],
+        actors: [actor('C01', 'short bob cut', 'blue eyes', 'fair porcelain skin', 'smiling', 'windblown hair')],
+      },
+    );
+    expect(frame.tag).not.toMatch(/third_person|first_person/i);
+    expect(frame.characters[0].tag).toContain('hime-cut hair');
+    expect(frame.characters[0].tag).toContain('heterochromatic eyes');
+    expect(frame.characters[0].tag).toContain('athletic tanned skin, tanned');
+    expect(frame.characters[0].tag).toContain('smiling');
+    expect(frame.characters[0].tag).toContain('windblown hair');
+    expect(frame.characters[0].tag).not.toMatch(/short bob cut|blue eyes|fair porcelain skin/i);
+  });
 });

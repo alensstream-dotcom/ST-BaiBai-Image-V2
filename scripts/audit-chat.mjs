@@ -215,6 +215,8 @@ const metrics = {
   misplacedSpecialWear: [],
   genderLookMismatch: [],
   snapshotDirtyBodies: [],
+  sparseGirlProfiles: [],
+  exactDuplicateGirlHair: [],
 };
 
 const EXTRA_POLLUTION_RE = /\b(walking crutch|crutch|plaster cast|wheelchair|iv drip|hospital doctor|school backpack|kitchen apron)\b/i;
@@ -222,7 +224,7 @@ const PRIVATE_ANATOMY_RE = /\b(pubic hair|pink nipples|nipples|areola|pussy|vulv
 const LOWER_EXPOSURE_STATE_RE = /\b(no panties|pantyless|exposed pussy|bare legs|damp crotch|wet panties|erect|erection)\b/i;
 const FORBIDDEN_RE = /\b(bloodstain|chinese text|foreground blurred|pregnant)\b/i;
 const NEGATED_ITEM_RE = /\b(?:(?:no|without|not wearing)\s+(?:[\w-]+\s+){0,2}(?:glasses|eyeglasses|spectacles|sunglasses)|bandage free|one shoe missing|(?:glasses|shoes?|crown|hairpin|bandages?)\s+(?:missing|lost|removed|taken off)|(?:missing|lost|removed)\s+(?:one\s+)?(?:shoe|glasses|crown|hairpin))\b/i;
-const KINSHIP_CLONE_RE = /\b(?:(?:identical\s+)?twins?(?!\s+(?:braids?|tails?|buns?|ponytails?|pigtails?|drills?)\b)|resembl(?:es?|ing|ance to)|looks?(?:\s+just|\s+almost)?\s+like|(?:older|elder|younger|little|big)\s+(?:sister|brother)\s+(?:of|to))\b/i;
+const KINSHIP_CLONE_RE = /\b(?:(?:identical\s+)?twins?(?!\s+(?:braids?|tails?|buns?|ponytails?|pigtails?|drills?|spiral|curls?|waves?|ringlets?|locks?|ribbons?|bows?|clips?|hairpins?|hair ties?)\b)|resembl(?:es?|ing|ance to)|looks?(?:\s+just|\s+almost)?\s+like|(?:older|elder|younger|little|big)\s+(?:sister|brother)\s+(?:of|to))\b/i;
 const COLOR_BLEED_RE = /\b(?:red ears?|reddened(?:\s+wet)?\s+eyes?)\b/i;
 const ELDERLY_CUE_RE = /\b(?:elderly|old man|grandfather|grandpa|wrinkled face|wrinkled skin|senior man|late 60s|70s|80s)\b/i;
 const OBSERVER_VISIBLE_ACTION_RE = /\b(?:pov hands?|pov arms?|hands?|arms?|forearms?|fingers?|holding|grabbing|gripping|touching|reaching|stroking|patting|caressing|hugging|embracing|pulling|pushing|pinching|lifting|carrying|wiping|adjusting|offering|handing|passing|pressing|resting|bracing|crotch|penis|torso|chest|lap|thighs?|legs?|feet|foot|source#|target#|mutual#)\b/i;
@@ -391,7 +393,7 @@ for (const f of scopedFloors) {
     if (FORBIDDEN_RE.test(allLower)) metrics.forbiddenTokens.push({ id, hit: allLower.match(FORBIDDEN_RE)?.[0] });
 
     const girlNude = parsed.chars.some(c => /^girl\b/i.test(c.tag) && /\b(nude|completely nude|naked)\b/i.test(c.tag));
-    const hasCum = /\b(cum|cum on|cum in|facial|bukkake)\b/i.test(allLower);
+    const hasCum = /\b(cum|cum on|cum in|cum facial|bukkake)\b|\bfacial\b(?!\s+(?:features?|expressions?|contours?|structure|hair|blush|marks?)\b)/i.test(allLower);
     const proseIntimate = /裸体|脱光|全裸|脱掉|扒光|内裤|乳头|酥胸|嫩乳|私处|阴户|穴|口交|性交|做爱|射精|精液|高潮|淫水|操|肏/.test(prose.before + prose.after);
     const publicVenue = /\b(classroom|hallway|corridor|street|outdoors|park|campus|restaurant|cafe|mall|office|tennis court|gym|school|sidewalk|lobby)\b/.test(baseLower);
     if (publicVenue && (girlNude || hasCum) && !proseIntimate) metrics.publicRoomNudeOrCum.push(id);
@@ -413,6 +415,7 @@ if (latestSnap?.identities) {
   for (const [k, b] of latestSnap.bodies || []) {
     bodyByChar.set(String(k).split('@')[0], b);
   }
+  const hairSeen = new Map();
   for (const info of flatIds) {
     const b = bodyByChar.get(info.id);
     if (!b) continue;
@@ -424,6 +427,21 @@ if (latestSnap?.identities) {
       || [b.body, b.extra].filter(Boolean).join(', ').match(PRIVATE_ANATOMY_RE);
     if (dirtyHit) {
       metrics.snapshotDirtyBodies.push({ id: info.id, name: info.canonical, hit: dirtyHit[0] });
+    }
+    if (info.gender === 'girl') {
+      const missing = ['hair', 'eyes', 'body', 'extra'].filter(slot => !String(b[slot] || '').trim());
+      if (missing.length > 0) {
+        metrics.sparseGirlProfiles.push({ id: info.id, name: info.canonical, missing });
+      }
+      const normHair = String(b.hair || '').toLowerCase().replace(/\s+/g, ' ').trim();
+      if (normHair) {
+        const prev = hairSeen.get(normHair);
+        if (prev) {
+          metrics.exactDuplicateGirlHair.push({ a: prev, b: `${info.id} ${info.canonical}`, hair: normHair });
+        } else {
+          hairSeen.set(normHair, `${info.id} ${info.canonical}`);
+        }
+      }
     }
   }
 }
@@ -477,6 +495,8 @@ const summary = {
     misplacedSpecialWear: metrics.misplacedSpecialWear.length,
     genderLookMismatch: metrics.genderLookMismatch.length,
     snapshotDirtyBodies: metrics.snapshotDirtyBodies.length,
+    sparseGirlProfiles: metrics.sparseGirlProfiles.length,
+    exactDuplicateGirlHair: metrics.exactDuplicateGirlHair.length,
   },
   identitySplits: metrics.identitySplits,
   samples: {
@@ -497,6 +517,8 @@ const summary = {
     misplacedSpecialWear: metrics.misplacedSpecialWear.slice(0, 6),
     genderLookMismatch: metrics.genderLookMismatch.slice(0, 6),
     snapshotDirtyBodies: metrics.snapshotDirtyBodies.slice(0, 6),
+    sparseGirlProfiles: metrics.sparseGirlProfiles.slice(0, 6),
+    exactDuplicateGirlHair: metrics.exactDuplicateGirlHair.slice(0, 6),
   },
 };
 

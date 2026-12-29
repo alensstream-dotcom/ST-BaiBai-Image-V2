@@ -484,16 +484,21 @@ function pruneUnpairedOrMalformedActions(baseTags: string[], chars: { tags: stri
       else if (k.startsWith('target#')) targets.add(stemOf(tag));
     }
   }
-  // 多人帧中仅清理「全帧无任何对应 source#」的孤立 target#（保留 hug 家族，避免破坏多人不串删拥抱约定）
+  // 多人帧中仅清理「全帧无任何对应 source#」的孤立 target#（保留 hug 家族，避免破坏多人不串删拥抱约定），
+  // 同时对单人 >=4 词的非标准长句 mutual#（如 mutual#working the same dough）剥离前缀。
   const orphanTargets = new Set<string>();
   for (const act of targets) {
     if (!sources.has(act) && !/^hug(?: from behind)?$/.test(act)) orphanTargets.add(act);
   }
-  if (!orphanTargets.size) return;
   for (const ch of chars) {
-    ch.tags = ch.tags.filter(tag => {
+    ch.tags = ch.tags.flatMap(tag => {
       const k = key(tag);
-      return !(k.startsWith('target#') && orphanTargets.has(stemOf(tag)));
+      if (k.startsWith('target#') && orphanTargets.has(stemOf(tag))) return [];
+      if (k.startsWith('mutual#')) {
+        const body = tag.slice(7).trim();
+        if (body.split(/\s+/).filter(Boolean).length >= 4) return [body];
+      }
+      return [tag];
     });
   }
 }

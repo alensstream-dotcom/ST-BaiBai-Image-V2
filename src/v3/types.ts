@@ -247,6 +247,8 @@ export interface Stage1PromptOptions {
   jailbreakPrompt?: string;
   /** 可选自定义 V3 第一棒系统提示词（留空回落内置 V3_STAGE1_SYSTEM）。 */
   stage1SystemPrompt?: string;
+  /** 动态生成的同世界女角外貌总表与未占用 8 维特征建议池（不占常驻系统提示词字数）。 */
+  appearanceGuideText?: string;
   bookMemoryText?: string;
   userNote?: string;
   /** 选段/单槽局部任务说明 */

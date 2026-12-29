@@ -312,8 +312,9 @@ function prepareFloor(params: V3FloorPipelineParams) {
   } = params;
   const segmented = buildV3SegmentedStory(segments);
   const memoryBlock = storeBefore.buildStage1Memory(undefined, segmented.formattedText, params.floor);
+  const appearanceGuideText = storeBefore.buildAppearanceGuide(undefined, segmented.formattedText);
   const prompt = {
-    memoryBlock, formattedStory: segmented.formattedText, minShots, maxShots, usePreset,
+    memoryBlock, appearanceGuideText, formattedStory: segmented.formattedText, minShots, maxShots, usePreset,
     jailbreakPrompt, stage1SystemPrompt, bookMemoryText, userNote, taskMode, taskHint,
   };
   return { segmented, prompt };

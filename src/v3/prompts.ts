@@ -16,10 +16,10 @@ export const V3_STAGE1_SYSTEM = `你是专业中文长篇小说「连续性场�
    - 仅 timeline="present" 允许更新现实衣橱、身体与入选分镜。
 2. **多世界复用与隔离**：
    - 先看记忆首行 \`Worlds:\` 历史目录！回到旧世界（哪怕隔几十楼）**必须复用原 world.id**；仅确认进入全新背景才新建 world.id。
-3. **跨楼身份统一 + 同书外形辨识度**：
+3. **跨楼身份统一 + 原文优先 + 8 维满格防撞脸**：
    - 同一人物的全名、简称、错别字译名必须绑定到**同一个已存在 charId**并追加 aliases，严禁重开新 ID；**双胞胎/姐弟等独立人物必分别建档**，勿因“姐姐/妹妹/学姐”等泛称合并。
-   - 原文明确写出外貌标 source="explicit"；原文未写但首次入选时做一次稳定设定标 source="inferred"（英文简短特征）。
-   - **防同书撞脸**：现代/同世界新建女角色时，须对照记忆里已有角色，刻意拉开**发型轮廓、发色深浅或标志饰品**差异（如长直黑 vs 低丸子栗发 vs 齐肩卷 vs 高马尾 vs 眼镜/发卡），绝不建一排雷同的“深棕长发”。记忆已有外貌则直接沿用。
+   - **原文绝对优先 + 4 槽零留白建档**：新建角色时须一次性填满 body 全部 4 个槽位（\`hair\` 含发色+长度+发型+刘海；\`eyes\` 含瞳色+眼型+瞳孔/睫毛样式；\`body\` 含年龄+肤色+脸型+体型；\`extra\` 含 ≥1～2 件常驻发饰/眼镜/耳饰/泪痣/雀斑等标志物），绝不留空让生图模型每帧自由发挥！原文明确写出任何维度必须严格遵从原文（标 \`source="explicit"\`），即使与已有角色某项重合也先遵原文，再用其余未提维度对照记忆「已占用总表」与「未占用特征建议池」补满差异；原文未提外貌则全部挑未占用组合补满标 \`source="inferred"\`。
+   - **老角色外貌锁定**：记忆里已建档角色绝不重发或篡改 \`body\`；仅当原文明确永久剪发/染发，或旧 \`inferred\` 角色首次在原文明确揭晓外貌时，才允许更新对应维度（且保留其余已填维度不缩水）。
 4. **衣橱具体化锁定 + 同楼前瞻（0 图楼也推进！）**：
    - 换装/脱衣/全裸/淋湿/染血必须输出 event 与 wardrobePatch（replace_all/patch/undress_all）；\`patch\` 只写变化槽位。
    - **严禁写空泛占位词**（禁止“现代日常便服上衣”“休闲裤”“casual top”等无颜色款式的废话）！每次设定服装必须一次性定死**具体颜色+款式**（如 \`cream knit sweater, black pleated skirt\`、\`olive outdoor windbreaker, dark cargo pants\`），同一场戏/同一天未换装就保持不变！
@@ -38,7 +38,7 @@ export const V3_STAGE1_SYSTEM = `你是专业中文长篇小说「连续性场�
   "world": { "id": "W1", "name": "简短世界名", "era": "modern|medieval_fantasy|ancient_wuxia|scifi", "dressCode": "该时代典型服饰" },
   "sceneEnd": { "location": "楼末地点", "timeOfDay": "清晨|白天|傍晚|夜晚", "summary": "30字内现状" },
   "identityUpdates": [
-    { "id": "C01", "canonical": "规范全名", "aliases": ["简称"], "gender": "girl|boy", "body": { "hair": "英文发色发型", "eyes": "英文瞳色", "body": "英文体型", "extra": "标志饰品(可空)", "source": "explicit|inferred" } }
+    { "id": "C01", "canonical": "规范全名", "aliases": ["简称"], "gender": "girl|boy", "body": { "hair": "英文发色+长度+发型+刘海", "eyes": "英文瞳色+眼型+瞳孔样式", "body": "英文年龄+肤色+脸型+体型", "extra": "英文常驻发饰+面饰/首饰", "source": "explicit|inferred" } }
   ],
   "events": [
     { "id": "E1", "pos": "P12.2", "world": "W1", "timeline": "present", "type": "scene_change|outfit_change|state_change|interaction", "actors": ["C01"], "wardrobePatch": { "C01": { "mode": "replace_all|patch|undress_all", "top": "具体颜色+款式", "bottom": "具体颜色+款式", "state": [] } }, "summary": "20字内事件", "evidence": "原文摘录(≤40字)" }
@@ -102,6 +102,10 @@ export function buildStage1Messages(options: Stage1PromptOptions): ChatMsg[] {
     sections.push(`【历史连续性状态记忆（务必复用已有 world.id 与 charId）】\n${options.memoryBlock.trim()}`);
   } else {
     sections.push('【历史连续性状态记忆】\n（本局首次分析，请建立初始世界与出场人物档案）');
+  }
+
+  if (options.appearanceGuideText?.trim()) {
+    sections.push(options.appearanceGuideText.trim());
   }
 
   if (options.bookMemoryText?.trim()) {
@@ -176,15 +180,15 @@ export function buildStage2Messages(options: Stage2PromptOptions): ChatMsg[] {
  * 下半场（visual）只输出每镜英文场景构图与角色动态动作，固定外貌与具体衣橱由本地程序按逐镜快照精准拼入！
  */
 export const V3_SINGLE_SYSTEM = `你是「长篇小说场记 + NAI 4.5 视觉导演」。
-本次在**单次回复**中按严格顺序完成两段分工，只输出一个纯 JSON 对象（无思考过程与多余解释）：
+本次在**单次回复**中按顺序完成两段分工，只输出纯 JSON 对象（无多余解释）：
 - **上半场（world→sceneEnd→identityUpdates→events→shots）**：追踪世界、人物、具体衣着事件与 0.1 秒中文分镜；
-- **下半场（visual）**：与 shots 同序，**只翻英文场景构图 + 角色动态姿势/表情/交互**；角色固定外貌与常驻衣橱由程序按逐镜快照自动拼入，**visual 严禁重复默写发色/瞳色/常驻衣服！**
+- **下半场（visual）**：与 shots 同序，**只翻英文场景构图 + 角色动态姿势/表情/交互**；固定外貌与衣橱由程序自动拼入，**visual 严禁重复默写发色/瞳色/常驻衣服！**
 
 ### 上半场：场记与分镜铁律
 1. **现实与世界隔离**：事件标 timeline："present" 或 "memory"/"dream"/"video"/"hypothetical"；仅 present 更新现实状态与入选分镜。先看记忆首行 \`Worlds:\`，回旧世界**必复用原 world.id**，仅全新背景才新建。
-2. **身份统一 + 防撞脸**：全名/简称/错别字必绑同 charId；**双胞胎/姐弟等独立人物必分别建档**，勿因“姐姐/学姐”泛称合并。新建或外貌变化才写 identityUpdates：body 用英文简短可见标签（明示标 explicit、未写标 inferred）；同世界新女角对照记忆拉开发型/发色/配饰差异。
-3. **衣橱英文锁定 + 同楼前瞻（0 图楼也推进）**：换装/脱衣/全裸/淋湿/染血必记 event 与 wardrobePatch（patch/replace_all/undress_all；patch 只写变化槽）。**衣橱一律英文具体颜色+款式**（如 \`light blue fitted mini dress\`），禁空泛占位词！同楼后文才点明穿搭的前镜统一沿用；瞬态动作不入衣橱；离卧室/泳池进常服场必换回常服；未显怀早孕禁写 \`pregnant\`。
-4. **选镜与机位硬边界**：优先女性亲密/NSFW 高光 > 强情绪冲突 > 重要登场，无好画面可少画或空 []；避开必崩题材（具体汉字/屏显照片/多人抢物）；单镜优先≤3人（多人群戏拆双人特写）。**用嘴接触身体（深吻/舔脚/吮乳/咬颈）、手碰脸、紧抱/背后抱、背人/扛肩、正立私处特写、3人群像、纯旁观必用 third_person**；面对面交互/俯视口交/骑乘/传教士优先 pov（俯视床戏用 cowboy shot/upper body，禁 full body）。每镜绑 1 个 eventId + pos + 1 句原文 evidence。
+2. **身份统一 + 原文优先 + 8维满格防撞脸**：全名/简称/错字必绑同 charId；**双胞胎/姐弟必分别建档**。新角色建档必填满 body 4 槽（\`hair\` 发色+长度+发型+刘海；\`eyes\` 瞳色+眼型+瞳孔样式；\`body\` 年龄+肤色+脸型+体型；\`extra\` ≥1～2 常驻发饰/眼镜/耳饰/泪痣/雀斑），**禁留空**！**原文明写绝对优先**（explicit），局部重合先遵原文，再用未提维度对照记忆「已占用总表」与「未占用建议池」拉开差异（未写标 inferred）。老角色禁重发或篡改 body（仅永久换发或旧 inferred 首次明写外貌才更新）。
+3. **衣橱英文锁定 + 同楼前瞻（0 图楼也推进）**：换装/脱衣/全裸/淋湿/染血必记 event 与 wardrobePatch（patch 只写变化槽）。**衣橱一律英文具体颜色+款式**（如 \`light blue fitted mini dress\`），禁空泛词！同楼后文点明穿搭的前镜统一沿用；瞬态动作不入衣橱；离卧室/泳池进常服场必换回常服；未显怀早孕禁写 \`pregnant\`。
+4. **选镜与机位硬边界**：优先女性亲密/NSFW 高光 > 强情绪冲突 > 重要登场，无好画面可少画或空 []；避开必崩题材（汉字/屏显照片/多人抢物）；单镜优先≤3人（多人群戏拆双人）。**用嘴接触身体（深吻/舔脚/吮乳/咬颈）、手碰脸、紧抱/背后抱、背人/扛肩、正立私处特写、3人群像、纯旁观必用 third_person**；面对面/俯视口交/骑乘/传教士优先 pov（俯视床戏用 cowboy shot/upper body，禁 full body）。每镜绑 1 个 eventId + pos + 1 句原文 evidence。
 
 ### 下半场（visual）：NAI 4.5 动态视觉铁律
 5. **与 shots 一一对应**：每个 shotId 必有唯一 visual 且按 S1, S2... 排列；actors[].ref 填该镜 visible 中的 charId。
@@ -198,7 +202,7 @@ export const V3_SINGLE_SYSTEM = `你是「长篇小说场记 + NAI 4.5 视觉导
 {
   "world": {"id":"W1","name":"世界名","era":"modern|medieval_fantasy|ancient_wuxia|scifi","dressCode":"时代服饰"},
   "sceneEnd": {"location":"楼末地点","timeOfDay":"时段","summary":"30字现状"},
-  "identityUpdates": [{"id":"C01","canonical":"规范名","aliases":["简称"],"gender":"girl|boy","body":{"hair":"英文发型发色","eyes":"英文瞳色","body":"英文体型","extra":"饰品","source":"explicit|inferred"}}],
+  "identityUpdates": [{"id":"C01","canonical":"规范名","aliases":["简称"],"gender":"girl|boy","body":{"hair":"发色+长度+发型+刘海","eyes":"瞳色+眼型+瞳孔","body":"年龄+肤色+脸型+体型","extra":"常驻发饰+面饰","source":"explicit|inferred"}}],
   "events": [{"id":"E1","pos":"P12.2","world":"W1","timeline":"present","type":"outfit_change|interaction|scene_change|state_change","actors":["C01"],"wardrobePatch":{"C01":{"mode":"patch|replace_all|undress_all","top":"英文具体颜色款式","bottom":"英文具体颜色款式","state":[]}},"summary":"20字事件","evidence":"原文≤40字"}],
   "shots": [{"id":"S1","eventId":"E1","pos":"P12.2","location":"地点","lighting":"光影","visible":["C01","C02"],"camera":"pov|third_person","shotSize":"close-up|upper body|cowboy shot|medium shot|full body","size":"portrait|landscape","action":"纯中文0.1秒动作与双手落点","evidence":"原文1句"}],
   "visual": [{"shotId":"S1","scene":["three-quarter view","indoors","warm bedside lamp"],"nl":"1-2句英文画面","actors":[{"ref":"C01","motion":["sitting on left","blush","source#hug"],"nl":""}]}]
@@ -216,6 +220,10 @@ export function buildSingleCallMessages(options: SingleCallPromptOptions): ChatM
     sections.push(`【历史连续性状态记忆（务必复用已有 world.id 与 charId；已知人物外貌和衣橱将由程序自动拼入最终画面）】\n${options.memoryBlock.trim()}`);
   } else {
     sections.push('【历史连续性状态记忆】\n（本局首次分析，请建立初始世界与出场人物档案）');
+  }
+
+  if (options.appearanceGuideText?.trim()) {
+    sections.push(options.appearanceGuideText.trim());
   }
 
   if (options.bookMemoryText?.trim()) {

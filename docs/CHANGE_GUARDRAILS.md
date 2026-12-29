@@ -7,15 +7,18 @@
 
 ## 1. 按代码模块索引的必守硬约束
 
-### `src/v3/prompts.ts`（提示词预算红线）
+### `src/v3/prompts.ts` & `src/v3/appearancePool.ts`（提示词预算红线与 8 维防撞脸池）
 - 严守 `src/v3/promptBudget.test.ts`：`V3_SINGLE_SYSTEM <= 3200` 字、`V3_STAGE1_SYSTEM <= 3500` 字、`V3_STAGE2_SYSTEM <= 2800` 字。
-- 能用确定性 TypeScript 逻辑兜底的规则，**一律不写进系统提示词**。
+- 能用确定性 TypeScript 逻辑兜底的规则，**一律不写进系统提示词**；日漫 8 维外貌特征库（发色/发型/刘海/瞳色/眼型/瞳孔样式/肤色/脸型体型/常驻发饰与面饰首饰）必须驻留在 `src/v3/appearancePool.ts`，按楼动态剔除已占用特征后作为独立 `user` 上下文块注入，绝不塞进常驻系统提示词。
+- 建档三大原则：**原文优先**（原文明写外貌绝对采用）→ **4 槽零留白**（`hair/eyes/body/extra` 全部填满防生图自由发挥）→ **老角色锁定**（已建档角色绝不重发或篡改 `body`）。
 
 ### `src/v3/storyStore.ts`（身份、固定外貌与衣橱状态）
 - **双胞胎/多独立角色隔离**：共享泛称（如「学姐」「妹妹」）严禁跨人物强合并；同批次不同 `id` 的真实姓名人物不得相互吞并。
 - **固定外貌槽纯净原则**：`fixedLook.body` 与 `fixedLook.extra` 只存跨百楼稳定的外貌特征（发色、发型、瞳色、体型、常戴饰品）。严禁写入：瞬态情绪（`bright smile`）、一次性伤痕/脏污（咬痕/淤青/泥巴/汗渍）、医疗辅具（拐杖/石膏/绷带/轮椅）、职业头衔（`hospital doctor`）、临时包具（`school backpack`）与私密解剖词（`nipples / pubic hair / genital`）。
 - **否定短语零残留**：禁止保留 `no glasses`、`bandage free`、`one shoe missing`、`flower crown lost` 等否定式词组（生图模型会反向绘制被否定物体）。
 - **特殊场景装与内衣路由**：泳装/睡衣/居家服/运动装/制服/病号服/围裙切回常服或非对应场景时须允许替换或剥离；判断围裙场地须仅看 `setting`（并排除 `kitchen apron` 自身词防自证豁免）；纯内衣项误填到 `top/bottom` 时自动改路由至 `innerwear` 不覆盖外衣；早孕等非视觉状态 `pregnant` 严禁进入状态槽。
+- **已建档外貌死锁与维度保留升级**：已成熟建档（≥2 槽非空）的 `explicit` 角色在普通例行 `identityUpdates`（无 `eventId`/非 `bodyPatch`）中禁止被覆写已有槽位（仅允许补空或经显式事件更改）；旧 `inferred` 档案首次遇正文 `explicit` 揭晓部分外貌时，走 `mergeBodySlotPreservingDims` 替换冲突维度并保留其余未提维度，绝不缩水留白。
+- **双胞胎与成对发饰区分**：`isKinshipClonePhrase` 拦截真双胞胎克隆词，同时豁免 `twin drills / twin spiral curls / twin ribbons / twin bows / twin clips / twin hairpins`。
 - **旧档加载自愈**：`V3StoryStore.fromSnapshot` 载入历史旧快照时，自动清洗 `body/extra` 中的非永久污染词并纠偏明显女相外貌却被旧版误标为 `boy` 的角色性别。
 
 ### `src/v3/composer.ts`（逐镜确定性合成器）
@@ -23,10 +26,10 @@
 - **公共场合防护**：公共/非亲密场地自动恢复常服并剥离残留的暴露/体液/束缚状态；无衣橱记录（`wardrobe === null`）的在场角色在非亲密场需防同帧裸体传染。
 - **景别与状态联动**：`upper body / close-up / portrait` 裁掉下装/鞋袜时，同步清理下身暴露状态词与鞋袜词，避免画成「有上衣无下装」。
 - **POV 观察者护栏**：`pov` 禁写 `full body`、禁写男方发型与面部特征；纯观看型 POV 剥离空壳 `boy, head out of frame` 槽位防凭空长出前景手；单手动作降级复数 `pov hands` 为单数；全裸 POV 观察者需补 `nude` / `bare arms` 防画成长袖黑衣。
-- **多人排序与视觉词纠偏**：多人角色数组按 `on left -> in center -> on right` 自动排序；`red ears -> ear blush`、`reddened eyes / reddened wet eyes -> teary eyes`；亲属词（`twin sisters` / `resembles ...`）过滤防单槽无性克隆；`closed eyes` 角色剥离固定瞳色与视线词。
+- **多人排序、外貌防漂移与视觉词纠偏**：多人角色数组按 `on/at left -> in center -> on/at right` 自动排序；过滤 `scene` 误混入的 `third_person / first_person` 枚举词；基于锁定 `body` 拦截 `motion` 中冲突的发色、发长（短 vs 长）、眼色（含异色瞳 `heterochromatic`）与肤色词；将中式直译 `wheat-tan skin` 自动归一为标准 Danbooru `athletic tanned skin, tanned`；`red ears -> ear blush`、`reddened eyes / reddened wet eyes -> teary eyes`；亲属词过滤防单槽无性克隆；`closed eyes` 角色剥离固定瞳色与视线词。
 
 ### `src/autoTag/protocol.ts`（动作配对与标签清洗）
-- 保持 `source#<action>` 与 `target#<action>` 严格成对（主被动同词干如 `pinching ear`/`ear pinched` 须按 `contactKey` 对齐）；已有明确双手动作时裁剪宽泛动作词（如 `hug` / `massage`）防叠加多只手臂；清理多人帧孤立 `target#` 时豁免 `hug` 家族避免破坏多人不串删拥抱约定；`solo` 单人帧及 >5 词整句伪标签剥离互动前缀。
+- 保持 `source#<action>` 与 `target#<action>` 严格成对（主被动同词干如 `pinching ear`/`ear pinched` 须按 `contactKey` 对齐）；已有明确双手动作时裁剪宽泛动作词（如 `hug` / `massage`）防叠加多只手臂；清理多人帧孤立 `target#` 时豁免 `hug` 家族避免破坏多人不串删拥抱约定；`solo` 单人帧、>5 词整句伪标签及 ≥4 词非标准长句 `mutual#` 剥离互动前缀。
 - 禁止泄露内部 ID（`C01`/`W1`/`S1`/`E1`）、禁止出现 `bloodstain` / `chinese text` / `foreground blurred`。
 
 ### `src/api/client.ts` & `src/api/outerFilter.ts` & `src/autoTag/runner.ts`
@@ -63,11 +66,13 @@
 
 ---
 
-## 4. 当前活跃待修清单（`v3.2.3` 已结项，待下一轮大样本实测复验）
+## 4. 当前活跃待修清单（`v3.3.1` 已结项）
 
 - [x] **P0-1 永久外貌槽防火墙**（`v3.2.3`）：`storyStore.ts` 禁止医疗辅具/职业头衔/包具入 `body.extra`、禁止私密解剖词入 `fixedLook.body`（含 `fromSnapshot` 旧档自愈）；`composer.ts` 对穿衣未暴露帧二次剥离私密词。
 - [x] **P0-2 景别下身状态联动与场景装衰减**（`v3.2.3`）：`upper body/close-up/portrait` 裁 `bottom` 且非裸身时同步剥离 `wardrobe.state` 中 `no panties / erect / bare legs / damp crotch`；`kitchen apron / apron / hospital gown / shower cap` 纳入跨场景衰减。
 - [x] **P0-3 无名占位身份合并升格 + 性别自愈**（`v3.2.3`）：真名 `identityUpdate` 命中已有描述性/关系占位 `canonical` 且同性别非双胞胎时原地合并升格并锁定原发色瞳色；女相外貌自动纠偏误标 `gender: 'boy'`（含旧档自愈）。
 - [x] **P1-1 封堵静默 0 图软拒答**（`v3.2.3`）：长楼（≥1200 字）含 `present` 互动事件但返回 `shots: []`（非 `maxShots=0`）时触发 `SILENT_ZERO` 最多补投 1 次并升档脱敏+附纠偏提示，第 2 次仍空则和平放行。
 - [x] **P1-2 合成细节补强**（`v3.2.3`）：POV 已有 `pov hands` / 双手按压细节时裁剪 `source#massage / target#massage` 防四手；清理 `solo`/超长伪前缀与多人零 `source#` 孤立 `target#`；`nude` 角色剥离辅具与 `clothed` 词防传染穿衣；多人非镜面帧过滤歧义 `dressing mirror` 及残余看镜动作。
-- [x] **P1-3 固化历史车祸博物馆单测与全历史体检探针**（`v3.2.3`）：`src/v3/regressionMuseum.test.ts` 已扩充至 22 条跨版本脱敏用例（覆盖 `v2.x`、`v3.2.0`、`v3.2.2` 全系老坑），`scripts/audit-chat.mjs` 扩充至 32 项自动体检探针。
+- [x] **P1-3 固化历史车祸博物馆单测与全历史体检探针**（`v3.2.3` → `v3.3.1`）：`src/v3/regressionMuseum.test.ts` 扩充至 26 条跨版本用例，`scripts/audit-chat.mjs` 扩充至 34 项自动体检探针。
+- [x] **v3.3.0 老版 V2 清理 + 5 份 V3 提示词可编辑暴露**：移除 NAI V2 冗余管线与老世界书（包体减 305 KB），设置页「自定义提示词」开放 5 份现役 V3 提示词（含 54 套导演范例库双向编辑）。
+- [x] **v3.3.1 14+ 女角防撞脸、8 维日漫特征池与跨楼外貌死锁**：新增 `src/v3/appearancePool.ts`（日漫 8 维特征库 + 动态去重建议池 + 维度保留合并），`storyStore.ts` 成熟 `explicit` 死锁与 `inferred -> explicit` 升级不丢维度，`composer.ts` 发长/眼色/肤色单帧防漂移 + `at left/right` 排序 + `wheat-tan -> tanned` 归一，已通过酒馆 14 女角 / 14 楼 / 20 张 NAI 4.5 真图全链路验收。

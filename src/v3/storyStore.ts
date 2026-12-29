@@ -1,5 +1,6 @@
 import { tokenKey } from '@/autoTag/visibilityMask';
 import type { STMessage } from '@/st/context';
+import { buildAppearanceDiversityGuide, mergeBodySlotPreservingDims } from './appearancePool';
 import type {
   BodyPatchInput, BodyRecord, IdentityRecord, IdentityUpdateInput, SceneRecord, ShotSnapshot,
   Stage1EventInput, Stage1Output, Stage2ShotPayload, V3FloorStateExtra, V3StoryStoreSnapshot,
@@ -184,7 +185,7 @@ export function isTransientMark(tag: string): boolean {
 
 export function isKinshipClonePhrase(tag: string): boolean {
   const key = words(tag);
-  return /\b(?:identical )?twins?\b(?! (?:braids?|tails?|buns?|ponytails?|pigtails?|drills?)\b)/.test(key)
+  return /\b(?:identical )?twins?\b(?! (?:braids?|tails?|buns?|ponytails?|pigtails?|drills?|spiral|curls?|waves?|ringlets?|locks?|ribbons?|bows?|clips?|hairpins?|hair ties?)\b)/.test(key)
     || /\b(?:(?:subtle|slight|strong|close|striking) )?resembl(?:es?|ing|ance to)\b/.test(key)
     || /\blooks?(?: just| almost| slightly)? like\b/.test(key)
     || /\b(?:older|elder|younger|little|big) (?:sister|brother) (?:of|to)\b/.test(key);
@@ -268,14 +269,38 @@ function cleanLook(value = '', key: typeof LOOK[number] | typeof SLOTS[number]) 
   return keep.length === parts.length ? trim(value) : keep.join(', ');
 }
 
-function mergeBody(old: BodyRecord | undefined, patch: BodyPatchInput, preserveHairEyes = false): BodyRecord {
+function mergeBody(
+  old: BodyRecord | undefined,
+  patch: BodyPatchInput,
+  preserveHairEyes = false,
+  allowExplicitOverwrite = false,
+): BodyRecord {
+  const hadOld = !!old;
+  const oldSource = old?.source ?? 'inferred';
+  const oldFilledCount = old ? LOOK.filter(k => !!trim(old[k])).length : 0;
+  // 已成熟建档（至少 2 槽非空）的 explicit 档案在无明确变更事件时锁死已有槽位，防止后续楼层顺手重发 identityUpdates 导致换脸/改发色。
+  const lockExistingExplicit = hadOld && oldSource === 'explicit' && oldFilledCount >= 2 && !allowExplicitOverwrite;
   const next: BodyRecord = { hair: '', eyes: '', body: '', extra: '', source: 'inferred', ...old };
   for (const key of LOOK) {
     const value = cleanLook(patch[key], key);
     if (!value) continue;
     if (preserveHairEyes && (key === 'hair' || key === 'eyes') && next[key]) continue;
-    if (patch.source === 'explicit') next.source = 'explicit';
-    if (patch.source === 'explicit' || !next[key]) next[key] = value;
+    if (!next[key]) {
+      // 原槽为空：无论 explicit 还是 inferred 都允许补全，保证 4 槽零留白。
+      next[key] = value;
+      if (patch.source === 'explicit') next.source = 'explicit';
+      continue;
+    }
+    if (patch.source !== 'explicit') continue;
+    if (lockExistingExplicit) continue;
+    if (!allowExplicitOverwrite && hadOld && oldSource === 'inferred') {
+      // 旧档案本是 inferred，本次为正文首次明确揭晓外貌：升级为 explicit 并做维度级保留合并（不洗白旧未提维度）。
+      next[key] = mergeBodySlotPreservingDims(next[key], value, key);
+      next.source = 'explicit';
+    } else {
+      next[key] = value;
+      next.source = 'explicit';
+    }
   }
   return next;
 }
@@ -583,7 +608,7 @@ export function groupShots({ events = [], shots = [] }: Stage1Output) {
   return groups;
 }
 
-type EventLookPatch = { patch: BodyPatchInput; preserveHairEyes?: boolean };
+type EventLookPatch = { patch: BodyPatchInput; preserveHairEyes?: boolean; allowExplicitOverwrite?: boolean };
 
 type EventPlan = {
   event: Stage1EventInput;
@@ -593,10 +618,16 @@ type EventPlan = {
   looks: Map<string, EventLookPatch[]>;
 };
 
-function addLook(plan: EventPlan, id: string, patch: BodyPatchInput, preserveHairEyes = false) {
+function addLook(
+  plan: EventPlan,
+  id: string,
+  patch: BodyPatchInput,
+  preserveHairEyes = false,
+  allowExplicitOverwrite = false,
+) {
   if (patch.timeline && patch.timeline !== plan.event.timeline) return;
   const patches = plan.looks.get(id) ?? [];
-  patches.push({ patch, preserveHairEyes });
+  patches.push({ patch, preserveHairEyes, allowExplicitOverwrite });
   plan.looks.set(id, patches);
 }
 
@@ -718,6 +749,20 @@ export class V3StoryStore {
     return summary ? memory + '\n' + summary : memory;
   }
 
+  buildAppearanceGuide(currentWorldHint?: string | Partial<WorldRecord>, targetText = '') {
+    const hint = (typeof currentWorldHint === 'string' ? currentWorldHint :
+      currentWorldHint?.id || currentWorldHint?.name) || this.lastScene.worldId;
+    const world = this.worlds.get(hint) ?? [...this.worlds.values()].find(w => w.name === hint);
+    const worldId = world?.id ?? trim(hint);
+    return buildAppearanceDiversityGuide({
+      identities: this.identities,
+      bodies: this.bodies,
+      world,
+      worldId,
+      targetText,
+    });
+  }
+
   applyStage1Delta(floor: number, output: Stage1Output, options: { protagonistName?: string } = {}) {
     const { world = {}, events = [], identityUpdates = [], shots = [], sceneEnd = {} } = output;
     const groups = groupShots(output);
@@ -787,10 +832,11 @@ export class V3StoryStore {
       if (persist) writeIdentity(this.identities, id, update);
       if (!update.body || (update.body.timeline && timeline !== update.body.timeline)) continue;
       const preserveHairEyes = promoted.has(id) && !update.eventId;
-      if (plan) addLook(plan, id, update.body, preserveHairEyes);
+      const allowExplicitOverwrite = !!update.eventId || (!!plan && plan.event.timeline !== 'present');
+      if (plan) addLook(plan, id, update.body, preserveHairEyes, allowExplicitOverwrite);
       else if (persist) {
         const key = id + '@' + updateWorld;
-        this.bodies.set(key, mergeBody(this.bodies.get(key), update.body, preserveHairEyes));
+        this.bodies.set(key, mergeBody(this.bodies.get(key), update.body, preserveHairEyes, allowExplicitOverwrite));
       }
       if (persist) bodyUpdates.push({ id, worldId: plan?.worldId ?? updateWorld, pos: plan?.event.pos });
     }
@@ -812,11 +858,11 @@ export class V3StoryStore {
       const bodies = new Map<string, BodyRecord>();
       const outfits = new Map<string, WardrobeRecord>();
       const eyewearOff = new Set<string>();
-      for (const [ref, patch] of Object.entries(event.bodyPatch ?? {})) addLook(plan, resolve(ref), patch);
+      for (const [ref, patch] of Object.entries(event.bodyPatch ?? {})) addLook(plan, resolve(ref), patch, false, true);
       for (const [id, patches] of looks) {
         const key = id + '@' + worldId;
-        for (const { patch, preserveHairEyes } of patches) {
-          bodies.set(key, mergeBody(bodies.get(key) ?? this.bodies.get(key), patch, preserveHairEyes));
+        for (const { patch, preserveHairEyes, allowExplicitOverwrite } of patches) {
+          bodies.set(key, mergeBody(bodies.get(key) ?? this.bodies.get(key), patch, preserveHairEyes, allowExplicitOverwrite));
         }
       }
       for (const [ref, patch] of Object.entries(event.wardrobePatch ?? {})) {

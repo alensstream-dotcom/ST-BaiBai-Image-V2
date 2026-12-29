@@ -26,6 +26,7 @@ const GENERIC_COUNT = /^(?:\d+\s*|multiple )(?:people|others?)$/;
 const CLOSE = /^(?:(?:extreme )?close[ -]?up|portrait)$/;
 const FRAMING = /^(?:upper body|lower body|(?:wide )?medium shot|cowboy shot|full body|wide shot|long shot)$/;
 const ORIENTATION = /^(?:landscape|square)$/;
+const CAMERA_ENUM = /^(?:third|first)[ _-]?person$/;
 const isShot = (key: string) => CLOSE.test(key) || FRAMING.test(key);
 const POV = /^pov(?: hands?| arms?| crotch| penis)?$/;
 const CORE_GARMENT_SLOTS = ['outer', 'dress', 'top', 'bottom', 'innerwear'] as const;
@@ -108,7 +109,7 @@ function frameScene(tags: string[], shotSize: string) {
       ?? sizes.find(key => key !== 'portrait') ?? requested ?? sizes[0] ?? '';
   const scene = tags.filter(tag => {
     const key = tokenKey(tag);
-    return !ORIENTATION.test(key) && (!isShot(key) || key === framing);
+    return !ORIENTATION.test(key) && !CAMERA_ENUM.test(key) && (!isShot(key) || key === framing);
   });
   const prefix = sizes.includes(framing) ? [] : fallback.filter(tag => !isShot(tokenKey(tag)) || tokenKey(tag) === framing);
   return { framing, scene, prefix };
@@ -124,8 +125,64 @@ function english(tag: string) {
 }
 
 function hairColor(key: string) {
-  // 档案有时把长度、卷直和颜色合成一个词，如 long wavy sky blue hair。
-  return isColorTrait(key.replace(/\b(?:(?:very |extra )?(?:long|short)|straight|wavy|curly|messy|layered) /g, ''), 'hair');
+  // 档案有时把长度、卷直和颜色合成一个词，如 long wavy sky blue hair / caramel brown hair / silver-blue gradient hair。
+  const normalized = key
+    .replace(/\b(?:(?:very |extra )?(?:long|short)|medium|shoulder[- ]length|waist[- ]length|straight|wavy|curly|messy|layered|sleek|fluffy|flowing|spiral|silky|tea[- ]tinted|two[- ]tone|inner)\s+/g, '')
+    .replace(/\b(?:caramel|espresso|chocolate|charcoal|peach|champagne|ash[- ]?blonde|silver[- ]?blue|wine[- ]?red|dark[- ]?auburn)\b/g, 'brown');
+  return isColorTrait(normalized, 'hair') || /\b(?:two[- ]tone|multicolored|gradient)\s+hair\b/.test(key);
+}
+
+const SHORT_HAIR_LOCK = /\b(?:(?:very )?short hair|pixie cut|boyish short|short bob|bob cut|chin[- ]length|ear[- ]length|asymmetrical short)\b/;
+const LONG_HAIR_LOCK = /\b(?:(?:very |extra )?long hair|waist[- ]length|hip[- ]length|floor[- ]length|hime[- ]cut|twin drills|long straight|long wavy|long curly|long spiral)\b/;
+const MOTION_SHORT_HAIR = /^(?:(?:very )?short(?: (?:straight|wavy|curly|messy|layered|bob))? hair|(?:short )?bob cut|pixie cut)$/;
+const MOTION_LONG_HAIR = /^(?:(?:very |extra )?long(?: (?:straight|wavy|curly|flowing|messy|layered))? hair|waist[- ]length hair|hip[- ]length hair)$/;
+
+function hairLengthClass(tags: string[]): 'short' | 'long' | null {
+  const joined = tags.map(tokenKey).join(', ');
+  const isShort = SHORT_HAIR_LOCK.test(joined);
+  const isLong = LONG_HAIR_LOCK.test(joined);
+  if (isShort && !isLong) return 'short';
+  if (isLong && !isShort) return 'long';
+  return null;
+}
+
+function isConflictingHairLength(key: string, fixedLength: 'short' | 'long'): boolean {
+  return fixedLength === 'short' ? MOTION_LONG_HAIR.test(key) : MOTION_SHORT_HAIR.test(key);
+}
+
+function isEyeColorTrait(key: string): boolean {
+  if (/\bheterochrom(?:ia|atic)\b/.test(key)) return true;
+  const normalized = key
+    .replace(/\b(?:crystalline|glowing|bright|sparkling|glossy|clear|ringed|luminous|vivid|deep|dark|light|warm|cool|soft|pale|smoky|tea|amethyst|sapphire|ruby|emerald|turquoise|honey|chestnut|icy|gradient)\s+/g, '')
+    .replace(/\b(?:pink[- ]brown|tea[- ]brown|grey[- ]brown|gray[- ]brown|blue[- ]green|amber[- ]brown|golden[- ]amber|golden[- ]yellow|rose[- ]pink|violet[- ]purple)\b/g, 'brown');
+  return isColorTrait(normalized, 'eyes');
+}
+
+const TAN_SKIN_LOCK = /\b(?:(?:athletic |healthy |warm |deep |honey )?(?:tanned|tan|sun[- ]kissed|bronze|dark|olive) skin|tanned|tan skin|dark[- ]skinned)\b/;
+const FAIR_SKIN_LOCK = /\b(?:(?:fair|porcelain|ivory|pale|milky|rosy fair|warm light|light natural|light) skin|fair porcelain|pale complexion)\b/;
+const MOTION_TAN_SKIN = /^(?:(?:athletic |healthy |warm |deep |honey |wheat[- ]?)?(?:tanned|tan|sun[- ]kissed|bronze|dark) skin|tanned)$/;
+const MOTION_FAIR_SKIN = /^(?:(?:fair|porcelain|ivory|pale|milky|rosy fair|light(?: natural)?)(?: porcelain)? skin)$/;
+
+function skinToneGroup(bodyText = ''): 'tan' | 'fair' | null {
+  const joined = cleanBodyFragments(bodyText).map(tokenKey).join(', ');
+  const isTan = TAN_SKIN_LOCK.test(joined);
+  const isFair = FAIR_SKIN_LOCK.test(joined);
+  if (isTan && !isFair) return 'tan';
+  if (isFair && !isTan) return 'fair';
+  return null;
+}
+
+function isConflictingSkinTone(key: string, fixedGroup: 'tan' | 'fair'): boolean {
+  return fixedGroup === 'tan' ? MOTION_FAIR_SKIN.test(key) : MOTION_TAN_SKIN.test(key);
+}
+
+const WHEAT_TAN_CHINGLISH = /\b(?:healthy |athletic |warm )?wheat[- ]?(?:tan(?:ned)?|colored) skin\b/i;
+
+function normalizeBodySkinTags(tags: string[]): string[] {
+  return tags.flatMap(tag => {
+    if (WHEAT_TAN_CHINGLISH.test(tag)) return ['athletic tanned skin', 'tanned'];
+    return [tag];
+  });
 }
 
 // 以规范化后的键去重，保留首次出现的原词、权重与顺序。
@@ -148,8 +205,8 @@ function counts(girls: number, boys: number, total: number) {
   return tags;
 }
 
-// 每个标签已按逗号拆开。单独的 on / in 必须从词条开头匹配，排除身体部位的左右。
-const SIDE_POSITION = /\b(?:(?:standing|sitting|seated|kneeling|crouching|walking|lying(?: on back| back)?) (?:[\w'-]+ ){0,4}on (?:the )?|^on (?:the )?|foreground (?:center-)?)(left|right)\b(?! (?:hands?|arms?|legs?|foot|feet|cheeks?|knees?|shoulders?|elbows?|ears?|eyes?)\b)/;
+// 每个标签已按逗号拆开。单独的 on / at / in 必须从词条开头匹配，排除身体部位的左右。
+const SIDE_POSITION = /\b(?:(?:standing|sitting|seated|kneeling|crouching|walking|lying(?: on back| back)?) (?:[\w'-]+ ){0,4}(?:on|at) (?:the )?|^(?:on|at) (?:the )?|foreground (?:center-)?)(left|right)\b(?! (?:hands?|arms?|legs?|foot|feet|cheeks?|knees?|shoulders?|elbows?|ears?|eyes?)\b)/;
 const CENTER_POSITION = /\b(?:(?:standing|sitting|seated|kneeling) (?:in (?:the )?)?center|^in (?:the )?center)\b/;
 
 function horizontalSlot(tags: string[]): -1 | 0 | 1 | null {
@@ -423,6 +480,9 @@ function characterTags(
   // 同义的局部脱衣词优先保留动作原词、权重和位置。
   const lowerBare = changes.find(tag => LOWER_BARE.test(tokenKey(tag)));
   const fixedColor = hair.some(tag => hairColor(tokenKey(tag)));
+  const fixedHairLength = hairLengthClass(hair);
+  const fixedEyeColor = !!body?.eyes && split(body.eyes).some(tag => isEyeColorTrait(tokenKey(tag)));
+  const fixedSkin = skinToneGroup(body?.body);
   const closed = changes.some(bothEyesCovered)
     || actions.some(key => /(?<!\b(?:half|partially|semi)[ -])\b(?:closed eyes|eyes closed|eyes shut|shut eyes)\b/.test(key));
   const outfit = outfitTags(person, motion, state, framing, footFocus, frameText, setting);
@@ -434,7 +494,14 @@ function characterTags(
   const keepApron = !setting || APRON_VENUE.test(venueSetting);
   const dynamic = motion.flatMap(tag => {
     const key = tokenKey(tag);
-    if (garments.has(key) || isBare(key) || (fixedColor && hairColor(key))) return [];
+    if (
+      garments.has(key)
+      || isBare(key)
+      || (fixedColor && hairColor(key))
+      || (fixedHairLength && isConflictingHairLength(key, fixedHairLength))
+      || (fixedEyeColor && isEyeColorTrait(key))
+      || (fixedSkin && isConflictingSkinTone(key, fixedSkin))
+    ) return [];
     // 非厨房场景剥离残留围裙词，防止从上楼串进浴室/病房。
     if (!keepApron && APRON_WEAR.test(key)) return [];
     // 多人非镜面视角同时剥离残余的“望向镜子”动作，避免诱发镜中第三人分身。
@@ -457,7 +524,7 @@ function characterTags(
   });
   const projected = [
     ...(lead === 'other' ? [] : [lead]), ...hair, ...(!closed && body ? split(body.eyes) : []),
-    ...cleanBodyFragments(body?.body), ...cleanBodyFragments(body?.extra),
+    ...normalizeBodySkinTags(cleanBodyFragments(body?.body)), ...cleanBodyFragments(body?.extra),
     ...outfit, ...dynamic,
   ];
   return joinTags(projected.filter(tag => !(eyewearOff && hasEyewear(tag))

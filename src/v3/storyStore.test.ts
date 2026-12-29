@@ -1019,4 +1019,14 @@ describe('记忆与持久化', () => {
     expect(cleanBodyFragments('average athletic build, fair skin'))
       .toEqual(['average athletic build', 'fair skin']);
   });
+
+  it('成对发饰（twin ribbons/bows/clips/hairpins/drills）不被误杀为双胞胎克隆词，真双胞胎词仍拦截', () => {
+    expect(isKinshipClonePhrase('matching twin ribbon hair ties')).toBe(false);
+    expect(isKinshipClonePhrase('twin drills')).toBe(false);
+    expect(isKinshipClonePhrase('twin spiral curls')).toBe(false);
+    expect(isKinshipClonePhrase('twin bows')).toBe(false);
+    expect(isKinshipClonePhrase('twin hairpins')).toBe(false);
+    expect(isKinshipClonePhrase('identical twin sister')).toBe(true);
+    expect(isKinshipClonePhrase('twin of C01')).toBe(true);
+  });
 });
