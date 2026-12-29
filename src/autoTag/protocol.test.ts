@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   contactKey,
   injectImageTags,
+  isSingleHand,
   lintAndFixFrame,
   parseComicPlan,
   parseImagePlan as parseImagePlanWithRange,
@@ -1888,5 +1889,11 @@ describe('v3.5 画面清洗', () => {
       { name: 'B', tag: 'girl, target#slapped', nl: '' },
     ], 'portrait');
     expect(result.characters.map(c => c.tag)).toEqual(['girl, ' + first, 'girl, target#slapped']);
+  });
+  it('isSingleHand 识别单数单臂动作并排除双手动作', () => {
+    expect(isSingleHand(['extending arm', 'holding pen'])).toBe(true);
+    expect(isSingleHand(['outstretched arm', 'offering cup'])).toBe(true);
+    expect(isSingleHand(['both arms', 'extending arm'])).toBe(false);
+    expect(isSingleHand(['left hand', 'right hand'])).toBe(false);
   });
 });

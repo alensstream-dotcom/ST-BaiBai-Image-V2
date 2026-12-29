@@ -1136,3 +1136,124 @@ describe('v3.5 轻量身份', () => {
     expect(visit('W8', [...guests, 'C01'])).toBe('W4');
   });
 });
+
+describe('v3.5.1 占位升格、幽灵隔离、同场合复用、防粘滞领口与单剥胸罩', () => {
+  it('目标一等编号占位公布真名且模型改写新ID时原地合并升格，完整保留原外貌与衣橱，并隔离幽灵ID坑位', () => {
+    const store = new V3StoryStore();
+    // F1: 未进 identityUpdates 的幽灵 C02 写进了衣橱，同时 C03 建档「目标一」含完整外貌与校服
+    store.applyStage1Delta(1, {
+      world: town,
+      identityUpdates: [{
+        id: 'C03', canonical: '目标一', aliases: ['马尾女学生'], gender: 'girl',
+        body: { hair: 'jet black hair, high ponytail', eyes: 'deep black eyes', body: 'petite', extra: 'red ribbon', source: 'inferred' },
+      }],
+      events: [
+        { id: 'e0', actors: ['C02'], wardrobePatch: { C02: { mode: 'replace_all', outer: 'beige trench coat', top: 'white sweater', bottom: 'black trousers' } } },
+        { id: 'e1', actors: ['C03'], wardrobePatch: { C03: { mode: 'replace_all', presetName: '校服', top: 'white collared shirt', bottom: 'tartan mini skirt' } } },
+      ],
+    });
+    expect(store.buildStage1Memory(undefined, '目标一', 2)).toContain('待定名占位(揭晓真名须复用C03)');
+
+    // F3: 模型在 identityUpdates 里把真名「王韵盈」误编成 C02 且没发 body，但 aliases 含「目标一」
+    const delta = store.applyStage1Delta(3, {
+      identityUpdates: [{ id: 'C02', canonical: '王韵盈', aliases: ['目标一', '盈盈'], gender: 'girl' }],
+      events: [{ id: 'e3', actors: ['C02'] }],
+      shots: [shot('s3', 'e3', ['C02'])],
+    });
+    expect(delta.resolveRef('C02')).toBe('C03');
+    expect(store.identities.get('C03')?.canonical).toBe('王韵盈');
+    expect(store.identities.get('C03')?.aliases).toContain('目标一');
+    expect(store.identities.has('C02')).toBe(false);
+    expect(store.bodies.get('C03@W4')?.hair).toBe('jet black hair, high ponytail');
+    expect(delta.shotSnapshots[0].characters[0].body?.hair).toBe('jet black hair, high ponytail');
+    expect(delta.shotSnapshots[0].characters[0].wardrobe?.top).toBe('white collared shirt');
+
+    // 另外注册一个全新角色请求 C02 时，避开幽灵遗留的 C02@W4 脏衣橱坑位
+    store.applyStage1Delta(4, {
+      identityUpdates: [{
+        id: 'C02', canonical: '陈新月', gender: 'girl',
+        body: { hair: 'brown bob', eyes: 'amber eyes', body: 'slim', extra: 'silver hairpin', source: 'inferred' },
+      }],
+    });
+    expect(store.identities.has('C02')).toBe(false);
+    const newGirl = [...store.identities.values()].find(p => p.canonical === '陈新月')!;
+    expect(newGirl.id).not.toBe('C02');
+    expect(store.closets.has(`${newGirl.id}@W4`)).toBe(false);
+  });
+
+  it('空 body 女角在记忆块与外貌导引中主动告警自愈', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: town,
+      identityUpdates: [{ id: 'C05', canonical: '林空壳', gender: 'girl' }],
+    });
+    expect(store.buildStage1Memory(undefined, '林空壳走进教室', 2)).toContain('外貌缺失(本楼须补全C05四槽body)');
+    expect(store.buildAppearanceGuide(undefined, '林空壳走进教室')).toContain('C05 林空壳');
+  });
+
+  it('同场合睡衣/居家服禁止 inferred 臆造新套，explicit 明确新款式正常建新套', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: town, identityUpdates: [hero],
+      events: [{ id: 'e1', wardrobePatch: { C77: { mode: 'replace_all', source: 'inferred', top: 'light blue cotton pajama shirt', bottom: 'light blue cotton pajama pants' } } }],
+    });
+    // 未显式写新睡衣，模型 inferred 乱猜一套粉睡衣 -> 自动复用已有 O01 蓝睡衣
+    store.applyStage1Delta(2, {
+      events: [{ id: 'e2', wardrobePatch: { C77: { mode: 'replace_all', source: 'inferred', top: 'pink animal print pajama top', bottom: 'pink animal print pajama pants' } } }],
+    });
+    expect(store.wardrobes.get('C77@W4')?.top).toBe('light blue cotton pajama shirt');
+    expect(store.closets.get('C77@W4')).toHaveLength(1);
+    expect(store.buildWardrobeGuide(undefined, hero.canonical, 2)).toContain('O01');
+
+    // 原文明写换新款式(explicit) -> 正常新建 O02
+    store.applyStage1Delta(3, {
+      events: [{ id: 'e3', wardrobePatch: { C77: { mode: 'replace_all', source: 'explicit', dress: 'sheer white thin strap nightgown' } } }],
+    });
+    expect(store.wardrobes.get('C77@W4')?.dress).toBe('sheer white thin strap nightgown');
+    expect(store.closets.get('C77@W4')).toHaveLength(2);
+  });
+
+  it('collar:open 与 sleeves:rolled 不污染套装本体，use_preset 切回自动复位领口且旧档自动自愈', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: town, identityUpdates: [hero],
+      events: [{ id: 'e1', wardrobePatch: { C77: { mode: 'replace_all', presetName: '校服', top: 'white shirt', bottom: 'navy skirt', wear: { collar: 'open', sleeves: 'rolled' } } } }],
+    });
+    expect(store.wardrobes.get('C77@W4')?.wear).toEqual({ collar: 'open', sleeves: 'rolled' });
+    expect(store.closets.get('C77@W4')![0].wear).toBeUndefined();
+
+    store.applyStage1Delta(2, {
+      events: [
+        { id: 'e2', wardrobePatch: { C77: { mode: 'undress_all' } } },
+        { id: 'e3', wardrobePatch: { C77: { mode: 'use_preset', usePreset: 'O01' } } },
+      ],
+    });
+    expect(store.wardrobes.get('C77@W4')?.wear).toBeUndefined();
+
+    // 旧档快照里 closets 被污染了 collar:open，fromSnapshot 自动净化只保留 outerClosure
+    const dirtySnap = store.toSnapshot();
+    dirtySnap.closets![0][1][0].wear = { outerClosure: 'open', collar: 'open', sleeves: 'rolled' };
+    const restored = V3StoryStore.fromSnapshot(dirtySnap, 5);
+    expect(restored.closets.get('C77@W4')![0].wear).toEqual({ outerClosure: 'open' });
+  });
+
+  it('半脱胸罩(topless/no bra)从合并内衣串单剥 bra 保留 panties，穿回上衣清除 topless', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: town, identityUpdates: [hero],
+      events: [
+        { id: 'e1', wardrobePatch: { C77: { mode: 'replace_all', top: 'white shirt', bottom: 'navy skirt', innerwear: 'cute white bra and panties' } } },
+        { id: 'e2', wardrobePatch: { C77: { mode: 'patch', clearSlots: ['top', 'bottom'], state: ['topless'] } } },
+      ],
+    });
+    expect(store.wardrobes.get('C77@W4')?.innerwear).toBe('cute white panties');
+    expect(store.wardrobes.get('C77@W4')?.state).toContain('topless');
+    // 原衣柜 O01 完整保留 bra and panties 设计
+    expect(store.closets.get('C77@W4')![0].innerwear).toBe('cute white bra and panties');
+    // 切回 O01 穿上校服时清除残留 topless
+    store.applyStage1Delta(2, {
+      events: [{ id: 'e3', wardrobePatch: { C77: { mode: 'use_preset', usePreset: 'O01' } } }],
+    });
+    expect(store.wardrobes.get('C77@W4')?.state).not.toContain('topless');
+  });
+});

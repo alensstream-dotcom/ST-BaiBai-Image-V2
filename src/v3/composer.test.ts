@@ -1395,4 +1395,41 @@ describe('v3.5 结构发型与全通道清洗', () => {
     expect(result.negative).toBe('motion blur, raw photo');
     expect(visual).toEqual(before);
   });
+
+  it('v3.5.1: no bra/裸胸状态下从合并内衣单剥 bra 保留 panties，单主体未建档幽灵ID补齐性别 lead', () => {
+    const stripped = compose({
+      shotSize: 'cowboy shot',
+      characters: [{
+        ...girl,
+        wardrobe: {
+          outer: '', dress: '', top: '', bottom: '', legwear: '', footwear: '',
+          innerwear: 'cute white bra and panties', accessory: '', state: ['no bra'], updatedAt: 1,
+        },
+      }],
+    }, {
+      scene: ['cowboy shot', 'bedroom'],
+      actors: [actor('C01', 'lying back', 'wet panties', 'bare breasts')],
+    });
+    expect(stripped.characters[0].tag).toContain('cute white panties');
+    expect(stripped.characters[0].tag).not.toContain('white bra');
+
+    const ghost = compose({
+      shotSize: 'medium shot',
+      action: '她收拾行李转身看过来',
+      evidence: '她露出心疼的眼神',
+      characters: [{
+        id: 'C02', canonical: 'C02', gender: 'other', body: null,
+        wardrobe: {
+          outer: 'beige trench coat', dress: '', top: 'white sweater', bottom: 'black trousers',
+          legwear: '', footwear: '', innerwear: '', accessory: '', state: [], updatedAt: 1,
+        },
+      }],
+    }, {
+      scene: ['pov', 'medium shot', 'room'],
+      nl: 'She turns toward the viewer with a sympathetic gaze.',
+      actors: [actor('C02', 'standing', 'looking at viewer')],
+    });
+    expect(ghost.tag).toContain('1girl, solo');
+    expect(ghost.characters[0].tag).toMatch(/^girl, /);
+  });
 });

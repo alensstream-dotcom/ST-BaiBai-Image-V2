@@ -514,9 +514,10 @@ function pruneUnpairedOrMalformedActions(baseTags: string[], chars: { tags: stri
 
 export function isSingleHand(tags: string[], nl = '') {
   const text = [...tags, nl].map(tokenKey).join(', ');
-  return /\b(?:(?:single|one) (?:male )?hand|(?:right|left) hand|single arm)\b/.test(text)
-    && !/\b(?:both|two) (?:hands?|arms?)\b/.test(text)
-    && !(/\bleft hand\b/.test(text) && /\bright hand\b/.test(text));
+  if (/\b(?:both|two) (?:hands?|arms?)\b/.test(text) || (/\bleft hand\b/.test(text) && /\bright hand\b/.test(text))) {
+    return false;
+  }
+  return /\b(?:(?:single|one) (?:male )?(?:hand|arm)|(?:right|left) (?:hand|arm)|(?:extending|outstretched|reaching|raised) (?:an? |one )?(?:male )?arm)\b/.test(text);
 }
 
 const markedObserver = (tags: string[]) =>

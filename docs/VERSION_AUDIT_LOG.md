@@ -305,6 +305,30 @@
 
 ---
 
+### 【版本 v3.5.1】50 楼 293 帧成人向实测审计与占位身份/衣橱一致性根治闭环
+
+- **实测环境快照**：`副 API = pg / pg-gemini-helium（单次分工）` ｜ `生图模型 = NAI V4.5 Full` ｜ `测试规模 = 50 楼 / 293 帧实图（v3.5.0 跑完，含 12+ 张关键帧实图抽检）`
+
+#### 1. 🟢 `v3.5.0` 上版修复项验收复核
+- 纯男帧：`0 / 293` ✅
+- 残影/运动线/动态视角：`0 / 293` ✅
+- 沉浸 POV 占比：`200 / 293 (68.3%)`，`viewerId` 100% 生效；男角均长 `11.1` 词、`Base.nl` 均长 `23.2` 词（最高 31 词）✅
+- 已建档有 `body` 的全部 7 名女角（75 张 / 15 张 / 10 张 / 5 张 / 5 张 / 2 张）发色、发型、常驻发饰 100% 纹丝不动零漂移 ✅
+
+#### 2. 🔴 实测暴露的核心问题
+1. **编号占位名升格真名断链 + 幽灵 ID 占坑 + 空 `body` 无自愈**：F1 未建档的孤立 ID `C02` 写入了衣柜且 `F1_0` 泄露裸 ID；F3 模型已正确把「目标一」放进新真名角色的 `aliases`，但因 `isPlaceholderCanonical()` 不认编号代号「目标一」，`register()` 拒绝合并到 `C03` 反而新建无 `body` 空壳 `C02` 并误继承了幽灵衣柜，导致整整 **187 帧（63.8%）第一女主缺失外貌档案盲盒换头**并丢失原校服。
+2. **固定场合重复臆造新套装**：已有蓝睡衣时模型在无新色描写下用 `inferred` 另造粉睡衣（F5/F47）。
+3. **`wear.collar = 'open'` 污染写进 `OutfitPreset` 永久粘滞**：分别在两名主要女角身上连续粘滞 23 楼与 10 楼，切回预设仍一直敞着领口。
+4. **半脱后合并内衣复活胸罩**：`topless` 脱胸罩后下一镜仅写湿内裤，合并词 `"cute white bra and panties"` 把胸罩凭空带回实图（`F19_4 → F19_5`）。
+5. **其他实图细节**：`upper body` 未裁男角下身内衣词（`tight fitted briefs` 出现 4 帧）；`trousers down` 与 `high-waisted` 打架（`F47_0`）；单臂动作 `extending arm` 未被 `isSingleHand()` 降级复数 `pov hands`（`F3_2` 出现两只前景手）；`helping remove jacket` 被误删为静态衣服冲突（`F33 S5`）。
+
+#### 3. 🛠️ `v3.5.1` 修改与真实快照回放验收
+- `src/v3/storyStore.ts`：扩展编号/代号占位库 + 通用非泛称别名精确反查合并升格 + `occupiedIds` 隔离孤立未建档 ID 坑位 + 记忆块占位挂牌与空 `body` 女角自愈报警 + `presetWear()` 仅存 `outerClosure`（含 `fromSnapshot` 清洗旧档）+ `inferred` 固定场合自动复用旧预设 + `stripBraFromInnerwear` 单剥合并内衣中的上身内衣。
+- `src/v3/clothingCompiler.ts` + `src/v3/composer.ts` + `src/autoTag/protocol.ts` + `src/v3/prompts.ts`：`upper body` 裁剪下身内衣、`trousers down` 去 `high-waisted`、放行他人脱衣动词、单主体未建档幽灵 ID 补性别 lead、`isSingleHand()` 补认单臂动作，系统提示词控制在 `V3_SINGLE_SYSTEM = 3973 <= 4000` 字。
+- **真实存档回放验证（`scratch/replay_v351_hbook.ts`）**：真实 F2→F3 快照回放中 `C02` 100% 合并回 `C03` 继承原黑发高马尾红丝带与原校服；真实 F22 快照 `O02.wear` 粘滞 `collar:open` 清零；F5 `inferred` 粉睡衣自动复用淡蓝睡衣；F19 胸罩精准剥除保留 `cute white panties`；`F47_0` / `F50_2` / `F3_2` / `F33 S5` / `F1_0` 全部通过验证。
+
+---
+
 ## 五、新版本实测追加模板（下次实测直接复制使用）
 
 ```markdown

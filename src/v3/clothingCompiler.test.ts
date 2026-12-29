@@ -267,4 +267,47 @@ describe('clothingCompiler 分层遮挡、穿戴态与全通道冲突清洗', ()
     expect(res.budgetTrimmed).not.toContain('black ribbed turtleneck');
     expect(res.budgetTrimmed.every(tag => !res.tags.includes(tag))).toBe(true);
   });
+
+  it('v3.5.1: upper body 裁掉下身内衣词、trousers down 放宽 high-waisted、放行帮他人脱衣动作', () => {
+    const boyUpper = compileWardrobeForFrame({
+      wardrobe: {
+        outer: '', dress: '', top: 'casual short-sleeve t-shirt', bottom: '',
+        legwear: '', footwear: '', innerwear: 'tight fitted briefs', accessory: '', state: [], updatedAt: 1,
+      },
+      garmentItemsBySlot: { top: ['casual short-sleeve t-shirt'], innerwear: ['tight fitted briefs'] },
+      framing: 'upper body', footFocus: false, backView: false, isUndressed: false, lowerBare: false,
+      visibilityCues: [], motionCues: [], castCount: 2,
+    });
+    expect(boyUpper.tags).toEqual(['casual short-sleeve t-shirt']);
+
+    const girlUpperBra = compileWardrobeForFrame({
+      wardrobe: {
+        outer: '', dress: '', top: '', bottom: '',
+        legwear: '', footwear: '', innerwear: 'cute white bra and panties', accessory: '', state: [], updatedAt: 1,
+      },
+      garmentItemsBySlot: { innerwear: ['cute white bra and panties'] },
+      framing: 'upper body', footFocus: false, backView: false, isUndressed: false, lowerBare: false,
+      visibilityCues: [], motionCues: [], castCount: 1,
+    });
+    expect(girlUpperBra.tags).toEqual(['cute white bra']);
+
+    const pulledDown = compileWardrobeForFrame({
+      wardrobe: {
+        outer: '', dress: '', top: 'cream silk blouse', bottom: 'khaki high-waisted wide-leg trousers',
+        legwear: '', footwear: '', innerwear: '', accessory: '', state: [], updatedAt: 1,
+      },
+      garmentItemsBySlot: { top: ['cream silk blouse'], bottom: ['khaki high-waisted wide-leg trousers'] },
+      framing: 'cowboy shot', footFocus: false, backView: false, isUndressed: false, lowerBare: false,
+      visibilityCues: ['trousers down'], motionCues: ['sitting on toilet', 'trousers down'], castCount: 1,
+    });
+    expect(pulledDown.tags).toContain('khaki wide-leg trousers');
+    expect(pulledDown.tags.join(', ')).not.toContain('high-waisted');
+
+    const locked = {
+      outer: '', dress: '', top: 'cream silk blouse', bottom: 'khaki trousers',
+      legwear: '', footwear: '', innerwear: '', accessory: '', state: [], updatedAt: 1,
+    };
+    expect(isConflictingMotionGarment('helping remove jacket', locked, isPureInnerwear, isPureLegwear)).toBe(false);
+    expect(isConflictingMotionGarment('ironing pants', locked, isPureInnerwear, isPureLegwear)).toBe(false);
+  });
 });

@@ -279,6 +279,29 @@ export interface CompileWardrobeFrameResult {
   estimatedTokens: number;
 }
 
+const LOWER_INNER_RE = /\b(?:panties|thong|g[- ]string|briefs|boxers|underwear)\b/i;
+const UPPER_INNER_RE = /\b(?:bra|bralette|bustier|camisole|pasties|lingerie)\b/i;
+const LOWER_DOWN_MOTION = /\b(?:(?:trousers|pants|jeans|shorts) down|(?:pulled|pulling|lowered|lowering) down (?:[\w-]+ )?(?:trousers|pants|jeans|shorts))\b/;
+
+function filterUpperFrameInnerwear(items: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const item of items) {
+    const key = tokenKey(item);
+    if (!LOWER_INNER_RE.test(key)) {
+      out.push(item);
+      continue;
+    }
+    if (!UPPER_INNER_RE.test(key)) continue;
+    const kept = item
+      .replace(/\s*(?:and|&|\+)\s*(?:matching\s+)?(?:[\w-]+\s+){0,2}(?:panties|thong|briefs|boxers|underwear)\b/gi, '')
+      .replace(/\b(?:matching\s+)?(?:[\w-]+\s+){0,2}(?:panties|thong|briefs|boxers|underwear)\s*(?:and|&|\+)\s*/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    if (kept) out.push(kept);
+  }
+  return out;
+}
+
 const CLOSE_FRAMING = /^(?:(?:extreme )?close[ -]?up|portrait)$/;
 const MID_FRAMING = /^(?:cowboy|(?:wide )?medium) shot$/;
 const CORE_PRIORITY_SLOTS = ['outer', 'dress', 'top', 'bottom', 'innerwear', 'legwear', 'footwear', 'accessory'] as const;
@@ -418,16 +441,30 @@ export function compileWardrobeForFrame(input: CompileWardrobeFrameInput): Compi
         visibility.push({ slot, level: 'HIDDEN', reason: 'occluded_by_long_closed_outer' });
         continue;
       }
-      highPriorityTags.push(...rawItems);
-      visibility.push({ slot, level: 'FULL', compiled: rawItems.join(', ') });
+      const isPulledDown = motionCues.some(c => LOWER_DOWN_MOTION.test(c));
+      const items = isPulledDown
+        ? rawItems.map(t => t.replace(/\b(?:high[- ]waisted|tight[- ]fitted|tailored)\s+/gi, '').replace(/\s{2,}/g, ' ').trim()).filter(Boolean)
+        : rawItems;
+      highPriorityTags.push(...items);
+      visibility.push({ slot, level: isPulledDown ? 'PARTIAL' : 'FULL', ...(isPulledDown && { reason: 'pulled_down_relax_waist' }), compiled: items.join(', ') });
       conditionTags.push(...compileSlotConditionTags('bottom', rawItems.join(', '), wardrobe.slotConditions?.bottom));
       continue;
     }
 
     if (slot === 'innerwear') {
+      const items = isUpper ? filterUpperFrameInnerwear(rawItems) : rawItems;
+      if (!items.length) {
+        visibility.push({ slot, level: 'HIDDEN', reason: 'outside_upper_frame' });
+        continue;
+      }
       // 内衣为唯一主衣时同样保底。
-      (highPriorityTags.length ? lowPriorityTags : highPriorityTags).push(...rawItems);
-      visibility.push({ slot, level: 'FULL', compiled: rawItems.join(', ') });
+      (highPriorityTags.length ? lowPriorityTags : highPriorityTags).push(...items);
+      visibility.push({
+        slot,
+        level: items.length < rawItems.length ? 'PARTIAL' : 'FULL',
+        ...(items.length < rawItems.length && { reason: 'drop_lower_innerwear_in_upper' }),
+        compiled: items.join(', '),
+      });
       continue;
     }
 
@@ -503,7 +540,7 @@ export function compileWardrobeForFrame(input: CompileWardrobeFrameInput): Compi
 
 // ==================== 全通道静态服装冲突清洗（Motion / Scene / Base.nl / Actor.nl） ====================
 
-const DYNAMIC_GARMENT_CUE = /\b(?:lift(?:s|ed|ing)?|pull(?:s|ed|ing)?|push(?:es|ed|ing)?|tug(?:s|ged|ging)?|grab(?:s|bed|bing)?|clutch(?:es|ed|ing)?|hold(?:s|ing)?|adjust(?:s|ed|ing)?|button(?:s|ed|ing)?|unbutton(?:s|ed|ing)?|zip(?:s|ped|ping)?|unzip(?:s|ped|ping)?|open(?:s|ed|ing)?|slip(?:s|ped|ping)?|slid(?:es?|ing)|drop(?:s|ped|ping)?|fall(?:s|ing)?|sway(?:s|ed|ing)?|flutter(?:s|ed|ing)?|billow(?:s|ed|ing)?|blow(?:s|ing)?|shift(?:s|ed|ing)?|wrinkl(?:es?|ed)|rumpl(?:es?|ed)|dishevel(?:ed)?|torn|ripped|tattered|wet|damp|soaked|stained|muddy|dusty|tucked|untucked|rolled|bunched|hiked|raised|lowered|aside|hanging|draped|off[- ]shoulder|exposed|showing|revealing|visible|hem|collar|sleeves?|cuffs?|lapels?|pockets?|straps?|zipper|buttons?|waistband|seams?|under|over|through|into|from|on|around)\b/;
+const DYNAMIC_GARMENT_CUE = /\b(?:lift(?:s|ed|ing)?|pull(?:s|ed|ing)?|push(?:es|ed|ing)?|tug(?:s|ged|ging)?|grab(?:s|bed|bing)?|clutch(?:es|ed|ing)?|hold(?:s|ing)?|adjust(?:s|ed|ing)?|button(?:s|ed|ing)?|unbutton(?:s|ed|ing)?|zip(?:s|ped|ping)?|unzip(?:s|ped|ping)?|open(?:s|ed|ing)?|slip(?:s|ped|ping)?|slid(?:es?|ing)|drop(?:s|ped|ping)?|fall(?:s|ing)?|sway(?:s|ed|ing)?|flutter(?:s|ed|ing)?|billow(?:s|ed|ing)?|blow(?:s|ing)?|shift(?:s|ed|ing)?|remov(?:es?|ed|ing)|taking off|take off|putting on|put on|helping|iron(?:s|ed|ing)|fold(?:s|ed|ing)|hang(?:s|ing)|hand(?:s|ing)|pass(?:es|ing)|carry(?:ing)?|buy(?:ing)?|pick(?:ing)?|wrinkl(?:es?|ed)|rumpl(?:es?|ed)|dishevel(?:ed)?|torn|ripped|tattered|wet|damp|soaked|stained|muddy|dusty|tucked|untucked|rolled|bunched|hiked|raised|lowered|aside|hanging|draped|off[- ]shoulder|exposed|showing|revealing|visible|hem|collar|sleeves?|cuffs?|lapels?|pockets?|straps?|zipper|buttons?|waistband|seams?|under|over|through|into|from|on|around)\b/;
 
 const STATIC_OUTER_NOUN = /\b(?:coat|trench coat|overcoat|jacket|blazer|cardigan|cloak|cape|parka|windbreaker|overshirt)\b/;
 const STATIC_TOP_OR_DRESS_MOTION = /^(?:wearing )?(?:[\w'-]+ ){0,4}(?:shirt|t-?shirt|tee|blouse|sweater|hoodie|sweatshirt|tank top|camisole|turtleneck|polo shirt|jersey|dress|gown|sundress|cheongsam|qipao|kimono|robe|uniform|suit|coat|jacket|blazer|cardigan|cloak|parka|windbreaker)$/;

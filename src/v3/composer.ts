@@ -20,7 +20,7 @@ import {
 import {
   APRON_WEAR, cleanBodyFragments, everydayClothes, hasEyewear, HOSPITAL_WEAR, isAbsentEyewear, isAbsentItem, isGenericGarment,
   isNonPermanentExtra, isPrivateAnatomy, isPureInnerwear, isPureLegwear, isKinshipClonePhrase, isVisualFragment, mergeWardrobe,
-  OUTER_GARMENT, SLEEPWEAR, SLOTS, splitVisualTags as split, stableStateTags, SWIMWEAR, visualFragments,
+  OUTER_GARMENT, SLEEPWEAR, SLOTS, splitVisualTags as split, stableStateTags, stripBraFromInnerwear, SWIMWEAR, visualFragments,
 } from './storyStore';
 import type {
   ActorWardrobeDiagnostic, ShotCharacterSnapshot, ShotSnapshot, SingleVisualActor, SingleVisualShot,
@@ -374,6 +374,8 @@ const ACTIVE_HOSIERY = new RegExp(
   + '|' + HOSIERY.source + ' (?:pulled down|around (?:thighs|ankles|knees))\\b',
 );
 
+const UPPER_INNER_ABSENT = /\b(?:no bra|braless|bra removed|bra off|topless|bare breasts?|exposed breasts?|breast sucking|nipples?)\b/;
+
 function visibleInnerwear(tags: string[], { outer, dress, top, bottom }: WardrobeRecord, cues: string[]) {
   // 内衣槽本身不能充当露出信号。上身、下身分别判断遮挡。
   const text = [...cues, ...[outer, dress, top, bottom].map(tokenKey)].join(', ');
@@ -381,7 +383,9 @@ function visibleInnerwear(tags: string[], { outer, dress, top, bottom }: Wardrob
   const hasOuterTop = !!(outer.trim() || dress.trim()) || split(top).some(tag => !isPureInnerwear(tag));
   const hideBottom = hasOuterBottom && !LOWER_EXPOSED.test(text);
   const hideTop = hasOuterTop && !UPPER_EXPOSED.test(text);
-  return tags.filter(tag => !(hideBottom && isPureInnerwear(tag, 'bottom')) && !(hideTop && isPureInnerwear(tag, 'top')));
+  const braRemoved = UPPER_INNER_ABSENT.test(text) && !/\b(?:bra visible|wearing bra|showing bra|exposed bra)\b/.test(text);
+  const normalized = braRemoved ? tags.flatMap(tag => split(stripBraFromInnerwear(tag))) : tags;
+  return normalized.filter(tag => !(hideBottom && isPureInnerwear(tag, 'bottom')) && !(hideTop && isPureInnerwear(tag, 'top')));
 }
 
 function outfitTags(
@@ -785,9 +789,19 @@ export function composeFrameFromSnapshot(
   }
   const rewrite = frameReferences(characters, actors, resolveRef);
   let hadObserver = !!viewerId;
-  const cast = characters.flatMap(person => {
-    if (FORBIDDEN_SUBTAG.test(person.canonical)) throw new Error('角色名不得嵌套图片标签');
-    const actor = actors.get(person.id);
+  const cast = characters.flatMap(rawPerson => {
+    if (FORBIDDEN_SUBTAG.test(rawPerson.canonical)) throw new Error('角色名不得嵌套图片标签');
+    const actor = actors.get(rawPerson.id);
+    // 兜底：若模型忘了将该角色写进 identityUpdates（导致 canonical === 裸内部ID 且 gender === 'other'），
+    // 单主体镜头下依据本镜 NL 与中文证据的明确性别代词补回 girl/boy，防止丢 lead 与丢人数标签。
+    let person = rawPerson;
+    if (person.gender === 'other' && person.canonical === person.id && /^C\d+$/.test(person.id) && characters.length === 1) {
+      const clue = `${sceneNl} ${actor?.nl ?? ''} ${snapshot.action ?? ''} ${snapshot.evidence ?? ''}`;
+      const hasShe = /\b(?:she|her|hers|woman|girl|female)\b/i.test(clue) || /她|女孩|女生|女人|女子|少女/.test(clue);
+      const hasHe = /\b(?:he|him|his|man|boy|male)\b/i.test(clue) || /男人|男子|男生|男孩/.test(clue);
+      if (hasShe && !hasHe) person = { ...person, gender: 'girl' };
+      else if (hasHe && !hasShe) person = { ...person, gender: 'boy' };
+    }
     // 在否定词和状态被过滤前取信号，兼容直接传入的旧镜头。绝不修改档案或共享快照。
     const rawMotion = motionTags(scrubVisualTags((actor?.motion ?? []).join(', '), removedEffects), rewrite);
     const actorNl = scrubVisualNl(actor?.nl ?? '', removedEffects);
