@@ -18,7 +18,7 @@ describe('V3 常驻系统提示词预算（字符 + 估算 Token 双重门禁）
   it('单次分工不超过 4000 字 / 2500 tokens 且保留完整分镜、剧情贴合、命名衣橱、沉浸视角和视觉协议', () => {
     expect(V3_SINGLE_SYSTEM.length).toBeLessThanOrEqual(4000);
     expect(estimateTokens(V3_SINGLE_SYSTEM)).toBeLessThanOrEqual(2500);
-    for (const field of ['identityUpdates', 'events', 'wardrobePatch', 'use_preset', 'observe', 'wear', 'slotConditions', 'clearSlots', 'shots', 'visual', 'viewer', '纯男', 'motion blur', '承托面', '关键剧情道具', '1:1 忠实直译']) {
+    for (const field of ['identityUpdates', 'events', 'wardrobePatch', 'use_preset', 'observe', 'wear', 'slotConditions', 'clearSlots', 'shots', 'visual', 'viewer', '纯男', 'motion blur', '承托面', '关键剧情道具', '1:1 忠实直译', '纯英文', '禁中文']) {
       expect(V3_SINGLE_SYSTEM.includes(field), field).toBe(true);
     }
   });

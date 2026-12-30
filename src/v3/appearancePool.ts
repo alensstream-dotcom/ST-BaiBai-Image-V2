@@ -368,7 +368,7 @@ export function buildAppearanceDiversityGuide(input: AppearanceDiversityInput): 
 
   const hidden = [hideDark && '深色发', hideLong && '长发', hideFair && '白皙肤色', hidePlain && '普通瞳孔'].filter(Boolean);
   const note = hidden.length ? '已隐藏饱和项：' + hidden.join('、') + '；' : '';
-  lines.push('【新女角 8 维未占用特征建议池（原文已写绝对优先；' + note + '外貌发色/瞳色/瞳孔/肤色不受世界观时代限制，可大胆多样化，仅服装与场景须遵循时代；新建档必填满 hair/eyes/body/extra 4 槽）】');
+  lines.push('【新女角 8 维未占用特征建议池（原文已写绝对优先；' + note + '外貌发色/瞳色/瞳孔/肤色不受世界观时代限制，可大胆多样化，仅服装与场景须遵循时代；新建档必填满 hair/eyes/body/extra 4 槽，全部必须用纯英文短 tag，严禁中文）】');
   lines.push(`- 发色: ${hairColors.map(t => t.tag).join(' / ')}`);
   lines.push(`- 发型(短/中/长): ${hairStyles.map(t => t.tag).join(' / ')}`);
   lines.push(`- 刘海: ${bangs.map(t => t.tag).join(' / ')}`);

@@ -341,6 +341,15 @@
 
 ---
 
+### 【版本 v3.5.3】热修：根治单次分工模式女角色外貌被记录为中文导致外貌 tag 蒸发
+
+- **用户实测反馈的回归根因**：`v3.5.2` 为机位树压缩 `V3_SINGLE_SYSTEM` 时精简了第 2 条，暴露出历史隐患——`V3_SINGLE_SYSTEM` 上半场通篇未对 `identityUpdates[].body` 声明“必须填纯英文 Danbooru 短 tag”，且 JSON 示例长期写成全中文占位（`"hair":"发色+长度+发型+刘海"`、`wardrobePatch` 为中文单字）；模型因此用中文记录了女角 `body`，而 `storyStore.ts` 照单存盘并按 `explicit` 锁死，进入 `composer.ts` 后 `english()` 将纯中文全部滤空，导致出图无固定外貌 tag、女角每帧变脸。
+- **本轮修改与防线**：
+  1. `src/v3/prompts.ts` + `src/v3/appearancePool.ts` + `src/v3/promptBudget.test.ts`：`V3_SINGLE_SYSTEM`（`3996 <= 4000` 字 / `1806` est tokens）与 `V3_STAGE1_SYSTEM`（`4180 <= 4200` 字 / `1901` est tokens）的开头、规则条目与 JSON 示范全部改为**纯英文 Danbooru 真实标签示例**并显式标明 `body 4 槽与 wardrobePatch 8 槽/state 必填纯英文、禁中文`，`promptBudget.test.ts` 锁死 `'纯英文'`/`'禁中文'` 门禁。
+  2. `src/v3/storyStore.ts`：新增 `hasEnglishVisualTags()`——① `mergeBody()` 严禁用中文覆盖已有纯英文外貌，且旧档若为纯中文脏外貌（0 有效英文槽）不再被 `explicit` 锁死，允许后续纯英文立即覆盖自愈；② `buildStage1Memory()` 与 `buildAppearanceGuide()` 对纯中文 `body` 女角主动拉响 `外貌非英文待重写` 告警，老存档无需重开即可原地救活。
+
+---
+
 ## 五、新版本实测追加模板（下次实测直接复制使用）
 
 ```markdown

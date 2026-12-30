@@ -1256,4 +1256,49 @@ describe('v3.5.1 占位升格、幽灵隔离、同场合复用、防粘滞领口
     });
     expect(store.wardrobes.get('C77@W4')?.state).not.toContain('topless');
   });
+
+  it('v3.5.3: 误写为中文的 body 主动告警不锁死、允许纯英文覆盖自愈，且阻止中文反覆写已有英文外貌', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: town,
+      identityUpdates: [{
+        id: 'C06', canonical: '沈清秋', gender: 'girl',
+        body: { hair: '黑色长直发，空气刘海', eyes: '琥珀色杏眼', body: '白皙肤色，纤细身材', extra: '珍珠发夹', source: 'explicit' },
+      }],
+    });
+    // 中文脏外貌在记忆块与外貌导引中均触发自愈告警
+    expect(store.buildStage1Memory(undefined, '沈清秋走进图书馆', 2)).toContain('外貌非英文待重写');
+    expect(store.buildAppearanceGuide(undefined, '沈清秋走进图书馆')).toContain('C06 沈清秋');
+
+    // 即使旧档标记了 explicit 且 4 槽非空，只要全是中文就不锁死，后续纯英文立即覆盖自愈
+    store.applyStage1Delta(2, {
+      identityUpdates: [{
+        id: 'C06', canonical: '沈清秋', gender: 'girl',
+        body: {
+          hair: 'jet black hair, long straight hair, airy see-through bangs',
+          eyes: 'warm amber eyes, sharp almond-shaped eyes, glossy pupils',
+          body: 'young woman, fair porcelain skin, slender build',
+          extra: 'pearl hairpin',
+          source: 'inferred',
+        },
+      }],
+    });
+    expect(store.bodies.get('C06@W4')).toMatchObject({
+      hair: 'jet black hair, long straight hair, airy see-through bangs',
+      eyes: 'warm amber eyes, sharp almond-shaped eyes, glossy pupils',
+      extra: 'pearl hairpin',
+    });
+    expect(store.buildStage1Memory(undefined, '沈清秋走进图书馆', 3)).not.toContain('外貌非英文待重写');
+    expect(store.buildAppearanceGuide(undefined, '沈清秋走进图书馆')).not.toContain('老女角外貌缺失或非英文待补全');
+
+    // 反过来：已有纯英文外貌时，绝不被后续中文 body 污染覆盖
+    store.applyStage1Delta(3, {
+      identityUpdates: [{
+        id: 'C06', canonical: '沈清秋', gender: 'girl',
+        body: { hair: '金色双马尾', eyes: '蓝色大眼', source: 'explicit' },
+      }],
+    });
+    expect(store.bodies.get('C06@W4')?.hair).toBe('jet black hair, long straight hair, airy see-through bangs');
+    expect(store.bodies.get('C06@W4')?.eyes).toBe('warm amber eyes, sharp almond-shaped eyes, glossy pupils');
+  });
 });

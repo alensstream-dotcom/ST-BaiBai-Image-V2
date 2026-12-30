@@ -181,6 +181,11 @@ export function splitVisualTags(value: string) {
   return visualFragments(value).filter(isVisualFragment);
 }
 
+/** 是否包含至少一条不含中文的纯英文视觉短 tag（避免把纯中文误判为有效可生图外貌）。 */
+export function hasEnglishVisualTags(value = ''): boolean {
+  return splitVisualTags(value).some(tag => /[A-Za-z]{2,}/.test(tag) && !/[\u4e00-\u9fff]/.test(tag));
+}
+
 const words = (tag: string) => tokenKey(tag).replace(/[-\s]+/g, ' ');
 const EXPRESSION = new Set((
   'smile smiling grin grinning smirk smirking pout pouting frown frowning scowl glare glaring blush blushing '
@@ -299,12 +304,26 @@ function mergeBody(
   const hadOld = !!old;
   const oldSource = old?.source ?? 'inferred';
   const oldFilledCount = old ? LOOK.filter(k => !!trim(old[k])).length : 0;
+  const oldHasAnyEnglish = old ? LOOK.some(k => hasEnglishVisualTags(old[k])) : false;
+  const oldEnglishCount = old ? LOOK.filter(k => hasEnglishVisualTags(old[k])).length : 0;
   // 已成熟建档（至少 2 槽非空）的 explicit 档案在无明确变更事件时锁死已有槽位，防止后续楼层顺手重发 identityUpdates 导致换脸/改发色。
-  const lockExistingExplicit = hadOld && oldSource === 'explicit' && oldFilledCount >= 2 && !allowExplicitOverwrite;
+  // 但若旧档案全是非英文（例如误写成了中文），不锁死，允许后续纯英文外貌原地覆盖自愈！
+  const lockExistingExplicit = hadOld && oldSource === 'explicit' && !allowExplicitOverwrite
+    && (oldHasAnyEnglish ? oldEnglishCount >= 2 : oldFilledCount >= 2);
   const next: BodyRecord = { hair: '', eyes: '', body: '', extra: '', source: 'inferred', ...old };
   for (const key of LOOK) {
     const value = cleanLook(patch[key], key);
     if (!value) continue;
+    const oldHasEn = hasEnglishVisualTags(next[key]);
+    const newHasEn = hasEnglishVisualTags(value);
+    // 绝不用纯中文覆盖已有的纯英文外貌槽！
+    if (oldHasEn && !newHasEn) continue;
+    // 若旧槽为非英文脏档（如误记录为中文）而新值为纯英文，立即放行覆盖自愈！
+    if (next[key] && !oldHasEn && newHasEn) {
+      next[key] = value;
+      if (patch.source === 'explicit') next.source = 'explicit';
+      continue;
+    }
     if (preserveHairEyes && (key === 'hair' || key === 'eyes') && next[key]) continue;
     if (!next[key]) {
       // 原槽为空：无论 explicit 还是 inferred 都允许补全，保证 4 槽零留白。
@@ -1449,9 +1468,12 @@ export class V3StoryStore {
       const placeholderTag = isPlaceholderCanonical(person.canonical)
         ? `待定名占位(揭晓真名须复用${person.id})`
         : '';
+      const nonEnglishBody = !!body && !LOOK.some(k => hasEnglishVisualTags(body[k]));
       const missingBodyTag = person.gender === 'girl' && !body && !ref
-        ? `外貌缺失(本楼须补全${person.id}四槽body)`
-        : '';
+        ? `外貌缺失(本楼须补全${person.id}四槽body)(限纯英文)`
+        : person.gender === 'girl' && nonEnglishBody
+          ? `外貌非英文待重写(本楼须将${person.id}四槽body转为纯英文Danbooru短词)`
+          : '';
       const detail = lightweight ? ['boy', placeholderTag, clip(person.notes, 36)].filter(Boolean).join(' ') : [
         person.gender, placeholderTag, missingBodyTag, body && body.source + ' ' + describe(body, LOOK),
         ref && ('他界外貌参考@' + ref.worldId + ' ' + ref.body.source + ' ' + describe(ref.body, LOOK)),
@@ -1501,10 +1523,10 @@ export class V3StoryStore {
         && (name === person.canonical || findIdentity(this.identities, name) === person));
       if (!names.length) continue;
       const body = this.bodies.get(person.id + '@' + worldId);
-      if (!body || !LOOK.some(k => body[k])) missingGirls.push(`${person.id} ${person.canonical}`);
+      if (!body || !LOOK.some(k => hasEnglishVisualTags(body[k]))) missingGirls.push(`${person.id} ${person.canonical}`);
     }
     if (!missingGirls.length) return guide;
-    const repairHeader = `【⚠ 老女角外貌缺失待补全】以下已建档女角目前缺少固定外貌档案，本楼务必在 identityUpdates 中复用原 ID 一次性补齐 body 4 槽（hair/eyes/body/extra）：${missingGirls.join('、')}`;
+    const repairHeader = `【⚠ 老女角外貌缺失或非英文待补全】以下已建档女角缺少有效英文固定外貌，本楼务必在 identityUpdates 中复用原 ID 用纯英文 Danbooru 短词（严禁中文）一次性补齐/重写 body 4 槽（hair/eyes/body/extra）：${missingGirls.join('、')}`;
     return guide ? `${repairHeader}\n${guide}` : repairHeader;
   }
 
@@ -1550,7 +1572,7 @@ export class V3StoryStore {
     if (listed.length && worldId) {
       listed.sort((a, b) => a.index - b.index);
       lines.push(
-        `【本楼在场角色锁定衣橱（${worldId}；无换衣/穿脱严禁重发 wardrobePatch；同场合[睡衣/居家/校服/运动]优先 use_preset 复用，未写新色新款禁 replace_all 造新套；补细节/纠偏用 mode:"observe"）】`,
+        `【本楼在场角色锁定衣橱（${worldId}；无换衣/穿脱严禁重发 wardrobePatch；衣橱 8 槽与 state 必须填纯英文短 tag 严禁中文；同场合[睡衣/居家/校服/运动]优先 use_preset 复用，未写新色新款禁 replace_all 造新套；补细节/纠偏用 mode:"observe"）】`,
       );
       for (const { id, canonical, gender, outfit, closet } of listed) {
         const activePreset = outfit?.activePresetId
