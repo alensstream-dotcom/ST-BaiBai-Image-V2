@@ -6,10 +6,11 @@ import {
   scanDirectorExemplars,
   serializeDirectorExemplarsToText,
 } from './directorExemplarLibrary';
+import { analyzeNonInteractiveObserver, normalizeInteractionTag } from './protocol';
 
 describe('directorExemplarLibrary', () => {
-  it('ships 59 distinct single-prototype director exemplars with unique ids', () => {
-    expect(DIRECTOR_EXEMPLARS).toHaveLength(59);
+  it('ships 87 distinct single-prototype director exemplars with unique ids', () => {
+    expect(DIRECTOR_EXEMPLARS).toHaveLength(87);
     const ids = new Set(DIRECTOR_EXEMPLARS.map(e => e.id));
     expect(ids.size).toBe(DIRECTOR_EXEMPLARS.length);
   });
@@ -153,10 +154,10 @@ describe('directorExemplarLibrary', () => {
     expect(deepKiss.text).toContain('three-quarter view');
   });
 
-  it('round-trips all 59 built-in exemplars via editable text and applies custom cards / wildcards / raw notes', () => {
+  it('round-trips all 87 built-in exemplars via editable text and applies custom cards / wildcards / raw notes', () => {
     expect(DEFAULT_DIRECTOR_EXEMPLARS_TEXT).toBe(serializeDirectorExemplarsToText());
     const parsed = parseDirectorExemplarsText(DEFAULT_DIRECTOR_EXEMPLARS_TEXT);
-    expect(parsed.exemplars).toHaveLength(59);
+    expect(parsed.exemplars).toHaveLength(87);
     expect(parsed.preamble.length).toBeGreaterThanOrEqual(4);
 
     // 自定义新增一张姿势范例卡（支持普通中文词 + * 必中）
@@ -272,5 +273,79 @@ Base.nl: Soft light fills the frame.
     expect(selfie.matchedIds).toContain('D59_solo_selfie_pov');
     expect(selfie.text).toContain('selfie, pov');
     expect(selfie.text).toContain('one arm extended toward viewer, hand out of frame');
+  });
+
+  it('v3.5.6: matches newly expanded rare poses & camera angles (D60-D87) and keeps all 87 cards clean & protocol-safe', () => {
+    const cases: Array<[string, string, string]> = [
+      ['他从身后穿过她的膝弯，用全纳尔逊姿势把她双腿高高架起折叠托举起来进入。', 'D60_nsfw_full_nelson', 'full nelson'],
+      ['拔出之后白浊精液从私处缓缓流出滴落在床单上，她事后脱力趴在床上回头喘息。', 'D61_nsfw_aftersex_prone_drip', 'bowlegged pose, cumdrip'],
+      ['他从背后贴上来，一手撩起上衣揉胸，另一只手探进裙底腿间指交。', 'D62_nsfw_behind_lift_grope_finger', 'clothes lift'],
+      ['她背对着弯腰撅起屁股，双手从身后掰开臀瓣回头挑逗地看着镜头。', 'D63_nsfw_rear_spread_present', 'spread ass, spread pussy'],
+      ['第一人称视角里我从背后拉住她双腕往后拉，她站立后入时回眸看着我。', 'D64_nsfw_pov_doggy_pull_wrists', "holding another's wrists"],
+      ['两个女孩在床上亲密互动，她捧着她的玉足含住脚趾吮吸，又俯身舔她腋窝。', 'D65_nsfw_yuri_fetish_closeups', 'armpit licking'],
+      ['她躲在树干后面捂住嘴不敢出声，背着男友偷情后入，而远处树林里有人背影路过寻找。', 'D66_nsfw_stealth_nearby_third', 'tiny distant background figure'],
+      ['她举起手臂把炙热的肉棒夹在腋下摩擦腋交，挑逗地看着镜头。', 'D67_nsfw_armpit_sex', 'armpit sex'],
+      ['她坐在身后把双脚伸到前面夹住足交，同时侧头与他舌吻拉丝。', 'D68_nsfw_behind_footjob_kiss', 'two-footed footjob'],
+      ['她一边害羞地给他吸乳，一边单手握住肉棒上下套弄哺乳手交。', 'D69_nsfw_nursing_handjob', 'nursing handjob'],
+      ['极近大特写下那物横在眼前遮住双眼，她吐着舌头竖起双手中指，胸口满是红掌印。', 'D70_nsfw_closeup_covered_eyes_tongue', 'fisheye lens'],
+      ['她跪在地上突然愣住了，眼睛瞪圆，目光死死对准了我裤裆里隆起勃起的巨物。', 'D71_nsfw_shocked_gaze_foreground', 'wavy mouth'],
+      ['他跪坐着抓着她的后脑头发仰起头强吻，另一只手托住胸揉捏，她瘫软无力垂臂失神。', 'D72_nsfw_kneeling_side_hairgrab_kiss', 'limp hanging arms'],
+      ['两个女孩一左一右贴胸挤压给他洗面奶，两对巨乳左右夹住他的头。', 'D73_nsfw_double_paizuri_head_sandwich', 'mutual#symmetrical docking'],
+      ['他透过门缝偷看床上反拉双腕的后入，女主突然惊恐抬头与门缝里的我对上视线。', 'D74_nsfw_door_peek_spotted_shock', 'noticing the observer peeking through the doorway crack'],
+      ['两女在酒店大床上百合缠绵，她高高架起双腿倒架在肩头俯身舔阴。', 'D75_nsfw_yuri_piledriver_cunnilingus', 'piledriver'],
+      ['她双手被铁手铐铐在头顶，他一边掐住脖子扼住喉咙一边挺身交合。', 'D76_nsfw_pov_restrained_choke_sex', 'shackles'],
+      ['三个女孩脱光了在床上玩起叠罗汉叠叠乐，层层叠叠趴着一起回眸展示。', 'D77_nsfw_3girls_human_stacking', 'human stacking, girl sandwich'],
+      ['两女面对面一左一右对称合口，共同口交一起舔着中央的肉棒还双手比心。', 'D78_nsfw_coop_fellatio_symmetrical', 'cooperative fellatio'],
+      ['他拿肉棒轻轻拍打蹭着她害羞偏开的脸颊，脸蛋被顶出微微凹陷。', 'D79_nsfw_cheek_poke_closeup', "penis poking another's cheek"],
+      ['拥挤的电车车厢里一群男人将她团团围住上下其手，轮番吸乳揉胸让她动弹不得。', 'D80_nsfw_crowd_surrounded_train', 'train interior, surrounded, faceless male'],
+      ['透视视角清晰展现内射中出的瞬间，浓稠精液灌满子宫口溢流出来。', 'D81_nsfw_xray_internal_creampie', 'x-ray, creampie, internal cumshot'],
+      ['她全身被 glossy 红丝带缠绕捆绑成礼物绑，凌空吊缚悬吊在半空。', 'D82_nsfw_ribbon_suspension_bondage', 'naked ribbon, red ribbon, bondage, suspension'],
+      ['她靠窗单腿站立一字马把另一条腿笔直高举过头顶，单手扶腿展示柔韧度。', 'D83_solo_standing_split_pose', 'standing split, standing on one leg'],
+      ['两女并肩紧贴在一起左右夹着共同乳交，一左一右微笑着直视镜头。', 'D84_nsfw_coop_paizuri_pov', 'cooperative paizuri, pov'],
+      ['她悄悄钻到办公桌下跪着深喉口交，仰起头从桌下直直望着上方。', 'D85_nsfw_under_table_oral', 'under table, from above'],
+      ['健身房瑜伽垫上她穿着运动内衣做鸽子式韧带拉伸，双臂高举微微出汗。', 'D86_solo_yoga_stretch_flexible', 'yoga mat, stretching, pigeon pose'],
+      ['阳光下的户外网球场里，他站立托起她一条腿单腿高举进入交合。', 'D87_nsfw_standing_leg_lift_outdoor', 'standing sex, leg lift'],
+    ];
+
+    for (const [story, expectedId, expectedSnippet] of cases) {
+      const hit = scanDirectorExemplars({ targetStoryText: story, nlOn: true, lockedSize: null });
+      expect(hit.matchedIds, expectedId).toContain(expectedId);
+      expect(hit.text, expectedId).toContain(expectedSnippet);
+    }
+
+    // 全库 87 套严禁出现残影违禁词（motion lines / speed lines / motion blur / dynamic angle）
+    const forbiddenFx = /\b(?:motion lines|speed lines|impact lines|motion blur|afterimage|dynamic angle)\b/i;
+    for (const ex of DIRECTOR_EXEMPLARS) {
+      const payload = [ex.baseTag, ex.baseNl, ...ex.chars].join(' ');
+      expect(forbiddenFx.test(payload), ex.id).toBe(false);
+    }
+
+    // 新增原生交互词均应被 protocol.ts 完整放行不被误删
+    for (const tag of [
+      'source#two-footed footjob',
+      'target#two-footed footjob',
+      'source#leg lock',
+      'target#leg lock',
+      'source#behind another',
+      'target#behind another',
+      "source#hand on another's shoulder",
+      'mutual#symmetrical docking',
+      'mutual#french kiss',
+    ]) {
+      expect(normalizeInteractionTag(tag), tag).toBe(tag);
+    }
+
+    // D74 门缝撞破现场必须保留惊恐直视镜头（stripViewerGaze === false）
+    const d74 = DIRECTOR_EXEMPLARS.find(ex => ex.id === 'D74_nsfw_door_peek_spotted_shock')!;
+    const observerCheck = analyzeNonInteractiveObserver({
+      baseTags: d74.baseTag.split(',').map(s => s.trim()),
+      baseNl: d74.baseNl,
+      chars: [
+        { tags: ['girl', 'kneeling on bed', 'wide shocked eyes', 'looking straight at viewer'] },
+        { tags: ['boy', 'head out of frame', 'faceless male'] },
+      ],
+      hasPartialObserver: false,
+    });
+    expect(observerCheck.stripViewerGaze).toBe(false);
   });
 });

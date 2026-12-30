@@ -1443,7 +1443,7 @@ export interface AutoTagPrompts {
   v3Stage1System: string;
   /** V3 双棒第二棒系统规范（NAI 4.5 英文视觉翻译官）；留空回落 V3_STAGE2_SYSTEM。 */
   v3Stage2System: string;
-  /** V3 动作与构图导演范例库文本（导演总则 + 范例卡）；留空回落内置 49 套默认库。 */
+  /** V3 动作与构图导演范例库文本（导演总则 + 范例卡）；留空回落内置 87 套默认库。 */
   v3DirectorExemplars: string;
   /** 【已下线,无 UI 入口】旧版 NAI 单串 tag 规范。 */
   naiSpec: string;
