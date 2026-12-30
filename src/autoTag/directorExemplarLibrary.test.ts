@@ -289,11 +289,11 @@ Base.nl: Soft light fills the frame.
       ['她一边害羞地给他吸乳，一边单手握住肉棒上下套弄哺乳手交。', 'D69_nsfw_nursing_handjob', 'nursing handjob'],
       ['极近大特写下那物横在眼前遮住双眼，她吐着舌头竖起双手中指，胸口满是红掌印。', 'D70_nsfw_closeup_covered_eyes_tongue', 'fisheye lens'],
       ['她跪在地上突然愣住了，眼睛瞪圆，目光死死对准了我裤裆里隆起勃起的巨物。', 'D71_nsfw_shocked_gaze_foreground', 'wavy mouth'],
-      ['他跪坐着抓着她的后脑头发仰起头强吻，另一只手托住胸揉捏，她瘫软无力垂臂失神。', 'D72_nsfw_kneeling_side_hairgrab_kiss', 'limp hanging arms'],
+      ['他跪坐着抓着她的后脑头发仰起头霸道深吻，另一只手托住胸揉捏，她沉醉垂臂迷离。', 'D72_nsfw_kneeling_side_hairgrab_kiss', 'arms resting loosely at sides'],
       ['两个女孩一左一右贴胸挤压给他洗面奶，两对巨乳左右夹住他的头。', 'D73_nsfw_double_paizuri_head_sandwich', 'mutual#symmetrical docking'],
-      ['他透过门缝偷看床上反拉双腕的后入，女主突然惊恐抬头与门缝里的我对上视线。', 'D74_nsfw_door_peek_spotted_shock', 'noticing the observer peeking through the doorway crack'],
+      ['他透过门缝偷看床上反拉双腕的后入，女主突然惊愕抬头与门缝里的我对上视线。', 'D74_nsfw_door_peek_spotted_shock', 'noticing the observer peeking through the doorway crack'],
       ['两女在酒店大床上百合缠绵，她高高架起双腿倒架在肩头俯身舔阴。', 'D75_nsfw_yuri_piledriver_cunnilingus', 'piledriver'],
-      ['她双手被铁手铐铐在头顶，他一边掐住脖子扼住喉咙一边挺身交合。', 'D76_nsfw_pov_restrained_choke_sex', 'shackles'],
+      ['她双手被手铐举过头顶，他一边扣住脖颈一边挺身交合。', 'D76_nsfw_pov_restrained_choke_sex', "hand on another's neck"],
       ['三个女孩脱光了在床上玩起叠罗汉叠叠乐，层层叠叠趴着一起回眸展示。', 'D77_nsfw_3girls_human_stacking', 'human stacking, girl sandwich'],
       ['两女面对面一左一右对称合口，共同口交一起舔着中央的肉棒还双手比心。', 'D78_nsfw_coop_fellatio_symmetrical', 'cooperative fellatio'],
       ['他拿肉棒轻轻拍打蹭着她害羞偏开的脸颊，脸蛋被顶出微微凹陷。', 'D79_nsfw_cheek_poke_closeup', "penis poking another's cheek"],
@@ -313,12 +313,25 @@ Base.nl: Soft light fills the frame.
       expect(hit.text, expectedId).toContain(expectedSnippet);
     }
 
-    // 全库 87 套严禁出现残影违禁词（motion lines / speed lines / motion blur / dynamic angle）
+    // 全库 87 套严禁出现残影违禁词与易诱发上游软回避的高危校园+成人/窒息/暴力红线词
     const forbiddenFx = /\b(?:motion lines|speed lines|impact lines|motion blur|afterimage|dynamic angle)\b/i;
+    const forbiddenRisk = /\b(?:school restroom|uniform skirt|strangled|struggling for breath|shackles|chained|arms pinned|slap marks|blank unfocused|limp hanging arms)\b/i;
     for (const ex of DIRECTOR_EXEMPLARS) {
       const payload = [ex.baseTag, ex.baseNl, ...ex.chars].join(' ');
       expect(forbiddenFx.test(payload), ex.id).toBe(false);
+      expect(forbiddenRisk.test(payload), `${ex.id} risk`).toBe(false);
+      if (Number(ex.id.slice(1, 3)) >= 60) {
+        expect(ex.priority, `${ex.id} priority`).toBeLessThanOrEqual(10);
+      }
     }
+
+    // D81 仅在明确描写透视/断面视角时触发，不误触普通文本中的精液/子宫共现
+    const ordinaryTalk = scanDirectorExemplars({
+      targetStoryText: '她红着脸小声聊起生理知识，提到精液进入子宫会让身体发热。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(ordinaryTalk.matchedIds).not.toContain('D81_nsfw_xray_internal_creampie');
 
     // 新增原生交互词均应被 protocol.ts 完整放行不被误删
     for (const tag of [

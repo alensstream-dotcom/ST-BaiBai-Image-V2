@@ -1,7 +1,7 @@
 import { tokenKey } from '@/autoTag/visibilityMask';
 import type { STMessage } from '@/st/context';
 import { buildAppearanceDiversityGuide, mergeBodySlotPreservingDims } from './appearancePool';
-import { collectVisualRequirements, isFramingTag, reconcileFraming, selectedSentence } from './frameIntent';
+import { collectVisualRequirements, isFramingTag, isOverheadFraming, reconcileFraming, selectedSentence } from './frameIntent';
 import { deriveRenderHair } from './hairProjection';
 import type {
   BodyPatchInput, BodyRecord, ConditionSlot, IdentityRecord, IdentityUpdateInput, OutfitPreset,
@@ -388,6 +388,7 @@ export function stableStateTags(value: string) {
   });
 }
 
+const TRANSIENT_LOWER_EXPOSURE = /\b(?:bottomless|(?:nude|naked) below (?:the )?waist|(?:briefs|panties|underwear) (?:down|lowered)|(?:shorts|pants|trousers) (?:down|lowered)|wet panties|erect(?: penis)?)\b/;
 const TRANSIENT = new RegExp(
   '\\b(?:damp|smudge|dirt|dusty?|barefoot|bare foot|cut mark|soaking|stains?|stained|blood|mud|tearing'
   + '|scuffed|torn|ripped|disheveled|messy|rumpled|wrinkled|flower crown|vine crown|crying'
@@ -398,7 +399,7 @@ const TRANSIENT = new RegExp(
   + '|(?:semen|cum)[- ]?stained|cum on|torn crotch'
   + '|exposed makeshift bomb vest|dead|erection)\\b|' + TRANSIENT_MARK.source,
 );
-const transient = (tag: string) => TRANSIENT.test(words(tag));
+const transient = (tag: string) => TRANSIENT.test(words(tag)) || TRANSIENT_LOWER_EXPOSURE.test(words(tag));
 
 const SOURCE_RANK: Record<WardrobeSource, number> = { template: 1, inferred: 2, explicit: 3 };
 
@@ -754,12 +755,29 @@ export function mergeWardrobe(
 
 type WardrobeDetails = Partial<Record<typeof SLOTS[number], string>>;
 
+const BARE_DRESS = /^(?:(black|white|gr[ae]y|red|blue|green|yellow|orange|purple|pink|brown|beige|cream|ivory|navy|teal|cyan|silver|gold|burgundy|maroon|lavender|lilac|violet|coral|khaki|tan|emerald|magenta|turquoise|crimson|charcoal|off-white)[ _]+)?dress$/i;
+const DRESS_SILHOUETTES = new Map([
+  ['ancient_wuxia', 'long-sleeved traditional robe dress'],
+  ['medieval_fantasy', 'laced-bodice long dress'],
+  ['scifi', 'fitted techwear dress'],
+]);
+
+function anchorDressSilhouette(garment: string, era: WorldRecord['era'], existing: string) {
+  const match = BARE_DRESS.exec(garment);
+  if (!match) return garment;
+  if (existing && !BARE_DRESS.test(existing) && hasEnglishVisualTags(existing)
+    && (!match[1] || tokenKey(existing).startsWith(match[1].toLowerCase() + ' '))) return existing;
+  const silhouette = DRESS_SILHOUETTES.get(era) ?? 'short-sleeved knee-length dress';
+  return match[1] ? match[1] + ' ' + silhouette : silhouette;
+}
+
 function isWardrobeLanguageRepair(current: string, incoming: string): boolean {
   return hasUnrenderableChineseFragment(current) && !hasEnglishVisualTags(current) && hasEnglishVisualTags(incoming);
 }
 
 function mergeWardrobeDetails(
   old: WardrobeRecord | undefined, patch: WardrobePatchInput, floor: number, closet?: readonly OutfitPreset[],
+  era: WorldRecord['era'] = '',
 ) {
   const details: WardrobeDetails = {};
   let repairedLanguage = false;
@@ -890,7 +908,9 @@ function mergeWardrobeDetails(
       if (resolvedMode === 'patch' && isSpecificGarment(next[slot]) && isGenericGarment(garment)
         && !isSpecialSceneGarment(next[slot])) return;
     }
-    const value = repairsLanguage ? splitVisualTags(garment).filter(isEnglishVisualTag).join(', ') : garment;
+    const cleaned = repairsLanguage ? splitVisualTags(garment).filter(isEnglishVisualTag).join(', ') : garment;
+    const value = slot === 'dress' && effectiveMode !== 'use_preset'
+      ? anchorDressSilhouette(cleaned, era, next.dress || old?.dress || '') : cleaned;
     next[slot] = value;
     details[slot] = value;
     repairedLanguage ||= repairsLanguage;
@@ -1018,7 +1038,13 @@ function mergeWardrobeDetails(
       next.state = next.state.filter(s => words(s) !== 'topless');
     }
   }
-  if (next.stateUpdatedAt === floor) delete next.stateUpdatedAt;
+  const changedIntoDailyOutfit = !specialOutfit(next) && !revertedReplaceAll
+    && (switchedPreset || resolvedMode === 'replace_all' || (resolvedMode === 'patch' && (!!details.dress || (details.top && details.bottom))))
+    && !!(next.dress || (next.top && next.bottom));
+  if (changedIntoDailyOutfit && !tags.length) {
+    next.state = next.state.filter(tag => !TRANSIENT_LOWER_EXPOSURE.test(words(tag)));
+  }
+  if (next.stateUpdatedAt === floor || !next.state.some(transient)) delete next.stateUpdatedAt;
   const daily = clothingHistory(next, previous);
   if (daily) next.lastClothed = { ...daily };
   return { outfit: next, details, reusedSameOccasionPreset };
@@ -1062,6 +1088,35 @@ function worldNameKey(name: string) {
     .replace(/异世界/g, '世界').replace(/的?(世界|异界)$/, '');
 }
 
+function sharesWorldName(name: string, knownName: string) {
+  const meaningfulKey = (value: string) => worldNameKey(value).replace(/^(?:现代|当代|近代|古代|未来|modern|ancient|medieval)(?=.)/, '');
+  const keys = [meaningfulKey(name), meaningfulKey(knownName)].sort((a, b) => a.length - b.length);
+  const [shorter, longer] = keys;
+  // Two CJK characters can carry a name element. Short Latin overlaps are often incidental.
+  const hanPairs = [...shorter.matchAll(/(?=(\p{Script=Han}{2}))/gu)];
+  if (hanPairs.some(pair => longer.includes(pair[1]))) return true;
+  const meaningfulLength = Math.max(4, Math.ceil(shorter.length / 2));
+  for (let i = 0; i <= shorter.length - meaningfulLength; i++) {
+    if (longer.includes(shorter.slice(i, i + meaningfulLength))) return true;
+  }
+  return false;
+}
+
+const populatedBody = (body?: BodyRecord): body is BodyRecord => !!body && LOOK.some(slot => !!trim(body[slot]));
+
+function fallbackBody(bodies: ReadonlyMap<string, BodyRecord>, id: string, lastWorldId: string) {
+  const previous = bodies.get(id + '@' + lastWorldId);
+  if (populatedBody(previous)) return previous;
+  let latest: BodyRecord | undefined;
+  let explicit: BodyRecord | undefined;
+  for (const [key, body] of bodies) {
+    if (!key.startsWith(id + '@') || !populatedBody(body)) continue;
+    latest = body;
+    if (body.source === 'explicit') explicit = body;
+  }
+  return explicit ?? latest ?? null;
+}
+
 function returningWorld(
   store: V3StoryStore, identities: Map<string, IdentityRecord>, world: Partial<WorldRecord>,
   actors: Set<string>, protagonistName?: string,
@@ -1084,15 +1139,15 @@ function returningWorld(
     }
   }
   const markers = ['我', '主角', '主人公', 'user', trim(protagonistName).toLowerCase()].filter(Boolean);
-  const comparable = new Set<string>();
-  for (const [key, body] of store.bodies) {
-    if (body.source === 'explicit' && LOOK.some(k => body[k])) comparable.add(key.split('@')[0]);
-  }
+  const populated = new Set<string>();
+  for (const [key, body] of store.bodies) if (populatedBody(body)) populated.add(key);
+  for (const [key, outfit] of store.wardrobes) if (hasOutfitDetails(outfit)) populated.add(key);
   // 未解析 ID 无法判断是否为常驻人物，不凭局部重合猜测世界。
   if ([...actors].some(id => !identities.has(id))) return;
   const cast = [...actors].filter(id => {
     const person = identities.get(id);
-    return comparable.has(id) && !resident.has(id) && ![person?.canonical ?? id, ...(person?.aliases ?? [])]
+    return !resident.has(id) && populated.has(id + '@' + firstWorld.get(id))
+      && ![person?.canonical ?? id, ...(person?.aliases ?? [])]
       .some(name => markers.some(marker => name.toLowerCase().includes(marker)));
   });
   if (!era || !cast.length) return;
@@ -1101,10 +1156,7 @@ function returningWorld(
   let highest = 0;
   for (const candidate of candidates) {
     if (candidate.era !== era) continue;
-    const count = cast.filter(id => {
-      const body = store.bodies.get(id + '@' + candidate.id);
-      return body?.source === 'explicit' && LOOK.some(k => body[k]);
-    }).length;
+    const count = cast.filter(id => populated.has(id + '@' + candidate.id)).length;
     if (count * 3 < cast.length * 2 || count < highest) continue;
     best = count === highest ? undefined : candidate;
     highest = count;
@@ -1123,7 +1175,9 @@ export function buildStage2Payload(
   const requested = sizeTags.map(tokenKey).find(isFramingTag) ?? '';
   const footFocus = sizeTags.some(tag => tokenKey(tag) === 'foot focus');
   const requirements = collectVisualRequirements(selectedSentence(pos, segmented), action, []);
-  const framing = reconcileFraming(requested, requirements, { pov: camera === 'pov', footFocus });
+  const framing = reconcileFraming(requested, requirements, {
+    pov: camera === 'pov', footFocus, fromAbove: sizeTags.some(tag => isOverheadFraming(tokenKey(tag))),
+  });
   const renderedSize = framing.framing !== requested || framing.footFocus !== footFocus
     ? [framing.framing, ...sizeTags.filter(tag => !isFramingTag(tokenKey(tag)) && tokenKey(tag) !== 'foot focus'),
       ...(framing.footFocus ? ['foot focus'] : [])].filter(Boolean).join(', ') : shotSize;
@@ -1744,9 +1798,13 @@ export class V3StoryStore {
     const era = trim(world.era);
     const named = [...this.worlds.values()].find(w => name && w.name === name && (!era || !w.era || era === w.era));
     const known = this.worlds.get(requestedId);
-    const collision = known && ((known.name && name && known.name !== name) || (known.era && era && known.era !== era));
-    const matched = named ?? (collision ? undefined : known) ??
-      returningWorld(this, identities, world, presentActors, options.protagonistName);
+    const eraConflict = !!(known?.era && era && known.era !== era);
+    const nameConflict = !!(known?.name && name && known.name !== name && !sharesWorldName(name, known.name));
+    const returning = !named && (!known || eraConflict || nameConflict)
+      ? returningWorld(this, identities, { ...world, era: era || known?.era }, presentActors, options.protagonistName)
+      : undefined;
+    const collision = !!known && (eraConflict || (nameConflict && returning?.id !== known.id));
+    const matched = named ?? (collision ? undefined : known) ?? returning;
     const last = this.worlds.get(this.lastScene.worldId);
     const canContinue = last && !name && !collision && (!era || !last.era || last.era === era);
     const defaultId = matched?.id || (!collision && requestedId) || (canContinue && last.id) ||
@@ -1821,7 +1879,7 @@ export class V3StoryStore {
         // mergeWardrobe 会丢弃否定词。仅给本事件的镜头保留摘镜信号，不写入跨楼状态。
         if (!patch.clearState && !patch.clearSlots?.includes('state') && patch.mode !== 'undress_all'
           && patch.state?.flatMap(visualFragments).some(isAbsentEyewear)) eyewearOff.add(key);
-        const { outfit, details, reusedSameOccasionPreset } = mergeWardrobeDetails(old, patch, floor, currentCloset);
+        const { outfit, details, reusedSameOccasionPreset } = mergeWardrobeDetails(old, patch, floor, currentCloset, current.era);
         // 缺档表示未知，首次仅有占位的补丁不能被投影成已脱衣。
         if (old || patch.mode === 'undress_all' || hasOutfitDetails(outfit)) {
           if (!eventClosets.has(key) && currentCloset) {
@@ -1852,7 +1910,7 @@ export class V3StoryStore {
             : undefined;
           return {
             id, canonical: person?.canonical ?? id, gender: person?.gender ?? 'other',
-            body: bodies.get(key) ?? this.bodies.get(key) ?? null,
+            body: bodies.get(key) ?? this.bodies.get(key) ?? fallbackBody(this.bodies, id, this.lastScene.worldId),
             wardrobe,
             ...(activePresetName && { activePresetName }),
             ...(eyewearOff.has(key) && { eyewearOff: true }),

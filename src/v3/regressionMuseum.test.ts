@@ -1692,3 +1692,35 @@ describe('v3.5.3 工程评审回归', () => {
     expect(frame.characters[1].tag).not.toContain('head out of frame');
   });
 });
+
+it('preserves cast, fixed hair and wardrobe across a same-era world name edit', () => {
+  const store = new V3StoryStore();
+  const world = { id: 'W1', name: '现代都市与校园', era: 'modern' };
+  store.applyStage1Delta(1, {
+    world,
+    identityUpdates: [
+      { id: 'C01', canonical: '林清', gender: 'girl', body: { hair: 'espresso brown hair, collarbone-length hair, flipped ends', source: 'inferred' } },
+      { id: 'C02', canonical: '陈岚', gender: 'girl', body: { hair: 'black hair, chin-length hair', source: 'inferred' } },
+    ],
+    events: [{ id: 'e', wardrobePatch: { C01: { dress: 'blue dress' }, C02: { top: 'red blouse' } } }],
+  });
+
+  const { frame, delta } = composeOne(store, 2, {
+    world: { ...world, name: '现代都市与社区' },
+    events: [{ id: 'e' }],
+    shots: [{ id: 's', eventId: 'e', visible: ['C01', 'C02'], shotSize: 'upper body' }],
+  }, {
+    scene: ['indoors'],
+    actors: [{ ref: 'C01', motion: ['sitting', 'ponytail'] }, { ref: 'C02', motion: ['sitting', 'talking'] }],
+  });
+
+  expect(delta.worldId).toBe('W1');
+  expect(frame.tag).toContain('2girls, upper body');
+  expect(frame.characters[0].tag).toContain('collarbone-length hair, medium hair, ponytail');
+  expect(frame.characters[0].tag).not.toContain('flipped ends');
+  expect(frame.characters[0].tag).toContain('blue short-sleeved knee-length dress');
+  expect(frame.characters[0].tag).toContain('on left');
+  expect(frame.characters[1].tag).toContain('chin-length hair, short hair');
+  expect(frame.characters[1].tag).toContain('red blouse');
+  expect(frame.characters[1].tag).toContain('on right');
+});

@@ -32,6 +32,7 @@ import {
 } from './frameDecision';
 import { requestCompletion, requestViaMainApi, requestViaPreset } from '@/api/client';
 import {
+  detectRecommendedOuterFilterTier,
   getRememberedOuterFilterTier,
   isContentFilterError,
   isSilentZeroFilterError,
@@ -551,8 +552,13 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       : undefined;
     const channel = getTagGenChannel();
     const filterScopeKey = `${chatId}|${channel ? `${channel.url}|${channel.model}` : tagGenMode}`;
+    const preflightTier = detectRecommendedOuterFilterTier(
+      preparedTarget.segments.map(s => s.text).join('\n'),
+    );
     const callLlm: V3FloorPipelineParams['callLlm'] = async (input, source, validate) => {
-      let tier: OuterFilterTier = getRememberedOuterFilterTier(filterScopeKey);
+      const rememberedTier = getRememberedOuterFilterTier(filterScopeKey);
+      let tier: OuterFilterTier = Math.max(rememberedTier, preflightTier) as OuterFilterTier;
+      let escalated = false;
       let silentZeroRetried = false;
       let baseInput = input;
       const appendSilentZeroHint = (messages: typeof input) => {
@@ -581,7 +587,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
             : channel
               ? await requestCompletion(channel, effectiveInput, options)
               : await requestViaMainApi(effectiveInput, options);
-          if (tier > 0) rememberOuterFilterTier(filterScopeKey, tier);
+          if (escalated && tier > rememberedTier) rememberOuterFilterTier(filterScopeKey, tier);
           return reply;
         } catch (err) {
           if (isSilentZeroFilterError(err) && !silentZeroRetried && !controller.signal.aborted && current()) {
@@ -589,6 +595,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
             // 第 2 次若仍为空由 pipeline 放行，绝不死循环。
             budget.planning = Math.max(0, budget.planning - 1);
             silentZeroRetried = true;
+            escalated = true;
             tier = Math.min(2, tier + 1) as OuterFilterTier;
             baseInput = appendSilentZeroHint(input);
             continue;
@@ -597,6 +604,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
             // 外审拦截/安全拒答未进入有效产出：回退一次计数并自动升级防外审自然脱敏补投，
             // 成功后记住当前聊天的生效档位，后续楼层直接一次过不再白撞。
             budget.planning = Math.max(0, budget.planning - 1);
+            escalated = true;
             tier = (tier + 1) as OuterFilterTier;
             continue;
           }

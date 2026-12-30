@@ -17,9 +17,16 @@ export function isSelfHairChange(tag: string): boolean {
 }
 
 export const isLooseHairChange = (tag: string) => isSelfHairChange(tag) && HAIR_DOWN.test(tokenKey(tag));
+export const isLooseHairTip = (tag: string) => /^(?:(?:slightly )?(?:flipped(?: up| out| in)?|curled|straight) (?:hair )?(?:ends|tips))$/.test(tokenKey(tag));
+export const hasTiedHairChange = (changes: readonly string[]) =>
+  changes.some(tag => isSelfHairChange(tag) && HAIR_UP.test(tokenKey(tag).replace(/-/g, ' ')));
+
+const DESCRIPTIVE_LENGTH = /\b(?:collarbone|shoulder|chin|ear|waist|hip|floor)[- ]length\b/;
 
 export function frameHair(hair: string, changes: readonly string[]) {
-  const fixed = groupWeightedTags(hair.split(/[,\uFF0C;\uFF1B\n]+/).map(part => part.trim()).filter(Boolean));
+  const tiedChange = hasTiedHairChange(changes);
+  const fixed = groupWeightedTags(hair.split(/[,\uFF0C;\uFF1B\n]+/).map(part => part.trim()).filter(Boolean))
+    .filter(tag => !tiedChange || !isLooseHairTip(tag));
   const styleKey = (tag: string) => tokenKey(tag).replace(/-/g, ' ');
   const styles = changes.filter(isSelfHairChange).map(styleKey);
   const tied = styles.map(key => key.match(HAIR_UP)?.[0]).filter(Boolean);
@@ -37,14 +44,18 @@ export function frameHair(hair: string, changes: readonly string[]) {
   }).filter(Boolean);
 }
 
-export function deriveRenderHair(fixedHair: string, changes: readonly string[]) {
+export function deriveRenderHair(fixedHair: string, changes: readonly string[], inferTiedLength = true) {
   const fixed = frameHair(fixedHair, []);
   const hair = frameHair(fixedHair, changes);
   const ownStyles = changes.filter(tag => isSelfHairChange(tag) && !isLooseHairChange(tag));
   const explicit = changes.filter(tag => explicitHairLength(tag) && !/\b(?:another['’]s|her|his|their)\b/.test(tokenKey(tag)));
   const pieces = [...hair, ...ownStyles];
   if (!hair.some(explicitHairLength)) pieces.push(...explicit);
-  const inferred = pieces.some(explicitHairLength) ? undefined
+  const descriptiveIndex = pieces.findIndex(tag => DESCRIPTIVE_LENGTH.test(tokenKey(tag)) && explicitHairLength(tag));
+  const length = descriptiveIndex < 0 ? undefined : explicitHairLength(pieces[descriptiveIndex]);
+  const nativeAnchor = length && `${length} hair`;
+  if (nativeAnchor && !pieces.some(tag => tokenKey(tag) === nativeAnchor)) pieces.splice(descriptiveIndex + 1, 0, nativeAnchor);
+  const inferred = !inferTiedLength || pieces.some(explicitHairLength) ? undefined
     : inferTiedHairAnchor(pieces) ?? inferTiedHairAnchor(fixed);
   if (inferred) pieces.push(inferred.tag);
   const unique = new Map<string, string>();
@@ -52,6 +63,6 @@ export function deriveRenderHair(fixedHair: string, changes: readonly string[]) 
     const key = tokenKey(tag);
     if (!unique.has(key)) unique.set(key, tag);
   }
-  return { tags: [...unique.values()], inferred };
+  return { tags: [...unique.values()], inferred, nativeAnchor };
 }
 

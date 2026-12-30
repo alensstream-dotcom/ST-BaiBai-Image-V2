@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  analyzeNonInteractiveObserver,
   contactKey,
   hasPairInteractionCue,
   injectImageTags,
   isSingleHand,
   lintAndFixFrame,
   normalizeFrameInteractions,
+  normalizeInteractionTag,
   parseComicPlan,
   parseImagePlan as parseImagePlanWithRange,
 } from '@/autoTag/protocol';
@@ -2030,5 +2032,61 @@ describe('v3.5.3 旁观检测与视线清理', () => {
     const result = lintAndFixFrame('pov, hidden camera, looking at viewer', '', [{ ...woman, nl }], 'portrait');
     expect(result.tag).toBe('hidden camera, looking at viewer');
     expect(result.characters[0]).toEqual({ ...woman, nl });
+  });
+});
+
+describe('Action and observer refinements', () => {
+  it('accepts the native numeric action and normalizes nipple sucking in both forms', () => {
+    expect(normalizeInteractionTag('69')).toBe('69');
+    expect(normalizeInteractionTag('mutual#69')).toBe('mutual#69');
+    expect(normalizeInteractionTag('1.2::mutual#69::')).toBe('1.2::mutual#69::');
+    expect(normalizeInteractionTag('mutual#123')).toBeUndefined();
+    expect(normalizeInteractionTag('nipple sucking')).toBe('breast sucking');
+    expect(normalizeInteractionTag('source#nipple sucking')).toBe('source#breast sucking');
+  });
+
+  it.each(['a hand reaches out', 'his hand is open', 'her hand grips the rail', 'male hand', 'foreground hand',
+    'hand covered in paint', 'hand holding a mug', 'hand on the table'])('detects one visible hand in "%s"', cue => {
+    expect(isSingleHand(['pov hands'], cue)).toBe(true);
+    const frame = lintAndFixFrame('1girl, 1boy, pov, pov hands', '', [
+      { name: 'Mira', tag: 'girl', nl: '' },
+      { name: 'Jo', tag: 'boy, head out of frame, pov hands, ' + cue, nl: '' },
+    ], 'portrait');
+    expect(frame.tag.split(', ')).toContain('pov');
+    expect(frame.tag).not.toContain('pov hands');
+    expect(frame.characters[1].tag).not.toContain('pov hands');
+  });
+
+  it.each(['both hands', 'two bare hands', 'hands holding a mug', 'left hand, right hand'])(
+    'retains the plural when there is also evidence of %s', cue => {
+      expect(isSingleHand(['foreground hand', cue])).toBe(false);
+    },
+  );
+
+  it.each(['unaware of being watched', 'secretly watching', 'without noticing', 'unaware, looking away',
+    'unaware, not looking at viewer'])('removes solo interactive POV for "%s"', cue => {
+    const character = { name: 'Mira', tag: 'girl, sitting, ' + cue, nl: '' };
+    const policy = analyzeNonInteractiveObserver({
+      baseTags: ['1girl', 'solo', 'pov'], chars: [{ tags: character.tag.split(', ') }], hasPartialObserver: false,
+    });
+    expect(policy).toEqual({ stripPov: true, stripViewerGaze: true });
+    const frame = lintAndFixFrame('1girl, solo, pov', '', [character], 'portrait');
+    expect(frame.tag.split(', ')).not.toContain('pov');
+  });
+
+  it('scrubs accidental viewer gaze on explicit covert frames and preserves normal solo POV', () => {
+    const frame = lintAndFixFrame('1girl, solo, pov, secretly watching', 'The subject looks at the viewer.', [
+      { name: 'Mira', tag: 'girl, looking at viewer, sitting', nl: 'She sits and looks at the viewer.' },
+    ], 'portrait');
+    expect([frame.tag, frame.nl, frame.characters[0].tag, frame.characters[0].nl].join(' '))
+      .not.toMatch(/\bpov\b|look(?:s|ing)? at (?:the )?viewer/);
+    for (const tag of ['sleeping', 'drowsy', 'looking at viewer', 'unaware, looking away, looking at viewer',
+      'selfie, secretly watching']) {
+      const interactive = lintAndFixFrame('1girl, solo, pov, ' + tag, '', [{ name: 'Mira', tag: 'girl', nl: '' }], 'portrait');
+      expect(interactive.tag.split(', ')).toContain('pov');
+    }
+    expect(analyzeNonInteractiveObserver({
+      baseTags: ['pov', 'secretly watching'], chars: [{ tags: ['girl'] }], hasPartialObserver: true,
+    })).toEqual({ stripPov: false, stripViewerGaze: false });
   });
 });

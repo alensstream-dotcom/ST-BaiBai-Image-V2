@@ -392,6 +392,7 @@ const ACTION_ALIASES: Record<string, string> = {
   "grabbing another's breast": 'breast grab',
   "grabbing another's breasts": 'breast grab',
   'nipple suck': 'breast sucking',
+  'nipple sucking': 'breast sucking',
   'sucking nipple': 'breast sucking',
   'sucking nipples': 'breast sucking',
 };
@@ -401,14 +402,14 @@ export function normalizeInteractionTag(tag: string): string | undefined {
   const weight = raw.match(INTERACTION_WEIGHT);
   const inner = weight?.[2] ?? raw;
   const plainKey = tokenKey(inner).replaceAll('’', "'");
-  if (/^(?:nipple suck|sucking nipples?)$/.test(plainKey)) {
+  if (/^(?:nipple suck(?:ing)?|sucking nipples?)$/.test(plainKey)) {
     return weight ? weight[1] + 'breast sucking::' : 'breast sucking';
   }
   const match = inner.match(INTERACTION_ROLE);
   if (!match) return raw;
   const role = match[1].toLowerCase();
   const body = tokenKey(match[2]).replaceAll('’', "'");
-  if (!/^[a-z][a-z0-9 '-]*$/.test(body) || INVALID_INTERACTION.test(body) || /\b[cwse]\d+\b/.test(body)) return;
+  if (!/^(?:69|[a-z][a-z0-9 '-]*)$/.test(body) || INVALID_INTERACTION.test(body) || /\b[cwse]\d+\b/.test(body)) return;
   const alias = Object.hasOwn(ACTION_ALIASES, body) ? ACTION_ALIASES[body] : undefined;
   const wrap = (value: string) => weight ? weight[1] + value + '::' : value;
   if (alias) return wrap(role + '#' + alias);
@@ -600,11 +601,10 @@ function pruneUnpairedOrMalformedActions(baseTags: string[], chars: { tags: stri
 }
 
 export function isSingleHand(tags: string[], nl = '') {
-  const text = [...tags, nl].map(tokenKey).join(', ');
-  if (/\b(?:both|two) (?:hands?|arms?)\b/.test(text) || (/\bleft hand\b/.test(text) && /\bright hand\b/.test(text))) {
-    return false;
-  }
-  return /\b(?:(?:single|one) (?:male )?(?:hand|arm)|(?:right|left) (?:hand|arm)|(?:extending|outstretched|reaching|raised) (?:an? |one )?(?:male )?arm)\b/.test(text);
+  const text = [...tags, nl].map(tokenKey).join(', ').replace(/\bpov hands\b/g, '');
+  if (/\bhands\b|\b(?:both|two) (?:[\w-]+ ){0,2}(?:hands?|arms?)\b/.test(text)
+    || (/\bleft hand\b/.test(text) && /\bright hand\b/.test(text))) return false;
+  return /\b(?:(?:single|one|right|left) (?:male )?(?:hand|arm)|(?:extending|outstretched|reaching|raised) (?:an? |one )?(?:male )?arm|(?:a|his|her|male|foreground) (?:male )?hand|hand (?:covered in|holding|on))\b/.test(text);
 }
 
 const markedObserver = (tags: readonly string[]) =>
@@ -673,6 +673,15 @@ export function analyzeNonInteractiveObserver(params: {
 
   const fullChars = params.chars.filter(ch => !isPartialObserverBlock(ch.tags));
   const fullCount = fullChars.length;
+  if (fullCount === 1 && fullCount === params.chars.length) {
+    const text = [sceneText, ...fullChars[0].tags, fullChars[0].nl ?? ''].map(tokenKey).join(', ');
+    const away = /\b(?:look(?:s|ed|ing)? away|not look(?:s|ed|ing)? at (?:the )?viewer)\b/i;
+    const positiveGaze = text.replace(/\bnot look(?:s|ed|ing)? at (?:the )?viewer\b/gi, '');
+    const covert = /\b(?:unaware of being watched|secretly watching|without noticing)\b/i.test(text)
+      || (/\bunaware\b/i.test(text) && away.test(text)
+        && !DIRECT_VIEWER_GAZE.test(positiveGaze) && !isViewerDirected(positiveGaze) && !/\beye contact\b/i.test(positiveGaze));
+    if (!/\bselfie\b/i.test(text) && covert) return { stripPov: true, stripViewerGaze: true };
+  }
   const hasFullBoy = fullChars.some(ch => ch.tags.some(isMaleTag));
   const hasPairInteraction = fullCount >= 2 && (
     fullChars.some(ch => ch.tags.some(hasPairInteractionCue) || hasPairInteractionCue(ch.nl ?? ''))

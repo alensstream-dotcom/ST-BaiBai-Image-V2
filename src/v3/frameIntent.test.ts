@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  analyzeSharedTravel, assignPairPositions, collectVisualRequirements, completeVisibleStates, reconcileFraming, selectedSentence,
+  analyzeFrameIntent, analyzeSharedTravel, assignPairPositions, collectVisualRequirements, completeVisibleStates, reconcileFraming, selectedSentence,
 } from './frameIntent';
 import { buildV3SegmentedStory } from './segmenter';
 
@@ -130,4 +130,48 @@ describe('逐镜视觉意图', () => {
     expect(peek[0].tags).toContain('downblouse');
     expect(peek[0].tags).toContain('cleavage');
   });
+});
+
+describe('Upper-body composition guards', () => {
+  const subjects = [
+    { id: 'A', canonical: 'Mira', tags: ['sitting', 'talking'] },
+    { id: 'B', canonical: 'Jo', tags: ['sitting'] },
+  ];
+
+  it('assigns both independent subjects and respects a contrary Base.nl or actor slot', () => {
+    const scene = ['2girls', 'upper body', 'classroom'];
+    const positions = (actors: typeof subjects, nl = '') => assignPairPositions(scene, actors, false, undefined, '', nl)
+      .actors.map(actor => actor.tags.at(-1));
+    expect(positions(subjects)).toEqual(['on left', 'on right']);
+    expect(positions(subjects, 'Mira sits on the right, Jo sits on the left.')).toEqual(['on right', 'on left']);
+    expect(positions(subjects, 'On the right sits Mira.')).toEqual(['on right', 'on left']);
+    expect(positions(subjects, 'On the right, Mira is sitting.')).toEqual(['on right', 'on left']);
+    expect(positions([{ ...subjects[0], tags: ['sitting', 'at right'] }, subjects[1]]))
+      .toEqual(['at right', 'on left']);
+    expect(assignPairPositions(scene, subjects, false, undefined, '', 'Mira is in the foreground and Jo is in the background.').assigned)
+      .toEqual([]);
+    expect(assignPairPositions([...scene, 'kissing'], subjects, false).assigned).toEqual([]);
+    expect(assignPairPositions(scene, subjects, true).assigned).toEqual([]);
+  });
+
+  it('keeps overhead POV upper-body unless the selected prose explicitly shows the lower body', () => {
+    const scene = ['from above', 'upper body'];
+    const actors = [{ ...a, tags: ['kneeling', "hands on another's thighs"] }];
+    const frame = (sentence?: string, motion = actors, action = '') =>
+      analyzeFrameIntent(scene, motion, 'upper body', action, sentence, true, false);
+    expect(frame().framing).toBe('upper body');
+    expect(frame(undefined, actors, 'She lifts her skirt.').framing).toBe('upper body');
+    expect(frame('She pulls her skirt up.').framing).toBe('cowboy shot');
+    expect(frame('She keeps a hand on his waist.').framing).toBe('upper body');
+  });
+
+  it.each(['hand on waist', 'arm around waist', 'arms wrapped around waist', "hands on another's waist"])(
+    '%s does not widen a kiss or embrace', support => {
+      const actors = [{ ...a, tags: [support] }, b];
+      const frame = (extra: string[]) => analyzeFrameIntent(['upper body', 'kissing', ...extra], actors,
+        'upper body', '', undefined, false, false).framing;
+      expect(frame([])).toBe('upper body');
+      expect(frame(['skirt hem'])).toBe('cowboy shot');
+    },
+  );
 });

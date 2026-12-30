@@ -30,6 +30,7 @@ interface IntentActor {
   tags: readonly string[];
   nl?: string;
   partial?: boolean;
+  gender?: string;
 }
 
 type BodyRegion = 'chest' | 'waist' | 'feet';
@@ -38,10 +39,15 @@ export interface VisualRequirement {
   evidence: 'sentence' | 'shot-action' | 'contact' | 'weak';
   slots: readonly ConditionSlot[];
   actorId?: string;
+  explicitWaist?: boolean;
 }
 
 const CHEST_ACTION = /\b(?:unbuttoned collar|downblouse|visible bra|(?:open(?:ing|s|ed)?|unbutton(?:ing|s|ed)?|loos(?:en|ening|ens|ened)|grabb?(?:ing|ed|s)?|adjust(?:ing|s|ed)?|pull(?:ing|s|ed)?|tug(?:ging|ged|s)?) (?:[\w'’-]+ ){0,3}(?:collar|neckline|blouse|lapel|inner layer|bra)|(?:one |both )?hands? (?:on|against|over) (?:[\w'’-]+ ){0,3}(?:chest|breasts?|collar|lapel)|breast grab|cleavage)\b|(?:解开|松开|揪住|抓住|攥住|扯开|拉开|解了).{0,8}(?:衣领|领口|胸前|翻领|衬衫|内衣|胸罩)|(?:露出|看到).{0,8}(?:乳球|乳沟|酥胸|内衣|胸罩)|手.{0,5}(?:抵|按|贴|放).{0,7}胸前/i;
-const WAIST_ACTION = /\b(?:(?:hands? (?:on|around)|arms? around|(?:grab|grasp|touch|hold|wrap|squeez)(?:s|es|ed|ing)?) (?:[\w'’-]+ ){0,3}(?:waist|hips?|thighs?|buttocks?|ass|skirt hem)|(?:grab|lift|pull|tug|adjust|smooth|straighten)(?:s|ed|ing|ged|ging)? (?:[\w'’-]+ ){0,3}(?:skirt|hemline|hem of (?:her |his |the )?skirt)|ass grab|skirt lift(?:ed|ing)?|panties aside|spread legs|crotch focus|pussy focus|sex from behind|doggystyle|cowgirl position|vaginal|penetration|cunnilingus|squirting|pussy juice|cum drip(?:ping)?|cum in pussy|after sex)\b|(?:扶|搂|揽|抱|揉|捏|抓|按|摸|托).{0,8}(?:腰|臀|屁股|大腿)|(?:提|掀|拉|拽|抚|理|扯).{0,8}(?:裙摆|内裤)|裙摆.{0,7}(?:提起|掀起|拽住)|(?:私处|花穴|下身|下体).{0,10}(?:流出|喷出|涌出|张开|闭合|湿透|拔出|抽出|摩擦)|(?:拔出|抽出).{0,8}(?:震动棒|自慰棒|按摩棒|肉棒)/i;
+const WAIST_SUPPORT = /\b(?:hand (?:resting )?on|arms? (?:wrapped )?around) (?:[\w'’-]+ ){0,3}waist\b|(?:扶|搂|揽|抱).{0,8}腰/gi;
+const EXPLICIT_WAIST = /\b(?:(?:grabb?(?:ing|ed|s)?|lift(?:ing|ed|s)?|pull(?:ing|ed|s)?|tugg?(?:ing|ed|s)?|adjust(?:ing|ed|s)?|smooth(?:ing|ed|s)?|straighten(?:ing|ed|s)?) (?:[\w'’-]+ ){0,3}(?:skirt|hemline|hem of (?:her |his |the )?skirt)|ass grab|skirt hem|skirt lift(?:ed|ing)?|lifted skirt|panties aside|spread legs|(?:pants|shorts|trousers) down|bottomless|(?:nude|naked) below (?:the )?waist|crotch focus|pussy(?: focus)?|sex from behind|doggystyle|cowgirl(?: position)?|vaginal|penetration|cunnilingus|squirting|cum drip(?:ping)?|after sex)\b|(?:提|掀|拉|拽|抚|理|扯).{0,8}(?:裙摆|内裤)|裙摆.{0,7}(?:提起|掀起|拽住)|(?:私处|花穴|下身|下体).{0,10}(?:流出|喷出|涌出|张开|闭合|湿透|拔出|抽出|摩擦)|(?:拔出|抽出).{0,8}(?:震动棒|自慰棒|按摩棒|肉棒)/i;
+const STATIC_LOWER_STATE = /^(?:bottomless|lower body nude|nude lower body|bare lower body|(?:nude|naked) below (?:the )?waist|(?:pants|trousers|shorts) down)$/;
+const WAIST_CONTACT = /\b(?:(?:hands? (?:on|around)|(?:grab|grasp|touch|hold|wrapp?|squeez)(?:s|es|ed|ing)?) (?:[\w'’-]+ ){0,3}(?:waist|hips?|thighs?|buttocks?|ass))\b|(?:扶|搂|揽|抱|揉|捏|抓|按|摸|托).{0,8}(?:腰|臀|屁股|大腿)/i;
+export const isOverheadFraming = (value: string) => /\b(?:from (?:directly |high )?above|high[- ]angle|overhead|top[- ]down|bird['’]s[- ]eye view)\b/i.test(value);
 const FEET_ACTION = /\b(?:(?:un)?tying(?: up)?|(?:un)?tie(?:s|d)?|lacing(?: up)?|lace(?:s|d)?(?: up)?|taking off|removing|putting on|(?:check|inspect|examin|bandag|wrap|grasp|grab|touch|wash|massag)(?:s|e|d|ed|ing|ped|ping|bed|bing)?) (?:[\w'’-]+ ){0,4}(?:shoe[- ]?laces?|laces|shoes?|boots?|feet|foot|toes?|ankles?|socks?|stockings?)\b|(?:系|繫|绑|綁|解|松).{0,6}(?:鞋带|鞋帶)|(?:检查|查看|端详|包扎|扶|按|握|抓|揉|触碰).{0,8}(?:足踝|脚踝|脚腕|脚背|脚掌|脚趾|脚底)/i;
 const FOOT_CLOSE_ACTION = /\b(?:footjob|foot licking|lick(?:ing|s|ed)? (?:[\w'’-]+ ){0,3}(?:feet|foot|toes?|soles?))\b|舔.{0,6}(?:小脚|脚趾|脚心|脚底|玉足)|足交/i;
 const BENDING = /\b(?:bends? forward|bending forward|bent forward|bends? down|bending down|bent down)\b|弯(?:下)?腰|俯下身|俯身|屈身前倾/;
@@ -58,10 +64,16 @@ function observableText(text: string): string {
     .join(', ');
 }
 
-function requirementFor(text: string, evidence: VisualRequirement['evidence'], actorId?: string): VisualRequirement[] {
+function requirementFor(text: string, evidence: VisualRequirement['evidence'], actorId?: string, romantic = false): VisualRequirement[] {
   const requirements: VisualRequirement[] = [];
   if (CHEST_ACTION.test(text)) requirements.push({ region: 'chest', slots: ['top'], evidence, actorId });
-  if (WAIST_ACTION.test(text)) requirements.push({ region: 'waist', slots: ['bottom', 'dress'], evidence, actorId });
+  const explicitWaist = EXPLICIT_WAIST.test(text);
+  const withoutSupport = text.replace(WAIST_SUPPORT, '').replace(
+    /\bhands (?:resting )?on (?:[\w'’-]+ ){0,3}waist\b/gi, match => romantic ? '' : match,
+  );
+  if (explicitWaist || WAIST_CONTACT.test(withoutSupport)) {
+    requirements.push({ region: 'waist', slots: ['bottom', 'dress'], evidence, actorId, ...(explicitWaist && { explicitWaist }) });
+  }
   if (FEET_ACTION.test(text)) requirements.push({ region: 'feet', slots: ['footwear', 'legwear'], evidence, actorId });
   else if (FOOT_CLOSE_ACTION.test(text)) requirements.push({ region: 'waist', slots: ['footwear', 'legwear'], evidence, actorId });
   return requirements;
@@ -76,15 +88,17 @@ export function collectVisualRequirements(
   sentence: string | undefined, action: string, actors: readonly IntentActor[], scene: readonly string[] = [],
 ): VisualRequirement[] {
   const full = actors.filter(actor => !actor.partial);
+  const romantic = [observableText(sentence ?? ''), observableText(action), ...scene, ...actors.flatMap(actor => actor.tags)]
+    .some(tag => /\b(?:kiss(?:es|ed|ing)?|hugs?|hugging|embrac(?:e|ed|ing))\b|亲吻|接吻|拥抱/i.test(tokenKey(tag)));
   const prose = (value: string, evidence: VisualRequirement['evidence']) => {
     const clean = observableText(value);
     const ambiguousTarget = full.length > 1 && /\b(?:another|partner|her|his|their)\b|对方|另一|她的|他的/.test(clean);
-    return requirementFor(clean, evidence, ambiguousTarget ? undefined : sentenceSubject(clean, full));
+    return requirementFor(clean, evidence, ambiguousTarget ? undefined : sentenceSubject(clean, full), romantic);
   };
   const sceneReqs = scene.flatMap<VisualRequirement>(tag => {
     const key = tokenKey(tag);
-    if (/^(?:unbuttoned collar|open collar|barefoot)$/.test(key)) return [];
-    return requirementFor(key, 'contact', full.length === 1 ? full[0].id : undefined);
+    if (/^(?:unbuttoned collar|open collar|barefoot)$/.test(key) || STATIC_LOWER_STATE.test(key)) return [];
+    return requirementFor(key, 'contact', full.length === 1 ? full[0].id : undefined, romantic);
   });
   return [
     ...prose(sentence ?? '', 'sentence'), ...prose(action, 'shot-action'),
@@ -92,7 +106,7 @@ export function collectVisualRequirements(
     ...actors.flatMap(actor => actor.tags.flatMap<VisualRequirement>(tag => {
       const key = tokenKey(tag);
       if (/^target#/.test(key)) return [];
-      if (/^(?:unbuttoned collar|open collar|lifted skirt|skirt lifted|barefoot)$/.test(key)) {
+      if (/^(?:unbuttoned collar|open collar|lifted skirt|skirt lifted|barefoot)$/.test(key) || STATIC_LOWER_STATE.test(key)) {
         if (actor.partial) return [];
         const region: BodyRegion = key === 'barefoot' ? 'feet' : key.includes('collar') ? 'chest' : 'waist';
         return [{ region, slots: [], evidence: 'weak', actorId: actor.id }];
@@ -102,18 +116,20 @@ export function collectVisualRequirements(
       const owner = actor.partial
         ? (full.length === 1 ? full[0].id : undefined)
         : (partner && full.length === 2 ? full.find(other => other.id !== actor.id)?.id : partner ? undefined : actor.id);
-      return requirementFor(observableText(key), 'contact', owner);
+      return requirementFor(observableText(key), 'contact', owner, romantic);
     })),
   ];
 }
 
 export function reconcileFraming(
-  requested: string, requirements: readonly VisualRequirement[], context: { pov: boolean; footFocus: boolean },
+  requested: string, requirements: readonly VisualRequirement[], context: { pov: boolean; footFocus: boolean; fromAbove?: boolean },
 ) {
-  const strong = requirements.filter(requirement => requirement.evidence !== 'weak');
-  const needs = (region: BodyRegion) => strong.some(requirement => requirement.region === region);
   const close = CLOSE.test(requested);
   const upper = requested === 'upper body';
+  const overheadPov = upper && context.pov && context.fromAbove;
+  const strong = requirements.filter(requirement => requirement.evidence !== 'weak'
+    && (!overheadPov || requirement.region !== 'waist' || (requirement.evidence === 'sentence' && requirement.explicitWaist)));
+  const needs = (region: BodyRegion) => strong.some(requirement => requirement.region === region);
   let framing = requested;
   let footFocus = context.footFocus;
   if (needs('feet')) {
@@ -215,14 +231,35 @@ export function analyzeSharedTravel(
   return { scene: sceneResult, actors: result, repaired };
 }
 
+function slotFromBaseNl(actor: IntentActor, actors: readonly IntentActor[], baseNl: string) {
+  const sidePhrase = String.raw`(?:on|at|to) (?:the )?(left|right)(?: side)?`;
+  const names = [actor.canonical, actor.id].filter(Boolean).map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (actor.gender && actors.filter(other => other.gender === actor.gender).length === 1) {
+    if (actor.gender === 'girl') names.push('(?:the )?(?:girl|woman)');
+    if (actor.gender === 'boy') names.push('(?:the )?(?:boy|man)');
+  }
+  if (!names.length || !baseNl) return { slot: null, conflict: false };
+  const subject = '(?<![\\p{L}\\p{N}])(?:' + names.join('|') + ')(?![\\p{L}\\p{N}])';
+  const afterSubject = new RegExp(subject + String.raw` (?:is |stands? |sits? |waits? |(?:is )?sitting |(?:is )?standing |(?:is )?seated )?` + sidePhrase, 'giu');
+  const beforeSubject = new RegExp(String.raw`(?:^|[.!?;]\s*)` + sidePhrase + String.raw`[,]? (?:(?:is|sits?|stands?|waits?) )?` + subject, 'giu');
+  const cues = [...baseNl.matchAll(afterSubject), ...baseNl.matchAll(beforeSubject)].map(match => 'on ' + match[1]);
+  return parseHorizontalSlot(cues);
+}
+
 export function assignPairPositions(
-  scene: readonly string[], actors: readonly IntentActor[], pov: boolean, sentence?: string, action = '',
+  scene: readonly string[], actors: readonly IntentActor[], pov: boolean, sentence?: string, action = '', baseNl = '',
 ) {
   const unchanged = actors.map(actor => ({ ...actor, tags: [...actor.tags] }));
-  const slots = actors.map(actor => parseHorizontalSlot(actor.tags));
+  const existingSlots = actors.map(actor => parseHorizontalSlot(actor.tags));
+  const slots = actors.map((actor, index) => {
+    const tagged = existingSlots[index];
+    const described = slotFromBaseNl(actor, actors, baseNl);
+    return tagged.conflict || described.conflict || (tagged.slot !== null && described.slot !== null && tagged.slot !== described.slot)
+      ? { slot: null, conflict: true } : tagged.slot === null ? described : tagged;
+  });
   const keys = [...scene, ...actors.flatMap(actor => actor.tags)].map(tokenKey);
   const prose = tokenKey(observableText(sentence ?? '') + ', ' + observableText(action));
-  const descriptions = actors.map(actor => actor.nl).join(', ') + ', ' + prose;
+  const descriptions = [baseNl, ...actors.map(actor => actor.nl ?? ''), prose].join(', ');
   const combined = [...keys, tokenKey(descriptions)].join(', ');
   const parallel = INDEPENDENT_PAIR_RE.test(combined)
     || /并肩(?:站|坐|走|同行|前行|而行)|并排(?:站|坐|走)/.test(prose);
@@ -231,8 +268,8 @@ export function assignPairPositions(
     tags.some(tag => /^(?:standing|walking|seated|sitting|arms crossed|gesturing|talking|speaking|leaning|coughing|holding (?:a )?(?:cup|book|mug|bag|pen|notebook|pouch|phone))\b/.test(tokenKey(tag)));
   const bothPosture = actors.every(actor => independentPosture(actor.tags));
   const distinctStanding = side && bothPosture;
-  const openTwoPersonFrame = bothPosture && !/\b(?:upper body|lower body)\b/.test(keys.join(', '))
-    && (keys.some(key => /^(?:medium shot|cowboy shot|full body|wide shot|2girls|2boys)$/.test(key)) || side);
+  const openTwoPersonFrame = bothPosture && !keys.includes('lower body')
+    && (keys.some(key => /^(?:upper body|medium shot|cowboy shot|full body|wide shot|2girls|2boys)$/.test(key)) || side);
   if (pov || actors.length !== 2 || actors.some(actor => actor.partial) || (!parallel && !distinctStanding && !openTwoPersonFrame)
     || slots.some(result => result.conflict || result.slot === 0)
     || (slots[0].slot !== null && slots[0].slot === slots[1].slot)
@@ -244,9 +281,10 @@ export function assignPairPositions(
   }
   const assigned: string[] = [];
   const result = unchanged.map((actor, index) => {
-    if (slots[index].slot !== null) return actor;
+    if (existingSlots[index].slot !== null) return actor;
+    const ownSlot = slots[index].slot;
     const counterpart = slots[1 - index].slot;
-    const left = counterpart === 1 || (counterpart === null && index === 0);
+    const left = ownSlot === -1 || (ownSlot === null && (counterpart === 1 || (counterpart === null && index === 0)));
     const tag = left ? 'on left' : 'on right';
     assigned.push(actor.id);
     return { ...actor, tags: [...actor.tags, tag] };
@@ -256,12 +294,13 @@ export function assignPairPositions(
 
 export function analyzeFrameIntent(
   scene: readonly string[], actors: readonly IntentActor[], requested: string, action: string,
-  sentence: string | undefined, pov: boolean, footFocus: boolean,
+  sentence: string | undefined, pov: boolean, footFocus: boolean, baseNl = '',
 ) {
   const completed = completeVisibleStates(sentence, actors, scene);
   const requirements = collectVisualRequirements(sentence, action, completed, scene);
-  const framing = reconcileFraming(requested, requirements, { pov, footFocus });
+  const fromAbove = [baseNl, ...scene].some(tag => isOverheadFraming(tokenKey(tag)));
+  const framing = reconcileFraming(requested, requirements, { pov, footFocus, fromAbove });
   const travel = analyzeSharedTravel(scene, completed, sentence, pov, action);
-  const positions = assignPairPositions(travel.scene, travel.actors, pov, sentence, action);
+  const positions = assignPairPositions(travel.scene, travel.actors, pov, sentence, action, baseNl);
   return { ...framing, scene: travel.scene, actors: positions.actors, repaired: travel.repaired, assigned: positions.assigned };
 }

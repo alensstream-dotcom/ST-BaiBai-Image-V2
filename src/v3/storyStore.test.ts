@@ -166,7 +166,8 @@ describe('世界与人物归并', () => {
     }, { protagonistName: '冒险家' });
     expect(worldId).not.toBe('W4');
     expect(store.worlds.get(worldId)?.name).toBe(academy.name);
-    expect(shotSnapshots[0].characters[0]).toMatchObject({ wardrobe: null, body: null });
+    expect(shotSnapshots[0].characters[0]).toMatchObject({ wardrobe: null, body: look('黑发') });
+    expect(store.bodies.has('C77@' + worldId)).toBe(false);
     expect(store.worlds.get('W4')?.name).toBe(town.name);
   });
   it('无世界名称时不因上楼惯性覆盖不同年代的世界', () => {
@@ -298,8 +299,9 @@ describe('逐事件状态与镜头', () => {
       events: [{ id: 'a', wardrobePatch: { C77: { top: clothes.top } } }, { id: 'b', wardrobePatch: { C77: { state: ['crying', 'tears'] } } }],
       shots: [shot('s1', 'a'), shot('s2', 'b')],
     });
-    expect(shotSnapshots[0].characters[0].wardrobe).toMatchObject({ ...clothes, state: [] });
-    expect(shotSnapshots[1].characters[0].wardrobe).toMatchObject({ ...clothes, state: ['tears'] });
+    const anchoredClothes = { ...clothes, dress: 'red laced-bodice long dress' };
+    expect(shotSnapshots[0].characters[0].wardrobe).toMatchObject({ ...anchoredClothes, state: [] });
+    expect(shotSnapshots[1].characters[0].wardrobe).toMatchObject({ ...anchoredClothes, state: ['tears'] });
     expect(store.buildStage1Memory(town, '小青', 12)).toContain('tears');
     expect(store.buildStage1Memory(town, '小青', 12)).not.toContain('crying');
     expect(store.buildStage1Memory(town, '小青', 13)).not.toMatch(/crying|tears/);
@@ -858,7 +860,7 @@ describe('W5-7 本地常服记忆', () => {
     }
     const changed = mergeWardrobe(empty, { mode: 'replace_all', dress: 'green dress' }, 3);
     const patched = mergeWardrobe(changed, { footwear: 'red heels' }, 4);
-    expect(mergeWardrobe(patched, { mode: 'undress_all' }, 5).lastClothed).toEqual({ dress: 'green dress', footwear: 'red heels' });
+    expect(mergeWardrobe(patched, { mode: 'undress_all' }, 5).lastClothed).toEqual({ dress: 'green short-sleeved knee-length dress', footwear: 'red heels' });
   });
   it('常服在快照、恢复、克隆和镜头之间独立，两阶段模型输入逐字不变', () => {
     const store = setup();
@@ -1392,4 +1394,107 @@ describe('v3.5.1 占位升格、幽灵隔离、同场合复用、防粘滞领口
     expect(store.wardrobes.get(key)).toMatchObject({ ...repaired, activePresetId: 'O01' });
   });
 
+});
+
+describe('World continuity and wardrobe writes', () => {
+  it.each([
+    ['现代都市与社区', true],
+    ['港区夜景', false],
+  ] as const)('keeps the known same-era world for %s', (updatedName, nameOverlap) => {
+    const store = new V3StoryStore();
+    const world = { id: 'W1', name: '现代都市与校园', era: 'modern' };
+    store.applyStage1Delta(1, {
+      world,
+      identityUpdates: [
+        { ...hero, body: { hair: 'black hair', source: 'inferred' } },
+        { ...actor, body: { hair: 'red hair', source: 'inferred' } },
+        { id: 'C02', canonical: '林清', gender: 'girl' },
+      ],
+      events: [{ id: 'old', wardrobePatch: { C01: { top: 'white blouse' }, C02: { top: 'pink cardigan' } } }],
+    });
+    store.applyStage1Delta(2, {
+      world: { id: 'W2', name: '别处', era: 'modern' },
+      identityUpdates: [{ id: 'C03', canonical: '林夕', body: { hair: 'brown hair', source: 'inferred' } }],
+    });
+    const visible = nameOverlap ? ['C77'] : ['C01', 'C02', 'C03'];
+    const result = store.applyStage1Delta(3, {
+      world: { ...world, name: updatedName },
+      events: [{ id: 'e' }], shots: [shot('s', 'e', visible)],
+    });
+    expect(result.worldId).toBe('W1');
+    expect(store.worlds.get('W1')?.name).toBe(world.name);
+    expect(store.worlds.size).toBe(2);
+    if (nameOverlap) expect(result.shotSnapshots[0].characters[0].body).toMatchObject({ hair: 'black hair' });
+    else expect(result.shotSnapshots[0].characters).toMatchObject([
+      { body: { hair: 'red hair', source: 'inferred' }, wardrobe: { top: 'white blouse' } },
+      { wardrobe: { top: 'pink cardigan' } }, { body: { hair: 'brown hair' }, wardrobe: null },
+    ]);
+  });
+
+  it('does not merge worlds whose names share only a generic era prefix', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, { world: { id: 'W1', era: 'modern', name: '现代校园' } });
+    const next = store.applyStage1Delta(2, { world: { id: 'W1', era: 'modern', name: '现代港口' } });
+    expect(next.worldId).not.toBe('W1');
+  });
+
+  it('uses the last active body before explicit fallbacks and keeps world-specific records independent', () => {
+    const store = setup();
+    const visit = (floor: number, id: string, era: string, hair?: string) => store.applyStage1Delta(floor, {
+      world: { id, era },
+      events: [{ id: 'e', ...(hair && { bodyPatch: { C77: { hair, source: 'inferred' } } }) }],
+      shots: [shot('s', 'e')],
+    }).shotSnapshots[0].characters[0];
+    expect(visit(2, 'W5', 'modern', 'silver hair').body?.hair).toBe('silver hair');
+    expect(visit(3, 'W6', 'scifi').body?.hair).toBe('silver hair');
+    expect(visit(4, 'W7', 'ancient_wuxia').body?.hair).toBe('黑发');
+    expect(store.bodies.has('C77@W6')).toBe(false);
+    expect(store.bodies.has('C77@W7')).toBe(false);
+    expect(visit(5, 'W4', town.era).body?.hair).toBe('黑发');
+    expect(visit(6, 'W5', 'modern').body?.hair).toBe('silver hair');
+  });
+
+  it.each([
+    ['modern', 'replace_all', 'blue dress', 'blue short-sleeved knee-length dress'],
+    ['ancient_wuxia', 'patch', 'blue dress', 'blue long-sleeved traditional robe dress'],
+    ['medieval_fantasy', 'observe', 'blue dress', 'blue laced-bodice long dress'],
+    ['scifi', 'replace_all', 'blue dress', 'blue fitted techwear dress'],
+    ['', 'observe', 'dress', 'short-sleeved knee-length dress'],
+  ] as const)('persists a silhouette for %s / %s and reuses it', (era, mode, dress, expected) => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1', era },
+      identityUpdates: [hero],
+      events: [{ id: 'e', wardrobePatch: { C77: { mode, dress } } }],
+    });
+    const preset = store.closets.get('C77@W1')?.[0];
+    expect(preset?.dress).toBe(expected);
+    expect(store.wardrobes.get('C77@W1')?.dress).toBe(expected);
+    const { shotSnapshots } = store.applyStage1Delta(2, {
+      events: [{ id: 'e', wardrobePatch: { C77: { mode: 'use_preset', usePreset: preset!.id } } }],
+      shots: [shot('s', 'e')],
+    });
+    expect(shotSnapshots[0].characters[0].wardrobe?.dress).toBe(expected);
+  });
+
+  it.each(['blue sundress', 'shirt dress', 'blue midi dress', 'sweater dress', 'pleated dress', 'cheongsam', '蓝色连衣裙'])(
+    'preserves an already specific or non-English dress (%s)', dress => {
+      expect(mergeWardrobe(undefined, { dress }, 1).dress).toBe(dress);
+    },
+  );
+
+  it('preserves a detailed dress when a later observation repeats only its color', () => {
+    const detailed = mergeWardrobe(undefined, { dress: 'blue pleated sleeveless midi dress' }, 1);
+    expect(mergeWardrobe(detailed, { mode: 'observe', dress: 'blue dress' }, 2).dress).toBe(detailed.dress);
+  });
+
+  it('expires lower exposure after two floors and clears it sooner on a new daily outfit', () => {
+    const state = ['briefs lowered', 'pants down', 'shorts down', 'wet panties', 'erect', 'erect penis', 'hair down'];
+    const previous = mergeWardrobe(undefined, { top: 'white blouse', state }, 1);
+    expect(mergeWardrobe(previous, { accessory: 'red bow' }, 2).state).toEqual(state);
+    expect(mergeWardrobe(previous, {}, 3).state).toEqual(['hair down']);
+    expect(mergeWardrobe(previous, { top: 'white shirt', bottom: 'dark jeans' }, 2).state).toEqual(['hair down']);
+    expect(mergeWardrobe(previous, { top: 'white shirt', bottom: 'dark jeans', state: ['pants down'] }, 2).state)
+      .toEqual(['pants down']);
+  });
 });

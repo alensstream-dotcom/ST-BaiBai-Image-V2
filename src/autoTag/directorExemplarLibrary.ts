@@ -650,13 +650,13 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   },
   {
     id: 'D40_nsfw_standing_wall',
-    title: 'NSFW 抵墙/厕所/落地窗站立后入（低角仰拍挂腿内裤大透视 / 侧面抵墙）',
+    title: 'NSFW 抵墙/走廊/落地窗站立后入（低角仰拍挂腿内裤大透视 / 侧面抵墙）',
     priority: 10,
-    anyMatchers: [/(?:抵在墙|按在墙|撑在墙|扶着落地窗|伏在窗台|抵在隔板|厕所墙|洗手间墙).{0,10}(?:后入|进入|顶入|站着|从后面)/, /站立后入/],
+    anyMatchers: [/(?:抵在墙|按在墙|撑在墙|扶着落地窗|伏在窗台|抵在隔板|洗手间墙).{0,10}(?:后入|进入|顶入|站着|从后面)/, /站立后入/],
     size: 'portrait',
-    directorNote: '【抵墙站立后入黄金机位升级！】① 首选**贴地低角仰拍大透视**（portrait, cowboy shot, from below, low angle, foreshortening, pussy focus, standing sex, against wall，严禁 motion lines / speed lines！）：一镜同时装下「挂在单腿上的半褪内裤（panties around one leg）+ 晶莹湿润拉丝（pussy juice, pussy juice trail）+ 上方咬唇失神正脸」，男方退居右上后方极简 faceless male 扶腰不抢画幅；② 若剧情强调侧面全身动作，备选 from side, cowboy shot, bent over, hands on wall, looking back。',
-    baseTag: '1girl, 1boy, hetero, girl focus, cowboy shot, from below, low angle, foreshortening, pussy focus, standing sex, sex from behind, against wall, indoors, school restroom, daylight',
-    baseNl: 'Shot from a dramatic low upward angle against the wall, her lifted uniform skirt and panties hooked around one thigh reveal glistening moisture below while her flushed breathless face remains clearly visible above as he grips her waist from behind.',
+    directorNote: '【抵墙站立后入黄金机位升级！】① 首选**贴地低角仰拍大透视**（portrait, cowboy shot, from below, low angle, foreshortening, pussy focus, standing sex, against wall，严禁 motion lines / speed lines！）：一镜同时装下「挂在单腿上的半褪内裤（panties around one leg）+ 晶莹湿润拉丝（pussy juice, pussy juice trail）+ 上方咬唇迷离正脸」，男方退居右上后方极简 faceless male 扶腰不抢画幅；② 若剧情强调侧面全身动作，备选 from side, cowboy shot, bent over, hands on wall, looking back。',
+    baseTag: '1girl, 1boy, hetero, girl focus, cowboy shot, from below, low angle, foreshortening, pussy focus, standing sex, sex from behind, against wall, indoors, dimly lit hallway, warm wall light, night',
+    baseNl: 'Shot from a dramatic low upward angle against the wall, her lifted pleated skirt and panties hooked around one thigh reveal glistening moisture below while her flushed breathless face remains clearly visible above as he grips her waist from behind.',
     chars: [
       '女(占主画幅): girl, <固定外貌与可见上衣裙子>, standing, bent over, against wall, skirt lift, panties around one leg, pussy juice, pussy juice trail, trembling, blush, half-closed eyes, parted lips, target#sex',
       '男(右上后方): boy, <简洁外观>, faceless male, standing behind another, grabbing another\'s waist, source#sex',
@@ -992,11 +992,11 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   {
     id: 'D60_nsfw_full_nelson',
     title: 'NSFW 全纳尔逊折叠托举（Full Nelson — 正面对称架腿防手臂消失）',
-    priority: 11,
+    priority: 10,
     anyMatchers: [/(?:全纳尔逊|纳尔逊|折叠.{0,5}(?:抱起|托起|架起|进入)|双腿.{0,6}(?:架在臂弯|折到胸前|高高架起).{0,8}(?:进入|顶|操|贯入))/],
     cooccurMatchers: [[/(?:腿弯|双腿|架起|折叠|腾空)/, /(?:托起|穿过腋下|扣住后颈|进入|顶撞)/]],
     size: 'portrait',
-    directorNote: '全纳尔逊铁律：必用正面对称构图 full body, front view, full nelson, sex, vaginal；男方居后 faceless male 双臂穿过她膝弯向上扣住肩颈作承托，女主居中上方保留完整失神正脸、**明确写出双臂向外展开（arms stretched out to sides）防手臂凭空蒸发**！',
+    directorNote: '全纳尔逊铁律：必用正面对称构图 full body, front view, full nelson, sex, vaginal；男方居后 faceless male 双臂穿过她膝弯向上扣住肩颈作承托，女主居中上方保留完整迷离正脸、**明确写出双臂向外展开（arms stretched out to sides）防手臂凭空蒸发**！',
     baseTag: '1girl, 1boy, hetero, girl focus, full nelson, sex, vaginal, full body, front view, indoors, dim bedroom, warm bedside lamp, night',
     baseNl: 'Viewed straight from the front in warm bedroom light, the faceless man behind lifts her folded symmetrically in a full nelson hooking his arms beneath her raised knees while her arms extend out cleanly to both sides and her flushed face stays centered above.',
     chars: [
@@ -1007,7 +1007,7 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   {
     id: 'D61_nsfw_aftersex_prone_drip',
     title: 'NSFW 事后脱力俯卧高俯视 & 满溢流出回眸（专治上身裁掉事后状态！）',
-    priority: 11,
+    priority: 10,
     anyMatchers: [
       /(?:拔出|抽出|退出来).{0,14}(?:流出|涌出|滴落|流出来|白浊|精液|蜜液|合拢|闭合)/,
       /(?:事后|完事后|结束后|高潮后).{0,14}(?:趴在床上|瘫软|脱力|无力|流出|滴落|溢出|大口喘气)/,
@@ -1026,7 +1026,7 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   {
     id: 'D62_nsfw_behind_lift_grope_finger',
     title: 'NSFW 正面背后环抱双线复合（一手撩衣揉胸 + 另一手下探腿间指交）',
-    priority: 11,
+    priority: 10,
     anyMatchers: [
       /(?:从背后|从身后).{0,12}(?:撩起|掀起|拉高).{0,6}(?:上衣|T恤|衬衫|衣服).{0,12}(?:揉|抓|摸|探进|伸进)/,
     ],
@@ -1034,7 +1034,7 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
       [/(?:从背后|从身后|贴在背后|背后抱)/, /(?:撩起上衣|掀衣|揉胸|抓胸|握住.{0,3}胸)/, /(?:另一只手|裙底|腿间|私处|指交|探入|伸进)/],
     ],
     size: 'portrait',
-    directorNote: '背后同时「撩衣揉胸 + 下探指交」若用背影或侧角必被身体挡死！改用**正面半身全景**（front view, cowboy shot），男方贴靠在后 faceless male 严格 2 手记账：一手掀起上衣握胸（clothes lift, grabbing another\'s breast）、另一手向下探入裙摆/腿间（fingering, skirt lift），正面零遮挡呈现女主羞愤/动情全脸与腰腹曲线！',
+    directorNote: '背后同时「撩衣揉胸 + 下探指交」若用背影或侧角必被身体挡死！改用**正面半身全景**（front view, cowboy shot），男方贴靠在后 faceless male 严格 2 手记账：一手掀起上衣握胸（clothes lift, grabbing another\'s breast）、另一手向下探入裙摆/腿间（fingering, skirt lift），正面零遮挡呈现女主羞涩/动情全脸与腰腹曲线！',
     baseTag: '1girl, 1boy, hetero, girl focus, front view, cowboy shot, hug from behind, clothes lift, breast grab, fingering, indoors, dim room, warm dramatic rim light',
     baseNl: 'Viewed straight from the front in warm dim lighting, the faceless man stands closely behind the girl lifting her top with one hand to grope her bare breast while his other hand reaches down beneath her lifted skirt.',
     chars: [
@@ -1045,7 +1045,7 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   {
     id: 'D63_nsfw_rear_spread_present',
     title: 'NSFW 站立背身弯腰掰开展示回眸（Presenting / Spread Ass）',
-    priority: 11,
+    priority: 10,
     anyMatchers: [
       /(?:背对着|转过身).{0,10}(?:弯腰|撅起|翘起).{0,10}(?:掰开|扒开|分开).{0,6}(?:臀|屁股|花瓣|私处)/,
       /(?:双手.{0,6}(?:掰开|扒开).{0,6}(?:臀瓣|屁股|私处)|展示.{0,6}(?:臀|私处|花穴).{0,8}回头)/,
@@ -1064,7 +1064,7 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   {
     id: 'D64_nsfw_pov_doggy_pull_wrists',
     title: 'NSFW 第一人称站立后入拉腕 POV（前景双男臂拉住女主双腕 + 背影回眸）',
-    priority: 11,
+    priority: 10,
     anyMatchers: [
       /(?:从背后|从后面).{0,10}(?:拉住|拽住|反拉|扣住).{0,6}(?:双腕|双手|手腕|胳膊).{0,10}(?:往后拉|向后扯|后入|顶入|站着)/,
     ],
@@ -1083,7 +1083,7 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   {
     id: 'D65_nsfw_yuri_fetish_closeups',
     title: 'NSFW 纯百合特种部位三连特写（侧角舔臀 / 侧躺舔腋下+后探 / 正面捧足含趾）',
-    priority: 11,
+    priority: 10,
     anyMatchers: [
       /(?:舔.{0,4}(?:腋下|腋窝)|舔.{0,4}(?:臀|后穴|菊花|屁股)).{0,12}(?:她|女孩|少女|姐妹)/,
       /(?:捧着|握着).{0,5}(?:她的脚|玉足).{0,8}(?:含住|吮吸|舔).{0,4}脚趾/,
@@ -1103,7 +1103,7 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   {
     id: 'D66_nsfw_stealth_nearby_third',
     title: 'NSFW 隐蔽偷情前景遮挡 + 远景熟人/路人背对经过（三层纵深张力！）',
-    priority: 12,
+    priority: 10,
     anyMatchers: [
       /(?:树后|树干后|拐角后|灌木丛后|躲在.{0,4}后面).{0,14}(?:不敢出声|捂住嘴|有人经过|路过|找她|就在不远处|差点被发现)/,
       /(?:偷情|背着.{0,4}(?:男友|老公|丈夫)).{0,14}(?:不远处|外面|经过|路过|寻找)/,
@@ -1124,7 +1124,7 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   {
     id: 'D67_nsfw_armpit_sex',
     title: 'NSFW 腋交 / 单臂高举腋下夹持特写（正面略高角防穿模插肩）',
-    priority: 11,
+    priority: 10,
     anyMatchers: [/(?:腋交|夹在腋下|腋窝夹住|用腋下.{0,6}(?:夹|磨|摩擦|套弄)|举起手臂.{0,8}腋下)/],
     cooccurMatchers: [[/(?:腋下|腋窝)/, /(?:夹住|夹紧|摩擦|抽插|套弄|拉丝|肉棒)/]],
     size: 'portrait',
@@ -1139,7 +1139,7 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   {
     id: 'D68_nsfw_behind_footjob_kiss',
     title: 'NSFW 背后环腿双足足交 + 侧头深吻四重复合（多槽 source#/target# 锁位）',
-    priority: 12,
+    priority: 10,
     anyMatchers: [
       /(?:从背后|坐在身后).{0,12}(?:双腿|双脚|玉足).{0,10}(?:伸到前面|缠住|夹住|足交)/,
       /(?:一边.{0,4}(?:深吻|舌吻|亲吻)|亲着).{0,12}(?:双脚|足交|脚夹|腿缠)/,
@@ -1159,7 +1159,7 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   {
     id: 'D69_nsfw_nursing_handjob',
     title: 'NSFW 坐姿哺乳手交（一边吸乳一边单手手交 — 左右清晰分工）',
-    priority: 11,
+    priority: 10,
     anyMatchers: [
       /(?:哺乳手交|一边.{0,6}(?:吸奶|吮吸.{0,4}乳|吃奶).{0,10}(?:手交|撸|套弄|握住))/,
       /(?:一边.{0,6}(?:手交|撸动|套弄).{0,10}(?:吸乳|吸奶|含住.{0,4}乳头|吮吸.{0,4}胸))/,
@@ -1179,27 +1179,27 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   {
     id: 'D70_nsfw_closeup_covered_eyes_tongue',
     title: 'NSFW 极近正面广角遮眼横压 + 吐舌手势冲击特写',
-    priority: 11,
+    priority: 9,
     anyMatchers: [
-      /(?:横在眼前|压在眼睛上|遮住双眼|挡住眼睛).{0,12}(?:肉棒|吐舌|中指|掌印)/,
-      /(?:吐着舌头|伸长舌头).{0,12}(?:竖中指|比中指|双手中指|红掌印|巴掌印)/,
+      /(?:横在眼前|压在眼睛上|遮住双眼|挡住眼睛).{0,12}(?:肉棒|吐舌|中指|手势)/,
+      /(?:吐着舌头|伸长舌头).{0,12}(?:竖中指|比中指|双手中指|比耶)/,
     ],
     cooccurMatchers: [
-      [/(?:鱼眼|极近特写|大特写|满屏)/, /(?:遮眼|横压|吐舌|拉丝|竖中指|掌印)/],
+      [/(?:鱼眼|极近特写|大特写|满屏)/, /(?:遮眼|横压|吐舌|拉丝|竖中指)/],
     ],
     size: 'portrait',
-    directorNote: '极强视觉冲击大特写：portrait, front view, extreme close-up, fisheye lens；男方仅极简 torso only, head out of frame 压在画框顶部边缘横向遮住女主双眼（covering eyes），下方完整放大女主吐舌流液、胸前红掌印与左右对称高举的挑衅手势（如 double middle finger / peace sign）！',
-    baseTag: '1girl, 1boy, hetero, girl focus, extreme close-up, front view, fisheye lens, tongue out, cum in mouth, slap marks, indoors, moody dark background',
-    baseNl: 'Extreme front-facing fisheye close-up filling the frame: the male lower body spans horizontally across the very top edge covering her eyes while her lower face, long tongue glistening with fluids, slap-marked chest, and raised gesturing hands dominate the center.',
+    directorNote: '极强视觉冲击大特写：portrait, front view, extreme close-up, fisheye lens；男方仅极简 torso only, head out of frame 压在画框顶部边缘横向遮住女主双眼（covering eyes），下方完整放大女主吐舌泛红与左右对称高举的挑衅手势（如 double middle finger / peace sign）！',
+    baseTag: '1girl, 1boy, hetero, girl focus, extreme close-up, front view, fisheye lens, tongue out, saliva, heavy blush, indoors, moody dark background',
+    baseNl: 'Extreme front-facing fisheye close-up filling the frame: the male lower body spans horizontally across the very top edge covering her eyes while her lower face, long tongue glistening with fluids, flushed chest, and raised gesturing hands dominate the center.',
     chars: [
-      '女主(满屏正面): girl, <固定外貌>, nude, extreme close-up, eyes covered across top edge, long tongue out, cum in mouth, red slap marks on chest, raising hands symmetrically at sides, heavy blush',
+      '女主(满屏正面): girl, <固定外貌>, nude, extreme close-up, eyes covered across top edge, long tongue out, glistening saliva, flushed chest, raising hands symmetrically at sides, heavy blush',
       '男方(顶部横挡): boy, head out of frame, torso only, top edge across her eyes',
     ],
   },
   {
     id: 'D71_nsfw_shocked_gaze_foreground',
     title: 'NSFW 震惊凝视前景下身压迫构图（专治盯着空气发呆！）',
-    priority: 12,
+    priority: 9,
     anyMatchers: [
       /(?:瞪大眼睛|眼睛瞪圆|愣住了|呆住了|僵在原地|不知所措).{0,16}(?:勃起|帐篷|鼓起|巨物|肉棒|胯下|裤裆)/,
       /(?:目光|眼神|视线).{0,10}(?:对准|盯着|落在|移不开).{0,10}(?:勃起|隆起|巨物|肉棒|胯下)/,
@@ -1208,7 +1208,7 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
       [/(?:愣住|僵住|震惊|瞪圆|捂嘴|吞咽口水|发愣)/, /(?:勃起|鼓囊囊|隆起|帐篷|巨大|肉棒|裤裆)/],
     ],
     size: 'portrait',
-    directorNote: '【专治女主“震惊盯着空气发呆”的顽疾！】剧情写她跪着或俯身突然看见男方鼓起/勃起而震惊呆愣时，**严禁画成 1girl, solo 纯人像**！必用 portrait, 1girl, 1boy, girl focus, from side, upper body：女主居画面右侧惊慌脸红仰望（kneeling, closed mouth, wavy mouth, surprised, blush, looking up at foreground），男方仅在画框左上极窄边缘露局部下身参照物（boy, lower body, head out of frame, left edge），不露男脸也不切全身，瞬间讲透她震惊的根源！',
+    directorNote: '【专治女主“震惊盯着空气发呆”的顽疾！】剧情写她跪着或俯身突然看见男方鼓起/勃起而震惊呆愣时，**必须在 shots[].visible 同时填入男方 ID，严禁画成 1girl, solo（否则前景会画出莫名柱子或空气！）**！用 portrait, 1girl, 1boy, girl focus, from side, upper body：女主居画面右侧惊慌脸红仰望（kneeling, closed mouth, wavy mouth, surprised, blush, looking up left），男方仅在画框左上极窄边缘露局部下身参照物（boy, lower body, head out of frame, left edge），不露男脸也不切全身！',
     baseTag: '1girl, 1boy, hetero, girl focus, from side, upper body, kneeling, indoors, quiet room, warm indoor lighting',
     baseNl: 'Seen from a close side angle inside the room, the flushed girl kneels on the right freezing with wide shocked eyes and a trembling wavy mouth as she stares up at the male lower body looming narrowly along the upper left edge.',
     chars: [
@@ -1218,27 +1218,27 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   },
   {
     id: 'D72_nsfw_kneeling_side_hairgrab_kiss',
-    title: 'NSFW 侧面跪姿揪发仰头强吻 + 单手托胸 + 失神垂臂',
-    priority: 11,
+    title: 'NSFW 侧面跪姿揪发仰头深吻 + 单手托胸 + 垂臂沉醉',
+    priority: 10,
     anyMatchers: [
-      /(?:抓着|揪住|扯着|扣住).{0,6}(?:后脑|头发|发束).{0,10}(?:仰起头|强吻|吻住).{0,12}(?:揉胸|托住胸|无力|瘫软|垂下|失神)/,
+      /(?:抓着|揪住|扯着|扣住).{0,6}(?:后脑|头发|发束).{0,10}(?:仰起头|霸道深吻|强吻|吻住).{0,12}(?:揉胸|托住胸|无力|瘫软|垂下|迷离|失神)/,
     ],
     cooccurMatchers: [
-      [/(?:跪坐|跪在地上|跪着)/, /(?:揪发|抓头发|扣后脑|强吻|深吻)/, /(?:托胸|揉胸|垂臂|失神|无神|瘫软)/],
+      [/(?:跪坐|跪在地上|跪着)/, /(?:揪发|抓头发|扣后脑|霸道深吻|强吻|深吻)/, /(?:托胸|揉胸|垂臂|迷离|沉醉|失神|瘫软)/],
     ],
     size: 'portrait',
-    directorNote: '高辨识度侧面全身跪姿复合（适配催眠/迷离/瘫软失神戏）：portrait, full body / cowboy shot, from side；男方跪右 faceless male 严格 2 手记账（一手扣后脑抓发仰起她下颌深吻、一手单手从侧托揉乳房），女主跪左双臂无力自然垂落身侧（arms hanging limp at sides）、抬头微睁空洞失神双眼，轮廓极其清晰！',
+    directorNote: '高辨识度侧面全身跪姿复合（适配深情迷离/沉醉软倒戏）：portrait, full body / cowboy shot, from side；男方跪右 faceless male 严格 2 手记账（一手扣后脑抓发仰起她下颌深吻、一手单手从侧托揉乳房），女主跪左双臂放松自然垂落身侧（arms resting loosely at sides）、抬头微睁迷离双眼，轮廓极其清晰！',
     baseTag: '1girl, 1boy, hetero, girl focus, kneeling, kiss, hair grab, breast grab, from side, cowboy shot, dim atmospheric background, soft muted light',
-    baseNl: 'Seen in crisp side profile as both kneel facing each other, the faceless man on the right grips the back of her hair to tilt her face up into a deep kiss while cupping her bare breast with his other hand as her arms hang limply at her sides.',
+    baseNl: 'Seen in crisp side profile as both kneel facing each other, the faceless man on the right grips the back of her hair to tilt her face up into a deep kiss while cupping her bare breast with his other hand as her arms rest loosely at her sides.',
     chars: [
-      '女主(跪左): girl, <固定外貌与半褪衣物>, kneeling on left, head tilted up, blank unfocused half-open eyes, limp hanging arms at sides, mutual#kiss, target#breast grab',
+      '女主(跪左): girl, <固定外貌与半褪衣物>, kneeling on left, head tilted up, dreamy half-closed eyes, arms resting loosely at sides, mutual#kiss, target#breast grab',
       '男方(跪右): boy, faceless male, nude, kneeling on right, one hand gripping back of her hair, other hand cupping her breast, source#breast grab, mutual#kiss',
     ],
   },
   {
     id: 'D73_nsfw_double_paizuri_head_sandwich',
     title: 'NSFW 双女对称夹头 / 洗面奶高俯视（Symmetrical Docking）',
-    priority: 11,
+    priority: 10,
     anyMatchers: [
       /(?:洗面奶|埋进.{0,4}(?:胸里|双乳|胸口)|左右夹住.{0,4}(?:头|脸)|两对.{0,4}(?:巨乳|胸|柔软).{0,6}夹)/,
     ],
@@ -1257,28 +1257,28 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   },
   {
     id: 'D74_nsfw_door_peek_spotted_shock',
-    title: 'NSFW 门缝偷窥现场撞破：反拉双腕突然抬头惊恐直视镜头',
-    priority: 13,
+    title: 'NSFW 门缝偷窥现场撞破：反拉双腕突然抬头惊愕直视镜头',
+    priority: 10,
     anyMatchers: [
-      /(?:门缝|门口).{0,14}(?:对上视线|发现有人|被撞破|惊恐抬头|瞪大眼睛看过来|发现了我)/,
-      /(?:撞破|撞见).{0,12}(?:反拉双腕|后入|床上).{0,10}(?:惊恐|瞪圆|看过来)/,
+      /(?:门缝|门口).{0,14}(?:对上视线|发现有人|被撞破|惊恐抬头|惊愕抬头|瞪大眼睛看过来|发现了我)/,
+      /(?:撞破|撞见).{0,12}(?:反拉双腕|后入|床上).{0,10}(?:惊恐|惊愕|瞪圆|看过来)/,
     ],
     cooccurMatchers: [
-      [/(?:门缝|半掩的门|门框)/, /(?:后入|趴在床上|反拉双腕|事后)/, /(?:发现了|对上眼神|惊恐|瞪大眼|直视)/],
+      [/(?:门缝|半掩的门|门框)/, /(?:后入|趴在床上|反拉双腕|事后)/, /(?:发现了|对上眼神|惊恐|惊愕|瞪大眼|直视)/],
     ],
     size: 'portrait',
-    directorNote: '与 D51（无察觉偷窥）互补的**现场撞破反转机位**！暗门框前景遮挡（cracked door foreground, dark door frame edge），室内前斜角（front three-quarter view）拍女主趴床翘臀、双腕被背后男方反拉，**突然抬头惊恐直视门缝镜头（wide shocked eyes, looking straight at viewer）**；Base.nl 须写明 noticing the observer peeking through the doorway crack 以保留她的惊恐直视目光！',
+    directorNote: '与 D51（无察觉偷窥）互补的**现场撞破反转机位**！暗门框前景遮挡（cracked door foreground, dark door frame edge），室内前斜角（front three-quarter view）拍女主趴床翘臀、双腕被背后男方反拉，**突然抬头惊愕直视门缝镜头（wide startled eyes, looking straight at viewer）**；Base.nl 须写明 noticing the observer peeking through the doorway crack 以保留她的惊愕直视目光！',
     baseTag: '1girl, 1boy, hetero, girl focus, doorway, cracked door foreground, front three-quarter view, doggystyle, after sex, cumdrip, indoors, dark hallway foreground, warm dim bedroom inside, night',
-    baseNl: 'Observed through a narrow doorway crack framed by the dark door edge, the disheveled girl kneeling on the bed with her arms pulled back by the faceless man behind her suddenly lifts her head noticing the observer peeking through the doorway crack with wide shocked eyes.',
+    baseNl: 'Observed through a narrow doorway crack framed by the dark door edge, the disheveled girl kneeling on the bed with her arms held back by the faceless man behind her suddenly lifts her head noticing the observer peeking through the doorway crack with wide startled eyes.',
     chars: [
-      '床上女主(惊恐直视): girl, <固定外貌与凌乱衣物>, kneeling on bed, torso collapsed low, hips raised, arms pulled taut behind back, cumdrip, heavy blush, wide shocked eyes, startled open mouth, looking straight at viewer',
-      '背后男(床尾无脸): boy, head out of frame, faceless male, kneeling directly behind her holding both of her wrists pulled back',
+      '床上女主(惊愕直视): girl, <固定外貌与凌乱衣物>, kneeling on bed, torso collapsed low, hips raised, arms held back behind waist, cumdrip, heavy blush, wide startled eyes, startled open mouth, looking straight at viewer',
+      '背后男(床尾无脸): boy, head out of frame, faceless male, kneeling directly behind her holding both of her wrists behind her back',
     ],
   },
   {
     id: 'D75_nsfw_yuri_piledriver_cunnilingus',
     title: 'NSFW 纯百合高难体位：倒架双腿（Piledriver）与正面开腿舔阴',
-    priority: 11,
+    priority: 10,
     anyMatchers: [
       /(?:倒立|倒架|高高架起双腿|双腿架在肩上).{0,12}(?:舔阴|舔弄|花穴|百合|女女)/,
       /(?:两个女孩|两女|她埋在她的腿间).{0,12}(?:舔阴|舔花穴|分开双腿)/,
@@ -1297,28 +1297,28 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   },
   {
     id: 'D76_nsfw_pov_restrained_choke_sex',
-    title: 'NSFW 第一人称高俯视拘束掐脖交合 POV（过顶手铐 + 前景男臂直伸掐颈）',
-    priority: 12,
+    title: 'NSFW 第一人称高俯视过顶拷腕 + 前景伸臂扣颈交合 POV',
+    priority: 10,
     anyMatchers: [
-      /(?:铐在头顶|手铐举过头顶|拷住双手).{0,14}(?:掐住脖子|掐着脖颈|扼住喉咙|交合|顶入)/,
-      /(?:一边.{0,4}(?:掐住脖子|掐脖|扼喉).{0,10}(?:进入|顶撞|操|抽插))/,
+      /(?:铐在头顶|手铐举过头顶|拷住双手|轻缚双腕).{0,14}(?:扣住.{0,4}脖|掐住脖子|掐着脖颈|扼住喉咙|交合|顶入)/,
+      /(?:一边.{0,4}(?:扣住.{0,4}脖|掐住脖子|掐脖|扼喉).{0,10}(?:进入|顶撞|操|抽插))/,
     ],
     cooccurMatchers: [
-      [/(?:手铐|镣铐|铐住|拘束|绑住双手)/, /(?:掐脖|掐住脖子|扼住喉咙|喘不过气)/, /(?:交合|进入|开腿|顶撞)/],
+      [/(?:手铐|轻缚双腕|铐住|拘束|绑住双手)/, /(?:扣住.{0,4}脖|掐脖|掐住脖子|扼住喉咙|呼吸急促)/, /(?:交合|进入|开腿|顶撞)/],
     ],
     size: 'portrait',
-    directorNote: '强支配压迫感第一人称 POV：portrait, pov, pov hands, pov crotch, cowboy shot, restrained, shackles, hands raised above head, strangled, sex！女主双手被铁铐高吊过顶、双腿大开、咬牙蹙眉微闭单眼痛苦又沉沦，前景单条或双条男臂从画面右下/左右边缘直伸掐住她纤细脖颈，底缘窄锚定，无需露男脸即具极致戏剧张力！',
-    baseTag: '1girl, 1boy, hetero, girl focus, pov, pov hands, pov crotch, cowboy shot, restrained, shackles, arms raised above head, hand on another\'s neck, sex, vaginal, indoors, dim stone room, dramatic top light',
-    baseNl: 'High-pressure first-person view: her shackled wrists are chained high above her head while her legs spread wide during sex and a bare male arm extends diagonally from the lower right edge gripping firmly around her slender throat.',
+    directorNote: '强掌控感第一人称 POV：portrait, pov, pov hands, pov crotch, cowboy shot, handcuffs, arms raised above head, hand on another\'s neck, sex！女主双手被手铐举过头顶、双腿展开、含泪泛红微张唇轻喘，前景男臂从画框右下边缘直伸扣住她纤细脖颈，底缘窄锚定，无需露男脸即具极致戏剧张力！',
+    baseTag: '1girl, 1boy, hetero, girl focus, pov, pov hands, pov crotch, cowboy shot, handcuffs, arms raised above head, hand on another\'s neck, sex, vaginal, indoors, dim bedroom, dramatic warm top light',
+    baseNl: 'Intense first-person perspective: her cuffed wrists are raised high above her head while her legs spread wide during passionate sex and a bare male arm extends diagonally from the lower right edge gripping firmly around her slender neck.',
     chars: [
-      '女主(居中拘束): girl, <固定外貌>, nude, sweat, shackles, wrists chained above head, spread legs, wincing blush, clenched teeth, saliva trail, struggling for breath, target#sex',
-      '男前景(边缘伸臂): boy, head out of frame, pov hands, pov crotch, bare male forearm entering from lower right gripping her neck, penis at bottom edge, source#sex',
+      '女主(居中): girl, <固定外貌>, nude, sweat, handcuffs, wrists raised above head, spread legs, heavy blush, teary eyes, parted lips, heavy breathing, trembling, target#sex',
+      '男前景(边缘伸臂): boy, head out of frame, pov hands, pov crotch, bare male forearm entering from lower right gripping her slender neck, penis at bottom edge, source#sex',
     ],
   },
   {
     id: 'D77_nsfw_3girls_human_stacking',
     title: 'NSFW 三女叠罗汉 / 叠叠乐背身回眸展示（Human Stacking）',
-    priority: 11,
+    priority: 10,
     anyMatchers: [/(?:叠罗汉|叠叠乐|叠在一起|层层叠叠|三女.{0,6}叠|趴在.{0,4}背上.{0,8}叠)/],
     cooccurMatchers: [[/(?:三个女孩|三女|姐妹们|她们三个)/, /(?:叠|趴在背上|翘臀|一起展示|一排)/]],
     size: 'portrait',
@@ -1334,7 +1334,7 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   {
     id: 'D78_nsfw_coop_fellatio_symmetrical',
     title: 'NSFW 双女面对面对称合口 + 双手比心特写（Cooperative Fellatio）',
-    priority: 12,
+    priority: 10,
     anyMatchers: [
       /(?:左右一起|一左一右|面对面|对称).{0,10}(?:舔|含|口交|夹着舔|共同侍奉)/,
       /(?:共同口交|双女口交|一起舔.{0,4}肉棒|比心.{0,6}舔)/,
@@ -1355,7 +1355,7 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   {
     id: 'D79_nsfw_cheek_poke_closeup',
     title: 'NSFW 脸颊轻抵/拍打特写（Cheek Poke — 微微凹陷压迫感，禁残影）',
-    priority: 11,
+    priority: 10,
     anyMatchers: [
       /(?:拍打|轻拍|蹭着|戳着|抵在|顶在).{0,6}(?:脸颊|脸蛋|腮帮|侧脸).{0,10}(?:肉棒|巨物|炙热|硬挺)/,
       /(?:用肉棒|拿肉棒).{0,6}(?:拍|蹭|戳|顶).{0,6}(?:脸|脸颊|嘴边)/,
@@ -1374,35 +1374,35 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   },
   {
     id: 'D80_nsfw_crowd_surrounded_train',
-    title: 'NSFW 电车/密闭场所多男围拢压制（无脸男环绕锁死女主唯一颜值焦点）',
-    priority: 11,
+    title: 'NSFW 电车/密闭场所多人环绕贴近（无脸侧影环绕锁死女主唯一颜值焦点）',
+    priority: 10,
     anyMatchers: [
-      /(?:电车|地铁|车厢|公交车).{0,14}(?:痴汉|围住|包围|挤满|咸猪手|上下其手|轮番)/,
-      /(?:一群男人|几个男人|好几个男人|众人围住).{0,12}(?:揉|吸乳|摸|压制|包围)/,
+      /(?:电车|地铁|车厢|公交车).{0,14}(?:围住|包围|挤满|大胆贴近|上下其手|痴汉|轮番)/,
+      /(?:一群男人|几个男人|好几个男人|众人围住).{0,12}(?:揉|吸乳|摸|包围|贴近)/,
     ],
     cooccurMatchers: [
-      [/(?:车厢|电车|地铁|拥挤|包围|围拢)/, /(?:痴汉|无脸男|吸乳|揉胸|动弹不得|捂嘴)/],
+      [/(?:车厢|电车|地铁|拥挤|包围|围拢)/, /(?:大胆贴近|无脸男|吸乳|揉胸|痴汉|捂嘴)/],
     ],
     size: 'portrait',
-    directorNote: '【多男围拢绝不抢戏防崩铁律！】严禁把周围男路人拆成 4~5 个独立角色槽（必导致全图五官崩塌）！用 1girl, multiple boys, girl focus, train interior, surrounded, faceless male — 只保留 1 个完整女主主槽居画面中上核心清晰露失神正脸，周围所有围拢男全部合为无脸/低头侧影环境约束（crowded faceless men surrounding her），100% 算力锁死女主颜值与表情！',
-    baseTag: '1girl, multiple boys, girl focus, train interior, surrounded, faceless male, breast sucking, grabbing another\'s breasts, restrained, cowboy shot, indoors, bright commuter train lighting',
-    baseNl: 'Inside a crowded commuter train, the flushed girl is tightly surrounded by faceless men pressing in from all sides as hands grope her and lowered heads bury against her chest while her dazed blushing face stays cleanly framed at the top center.',
+    directorNote: '【多人环绕绝不抢戏防崩铁律！】严禁把周围男伴拆成 4~5 个独立角色槽（必导致全图五官崩塌）！用 1girl, multiple boys, girl focus, train interior, surrounded, faceless male — 只保留 1 个完整女主主槽居画面中上核心清晰露迷离正脸，周围所有环绕身影全部合为无脸/低头侧影环境约束（crowded faceless figures surrounding her），100% 算力锁死女主颜值与表情！',
+    baseTag: '1girl, multiple boys, girl focus, train interior, surrounded, faceless male, breast sucking, grabbing another\'s breasts, cowboy shot, indoors, bright commuter train lighting',
+    baseNl: 'Inside a crowded commuter train, the flushed girl stands closely surrounded by faceless male silhouettes pressing in from all sides with hands caressing her open top while her dazed blushing face stays cleanly framed at the top center.',
     chars: [
-      '被围女主(唯一完整主槽): girl, <固定外貌与半褪制服>, surrounded by faceless men, clothes pulled open, breasts out, heavy blush, half-closed dazed eyes, parted lips, arms pinned',
+      '居中女主(唯一完整主槽): girl, <固定外貌与半褪上衣>, surrounded closely, clothes pulled open, breasts out, heavy blush, half-closed dreamy eyes, parted lips, trembling',
     ],
   },
   {
     id: 'D81_nsfw_xray_internal_creampie',
-    title: 'NSFW 透视内射 / 宫口灌满表现（X-Ray Creampie）',
-    priority: 11,
+    title: 'NSFW 透视内射 / 宫口灌满表现（X-Ray Creampie — 仅明确写透视/断面触发）',
+    priority: 9,
     anyMatchers: [
-      /(?:透视|断面|子宫口|宫口|灌满子宫|射进子宫|精液灌满|体内喷射|内射特写)/,
+      /(?:透视内射|透视视角|断面图|体内透视|子宫断面|透视.{0,6}(?:内射|中出|子宫|宫口))/,
     ],
     cooccurMatchers: [
-      [/(?:内射|中出|射在里面|精液|白浊)/, /(?:子宫|宫口|灌满|透视|溢出|满溢)/],
+      [/(?:透视|断面|体内视角)/, /(?:内射|中出|精液|白浊)/, /(?:子宫|宫口|灌满|溢出)/],
     ],
     size: 'portrait',
-    directorNote: '当小说明确强调「内射灌满子宫/宫口喷涌/体内视角」时，直接启用原生高命中标签 x-ray, cross-section, internal cumshot, creampie, cum overflow，配合正面骑乘或仰躺俯拍（from above, cowboy shot），清晰呈现外部体位曲线与内部透视灌满状态！',
+    directorNote: '仅当小说明确强调「透视/断面/体内视角」时，启用原生高命中标签 x-ray, cross-section, internal cumshot, creampie, cum overflow，配合正面骑乘或仰躺俯拍（from above, cowboy shot），清晰呈现外部体位曲线与内部透视灌满状态！',
     baseTag: '1girl, 1boy, hetero, girl focus, sex, vaginal, cowgirl position, x-ray, creampie, internal cumshot, cum overflow, from above, indoors, dim bedroom, warm bedside light, night',
     baseNl: 'From a slightly elevated front perspective on the bed, she sits astride in flushed ecstasy with an anatomical x-ray overlay on her lower abdomen showing internal creampie and white fluid overflowing below.',
     chars: [
@@ -1412,8 +1412,8 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   },
   {
     id: 'D82_nsfw_ribbon_suspension_bondage',
-    title: 'NSFW 裸体红丝带捆绑 / 凌空吊缚（Naked Ribbon & Suspension Bondage）',
-    priority: 11,
+    title: 'NSFW 裸体红丝带礼盒缠绕 / 艺术绳艺悬吊（Naked Ribbon & Suspension）',
+    priority: 10,
     anyMatchers: [
       /(?:丝带捆|红丝带.{0,6}(?:绑|缠|捆)|礼物绑|裸体丝带|吊缚|悬吊|吊在天花板|凌空吊起|绳艺)/,
     ],
@@ -1421,9 +1421,9 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
       [/(?:红丝带|丝带|麻绳|粗绳)/, /(?:缠绕全身|捆绑|吊起|悬空|打结|礼物)/],
     ],
     size: 'portrait',
-    directorNote: '丝带缠身/凌空吊缚使用原生精准词 naked ribbon, red ribbon / rope, bondage, suspension, tied up, hanging from ceiling，配合虚化温馨室内背景（blurred background）突出贴肤束缚感与凌空折叠曲线！',
+    directorNote: '丝带缠身/艺术悬吊使用原生精准词 naked ribbon, red ribbon / rope, bondage, suspension, tied up, hanging from ceiling，配合虚化温馨室内背景（blurred background）突出贴肤丝带光泽与凌空曲线！',
     baseTag: '1girl, solo, nude, naked ribbon, red ribbon, bondage, suspension, tied up, hanging from ceiling, cowboy shot, indoors, warm room, blurred background, soft ambient light',
-    baseNl: 'Suspended cleanly in warm indoor lighting against a softly blurred room background, her nude body is wrapped and bound neatly in glossy red silk ribbons with her legs drawn up and flushed expression visible above.',
+    baseNl: 'Suspended gracefully in warm indoor lighting against a softly blurred room background, her nude body is wrapped neatly like a gift in glossy red silk ribbons with her legs drawn up and flushed expression visible above.',
     chars: [
       '女主: girl, <固定外貌>, nude, naked ribbon, red ribbon wrapped around torso and thighs, bondage, suspension, legs drawn up, heavy blush, parted lips, looking at viewer',
     ],
@@ -1431,7 +1431,7 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   {
     id: 'D83_solo_standing_split_pose',
     title: '单腿站立一字马高举腿展示（Standing Split — 锁死扶腿手防第三条腿）',
-    priority: 10,
+    priority: 9,
     anyMatchers: [
       /(?:站立一字马|站着一字马|单腿站立.{0,8}(?:抬腿|举腿|劈叉)|把腿抬到头顶|抬腿贴墙|高抬腿一字马)/,
     ],
@@ -1449,7 +1449,7 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   {
     id: 'D84_nsfw_coop_paizuri_pov',
     title: 'NSFW 双女协作乳交 POV（Cooperative Paizuri — 双女并肩挤压直视镜头）',
-    priority: 12,
+    priority: 10,
     anyMatchers: [
       /(?:共同乳交|双女乳交|一起乳交|左右夹着.{0,6}(?:乳交|肉棒)|两对.{0,4}(?:胸|大奶|巨乳).{0,6}(?:夹住|乳交|磨))/,
     ],
@@ -1469,7 +1469,7 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   {
     id: 'D85_nsfw_under_table_oral',
     title: 'NSFW 桌下隐蔽口侍高俯视近景（Under Table Deepthroat）',
-    priority: 12,
+    priority: 10,
     anyMatchers: [
       /(?:钻到|钻进|藏在|躲在|跪在).{0,6}(?:桌子下|桌底下|桌下|办公桌下|餐桌下|讲台下).{0,12}(?:口交|含住|吞吐|深喉|舔|侍奉)/,
     ],
@@ -1488,7 +1488,7 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   {
     id: 'D86_solo_yoga_stretch_flexible',
     title: '健身房/瑜伽垫高难柔韧拉伸（Pigeon Pose / 压腿一字马防断腰多腿）',
-    priority: 9,
+    priority: 8,
     anyMatchers: [
       /(?:瑜伽垫|做瑜伽|压腿|拉伸|韧带拉伸|鸽子式|热身拉伸|健身房.{0,8}(?:劈叉|拉伸|出汗))/,
     ],
@@ -1506,7 +1506,7 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   {
     id: 'D87_nsfw_standing_leg_lift_outdoor',
     title: 'NSFW 站立高抬单腿交合 & 户外球场双女无脸男 3P 构图',
-    priority: 11,
+    priority: 10,
     anyMatchers: [
       /(?:抬起她一条腿|托起.{0,4}单腿|单腿高举.{0,8}(?:站着|进入|交合)|站立.{0,6}抬腿.{0,6}(?:进入|插|操))/,
       /(?:网球场|操场|运动场|球网旁).{0,14}(?:两女|双女|裙底|抬腿|无下装|扶腰)/,

@@ -616,21 +616,28 @@ export function resolveNaiCoords(
   const tags = [...baseKeys, ...castKeys.flat()];
   const combined = [...tags, baseNl, ...characters.map(ch => ch.nl)].map(tokenKey).join(', ');
   const weapon = orientation === 'landscape' && RANGED_WEAPON_SCENE_RE.test(combined);
-  const complementary = castKeys.map(tags => parseHorizontalSlot(tags).slot).join(',') === '-1,1';
+  const slots = castKeys.map(keys => parseHorizontalSlot(keys));
+  const complementary = slots[0].slot === -1 && slots[1].slot === 1;
+  const reversed = slots[0].slot === 1 && slots[1].slot === -1;
+  const upperBody = baseKeys.includes('upper body');
   if (!isNai45(model)) {
+    if (upperBody && isNai5(model)) return centered('model');
     const legacy = [base, ...characters.map(c => c.tag)].join(', ');
     if (!isNai5(model) && hasHorizontalCoordConflict(characters)) return centered('position-conflict');
     return orientation === 'landscape' && !CLOSE_CONTACT_RE.test(legacy) && RANGED_WEAPON_SCENE_RE.test(legacy)
       ? spread('weapon', [0.28, 0.72], 'ranged-weapon') : centered('model');
   }
-  if (hasHorizontalCoordConflict(characters)) return centered('position-conflict');
+  if (hasHorizontalCoordConflict(characters) && !(upperBody && reversed)) return centered('position-conflict');
   if (castKeys.some(isPartialObserverBlock) || observerView(baseNl) || PAIR_TIGHT_GEOMETRY_RE.test(combined)
     || CLOSE_CONTACT_RE.test(combined) || PAIR_CONTACT_RE.test(combined)) return centered('contact-or-partial-view');
   if (hasDepthSeparation(tags, [baseNl, ...characters.map(ch => ch.nl)].join(', '))
     || REMOTE_COMPOSITION_RE.test(combined) || isRemoteObserverFraming(combined)) return centered('depth');
   if (PAIR_CLOSE_FRAMING_RE.test(combined)) return centered('close-framing');
   if (contradictsPairCount(baseKeys, castKeys)) return centered('cast-count-conflict');
-  if (weapon) return spread('weapon', [0.28, 0.72], 'ranged-weapon');
+  if (weapon && !reversed) return spread('weapon', [0.28, 0.72], 'ranged-weapon');
+  if (upperBody) return complementary || reversed
+    ? spread('pair', slots.map(({ slot }) => slot === -1 ? 0.30 : 0.70), 'independent-upper-body-pair')
+    : centered('insufficient-separation');
   const independent = INDEPENDENT_PAIR_RE.test(combined);
   if (orientation === 'landscape' && (complementary || independent
     || castKeys.every(keys => keys.some(key => /^(?:standing|walking|sitting|seated|talking|speaking)\b/.test(key)))

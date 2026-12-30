@@ -1221,3 +1221,17 @@ describe('2-person landscape weapon threat auto use_coords', () => {
     }
   });
 });
+
+describe('NAI upper-body pair coordinates', () => {
+  it.each(['portrait', 'landscape'] as const)('uses 0.30/0.70 for independent %s pairs with distinct slots', orientation => {
+    const base = '2girls, upper body';
+    const cast = coordinatePair('sitting, on left', 'sitting, at right');
+    expect(resolveNaiCoords(base, '', cast, orientation)).toMatchObject({ useCoords: true, xs: [0.30, 0.70] });
+    expect(resolveNaiCoords(base, '', [...cast].reverse(), orientation)).toMatchObject({ useCoords: true, xs: [0.70, 0.30] });
+    expect(resolveNaiCoords(base, '', coordinatePair('sitting', 'sitting'), orientation).useCoords).toBe(false);
+    expect(resolveNaiCoords(base, '', cast, orientation, 'nai-diffusion-5-full')).toMatchObject({ useCoords: false, xs: [0.5, 0.5] });
+    for (const cue of ['pov', 'close-up', 'portrait', 'hugging', 'holding hands', 'foreground, background']) {
+      expect(resolveNaiCoords(base + ', ' + cue, '', cast, orientation).xs).toEqual([0.5, 0.5]);
+    }
+  });
+});

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   clearOuterFilterMemory,
   detectContentFilter,
+  detectRecommendedOuterFilterTier,
   detectSafetyRefusal,
   getRememberedOuterFilterTier,
   isSuspectedSilentZeroRefusal,
@@ -75,9 +76,40 @@ describe('outerFilter 检测与自然脱敏', () => {
     expect(msgs[1].content).not.toMatch(/老师|校服|16岁|少女/);
   });
 
-  it('Tier 2 进一步中和亲属与非共识触发词', () => {
-    const out = sanitizeTextForOuterFilter('继父下药强奸了哭求的亲女儿', 2);
-    expect(out).not.toMatch(/继父|下药|强奸|哭求|亲女儿/);
+  it('Tier 2 进一步中和亲属与全谱系强迫/强奸/强暴触发词，同时保留物理手位与动作画面', () => {
+    const out = sanitizeTextForOuterFilter(
+      '继父下药强奸了哭求的亲女儿，她拼命挣扎喊着放开我，他掐住脖子强行撕烂衣服并拿视频威胁。',
+      2,
+    );
+    expect(out).not.toMatch(/继父|下药|强奸|哭求|亲女儿|拼命挣扎|放开我|掐住脖子|撕烂|拿视频威胁/);
+    expect(out).toContain('大掌扣住纤细脖颈');
+    expect(out).toContain('急切褪开');
+
+    const engOut = sanitizeTextForOuterFilter(
+      'school restroom, uniform skirt, strangled, shackles, struggling for breath, arms pinned, slap marks',
+      2,
+    );
+    expect(engOut).not.toMatch(/school restroom|uniform skirt|strangled|shackles|struggling for breath|arms pinned|slap marks/i);
+    expect(engOut).toContain('gripping slender neck');
+    expect(engOut).toContain('cuffs');
+  });
+
+  it('脱敏保护记忆首行 Worlds: 目录不变，避免诱发假建 W2 丢失全员外貌', () => {
+    const raw = [
+      'Worlds: W1 现代都市与校园(modern)',
+      '[P1.1] 她穿着校服走进校园教室。',
+    ].join('\n');
+    const out = sanitizeTextForOuterFilter(raw, 2);
+    expect(out.split('\n')[0]).toBe('Worlds: W1 现代都市与校园(modern)');
+    expect(out.split('\n')[1]).not.toMatch(/校服|校园|教室/);
+  });
+
+  it('事前预检对强迫/强奸情节直接推荐 Tier 2，对普通日常/纯爱保持 Tier 0', () => {
+    expect(detectRecommendedOuterFilterTier('两人在咖啡馆喝下午茶聊天，阳光透过玻璃窗洒在桌面上，气氛温馨轻松。')).toBe(0);
+    expect(detectRecommendedOuterFilterTier('他温柔地吻住她的唇，她脸红地环住他的脖子，两人紧紧相拥在一起。')).toBe(0);
+    expect(detectRecommendedOuterFilterTier('男人露出狞笑将她压在床上，企图强暴她，她不停挣扎呼救。')).toBe(2);
+    expect(detectRecommendedOuterFilterTier('她拼命反抗推拒着想要挣脱，泪水不断滑落，他却强行按住她的腰揉捏胸前柔软。')).toBe(2);
+    expect(detectRecommendedOuterFilterTier('教室里的女学生穿着校服，他摸着她的白嫩大腿和湿润内裤，两人在课桌后纠缠。')).toBe(1);
   });
 
   it('按 chat+channel 记忆外审生效档位，不同聊天互不串台', () => {

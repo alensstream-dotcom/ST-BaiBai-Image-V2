@@ -387,10 +387,10 @@ describe('W3 连楼和逐镜回归', () => {
     expect(plan.images.map(f => f.characters[0].tag)).toEqual([
       'girl, ' + hair + ', nude, bare shoulders, gold earrings, nipples',
       'girl, long black hair, nude, black stockings, red heels, gold earrings, hair spread on pillow, nipples',
-      'girl, ' + hair + ', blue dress, black stockings, gold earrings',
+      'girl, ' + hair + ', blue short-sleeved knee-length dress, black stockings, gold earrings',
     ]);
-    expect(storeBefore.wardrobes.get('C03@W1')?.dress).toBe('white dress');
-    expect(nextStore.wardrobes.get('C03@W1')).toMatchObject({ dress: 'blue dress', footwear: 'red heels', state: [] });
+    expect(storeBefore.wardrobes.get('C03@W1')?.dress).toBe('white short-sleeved knee-length dress');
+    expect(nextStore.wardrobes.get('C03@W1')).toMatchObject({ dress: 'blue short-sleeved knee-length dress', footwear: 'red heels', state: [] });
     expect(nextStore.bodies.get('C03@W1')?.hair).toBe(hair);
   });
 
@@ -907,4 +907,84 @@ describe('v3.5 选镜与零图状态', () => {
     expect(res.plan.images[0].tag).not.toMatch(/\bpov\b/);
     expect(res.wardrobeDiagnostics[0].removedEffects).toEqual(expect.arrayContaining(['speed lines', 'afterimages', 'motion blur', 'raw photo']));
   });
+});
+
+describe('Final male-only output policy', () => {
+  const plan = {
+    events: [{ id: 'e' }],
+    shots: [{ id: 's', eventId: 'e', visible: ['C09'], pos: 'P1.1', action: 'He reads a book.' }],
+  };
+  const stage2 = {
+    images: [{ shotId: 's', tag: '1boy, solo, upper body', characters: [{ name: 'C09', tag: 'boy, reading' }] }],
+  };
+  const single = {
+    ...plan, visual: [{ shotId: 's', scene: ['upper body'], actors: [{ ref: 'C09', motion: ['reading'], nl: 'He reads.' }] }],
+  };
+
+  it.each(['whole', 'focus', 'slot', 'explicit request'] as const)('applies the final gate in both pipelines for %s', async mode => {
+    const singleFixture = fixture(single);
+    const dualFixture = fixture(plan, stage2);
+    const options = mode === 'explicit request' ? { taskMode: 'whole' as const, userNote: 'solo male' } : { taskMode: mode };
+    const results = await Promise.all([
+      runV3SingleCallPipeline({ ...singleFixture.params, ...options }),
+      runV3FloorPipeline({ ...dualFixture.params, ...options }),
+    ]);
+    for (const result of results) {
+      expect(result.stats.planned).toBe(1);
+      expect(result.stats.missingShotIds).toEqual([]);
+      if (mode === 'whole') {
+        expect(result.plan.images).toEqual([]);
+        expect(result.stats.skippedMaleOnly).toEqual(['s']);
+      } else {
+        expect(result.plan.images[0].tag).toContain('1boy');
+        expect(result.stats.skippedMaleOnly).toBeUndefined();
+      }
+    }
+  });
+});
+
+it('both pipelines assign upper-body pair slots from Base.nl without widening the shot', async () => {
+  const plan = {
+    identityUpdates: [
+      { id: 'C01', canonical: 'Mira', gender: 'girl' },
+      { id: 'C02', canonical: 'Jo', gender: 'girl' },
+    ],
+    events: [{ id: 'e' }],
+    shots: [{ id: 's', eventId: 'e', visible: ['C01', 'C02'], pos: 'P1.1', shotSize: 'upper body' }],
+  };
+  const nl = 'Mira sits on the right, Jo sits on the left.';
+  const single = fixture({ ...plan, visual: [{ shotId: 's', scene: ['classroom'], nl, actors: [
+    { ref: 'C01', motion: ['sitting', 'talking'] }, { ref: 'C02', motion: ['sitting'] },
+  ] }] });
+  const dual = fixture(plan, { images: [{ shotId: 's', tag: '2girls, upper body, classroom', nl, characters: [
+    { name: 'Mira', tag: 'girl, sitting, talking' }, { name: 'Jo', tag: 'girl, sitting' },
+  ] }] });
+  for (const result of await Promise.all([runV3SingleCallPipeline(single.params), runV3FloorPipeline(dual.params)])) {
+    const [frame] = result.plan.images;
+    expect(frame.tag).toContain('upper body');
+    expect(frame.tag).not.toContain('cowboy shot');
+    expect(frame.characters.map(character => character.name)).toEqual(['Jo', 'Mira']);
+    expect(frame.characters[0].tag).toContain('on left');
+    expect(frame.characters[1].tag).toContain('on right');
+  }
+});
+
+it('retains overhead POV upper framing with only a translated thigh-contact cue', async () => {
+  const plan = {
+    identityUpdates: [{ id: 'C03', canonical: 'Mira', gender: 'girl' }],
+    events: [{ id: 'e', wardrobePatch: { C03: { top: 'red blouse', bottom: 'blue skirt', footwear: 'white sneakers' } } }],
+    shots: [{ id: 's', eventId: 'e', visible: ['C03'], pos: 'P1.1', camera: 'pov', shotSize: 'upper body, from above' }],
+  };
+  const { params } = fixture(plan, {
+    images: [{ shotId: 's', tag: '1girl, solo, pov, upper body', characters: [
+      { name: 'Mira', tag: "girl, kneeling, hands on another's thighs, bottomless, white sneakers" },
+    ] }],
+  });
+  const { plan: { images } } = await runV3FloorPipeline(params);
+  expect(images[0].tag).toContain('pov');
+  expect(images[0].tag).toContain('from above');
+  expect(images[0].tag).toContain('upper body');
+  expect(images[0].tag).not.toContain('cowboy shot');
+  expect(images[0].characters[0].tag).toContain('kneeling');
+  expect(images[0].characters[0].tag).not.toMatch(/bottomless|white sneakers/);
 });

@@ -788,18 +788,18 @@ describe('W2 单帧清洗', () => {
 
   it.each([
     ['long wavy dark brown hair tied in high ponytail', 'hair down', 'long wavy dark brown hair'],
-    ['shoulder-length dark brown hair pinned up with a simple wooden hairpin', 'loose hair', 'shoulder-length dark brown hair'],
+    ['shoulder-length dark brown hair pinned up with a simple wooden hairpin', 'loose hair', 'shoulder-length dark brown hair, medium hair'],
     ['black hair gathered into a bun', 'untied_hair', 'black hair'],
     ['black hair, high ponytail, wooden hairpin', 'flowing hair', 'black hair, high ponytail, wooden hairpin'],
     ['black hair, high ponytail, wooden hairpin', 'hair untied', 'black hair, wooden hairpin'],
     ['black hair, high ponytail', 'windblown hair', 'black hair, high ponytail'],
     ['black hair, hair bun', 'wooden hairpin', 'black hair, hair bun'],
     ['black hair, twintails, braid, hair bun', 'hair spread out', 'black hair'],
-    ['black hair, low ponytail', 'high ponytail', 'black hair'],
+    ['black hair, low ponytail', 'high ponytail', 'black hair, high ponytail'],
     ['long black hair in a low ponytail', 'hair down', 'long black hair'],
-    ['black hair styled in twintails', 'braided hair', 'black hair'],
-    ['black hair bound in a braid', 'double bun', 'black hair'],
-    ['black hair worn in a side ponytail', 'half updo', 'black hair'],
+    ['black hair styled in twintails', 'braided hair', 'black hair, braided hair'],
+    ['black hair bound in a braid', 'double bun', 'black hair, double bun'],
+    ['black hair worn in a side ponytail', 'half updo', 'black hair, half updo'],
     ['long black hair tied in a high ponytail', 'hair untied', 'long black hair'],
     ['long black hair tied in a high ponytail', 'untied hair', 'long black hair'],
     ['long black hair tied in a high ponytail', 'hair spread', 'long black hair'],
@@ -816,7 +816,8 @@ describe('W2 单帧清洗', () => {
       expect(tag).toContain(change);
       expect(person.body.hair).toBe(hair);
     }
-    expect(compose({ characters: [person] }).characters[0].tag).toContain('girl, ' + hair + ', gold eyes');
+    const lockedHair = hair.startsWith('shoulder-length') ? hair + ', medium hair' : hair;
+    expect(compose({ characters: [person] }).characters[0].tag).toContain('girl, ' + lockedHair + ', gold eyes');
   });
 
   it('W2-6 同款马尾、已遗失的发簪和别人的临时发型不会清掉固定发型', () => {
@@ -949,7 +950,7 @@ describe('W3-5 POV 观察者姿态', () => {
 describe('W5-2 局部脱衣', () => {
   it('状态与动作同义时只保留动作中的原词和权重', () => {
     const characters = [{ ...girl, wardrobe: { ...outfit, state: ['bottomless'] } }];
-    const actors = [actor('C01', '1.2::lower_body_nude::', 'bare lower body')];
+    const actors = [actor('C01', 'pants down', '1.2::lower_body_nude::', 'bare lower body')];
     const { tag } = compose({ characters, shotSize: 'full body' }, { actors }).characters[0];
     expect(tag).toContain('1.2::lower_body_nude::');
     expect(tag).not.toMatch(/bottomless|bare lower body|jeans|undershirt/);
@@ -958,10 +959,15 @@ describe('W5-2 局部脱衣', () => {
     for (const source of ['motion', 'state', 'both']) {
       const wardrobe = { ...outfit, state: source === 'motion' ? [] : [cue] };
       const characters = [{ ...girl, body: null, wardrobe }];
-      const actors = [actor('C01', 'blue jeans', 'silk undershirt', ...(source === 'state' ? [] : [cue, cue]))];
-      const project = (shotSize: string) => compose({ characters, shotSize }, { actors }).characters[0].tag;
-      expect(project('full body')).toBe('girl, grey coat, silk dress, white shirt, black socks, red boots, silver necklace, ' + cue);
-      expect(project('upper body')).toBe('girl, grey coat, silk dress, white shirt, silver necklace, ' + cue);
+      const clothingEcho = ['blue jeans', 'silk undershirt', ...(source === 'state' ? [] : [cue, cue])];
+      const project = (shotSize: string, motion: string[] = []) => compose({ characters, shotSize }, {
+        actors: [actor('C01', ...clothingEcho, ...motion)],
+      }).characters[0].tag;
+      expect(project('full body', ['pants down']).split(', ')).toEqual(expect.arrayContaining(['white shirt', cue, 'pants down']));
+      expect(project('full body', ['pants down'])).not.toMatch(/blue jeans|silk undershirt/);
+      expect(project('full body')).toContain('blue jeans');
+      expect(project('full body').split(', ')).not.toContain(cue);
+      expect(project('upper body')).toBe('girl, grey coat, silk dress, white shirt, silk undershirt, silver necklace');
       expect(wardrobe.bottom).toBe('blue jeans');
     }
   });
@@ -1021,7 +1027,7 @@ describe('衣橱投影', () => {
     for (const item of ['grey coat', 'silk dress', 'white shirt', 'silver necklace']) expect(tag).toContain(item);
     expect(tag.includes('silk undershirt')).toBe(innerwear);
     expect(tag.includes('blue jeans')).toBe(lower);
-    expect(tag.includes('black socks')).toBe(lower);
+    expect(tag.includes('black socks')).toBe(lower && shotSize !== 'cowboy shot');
     expect(tag.includes('red boots')).toBe(shoes);
   });
   it.each(['medium shot', 'cowboy shot'])('%s 在 foot focus 时保留鞋', shotSize => {
@@ -1031,7 +1037,8 @@ describe('衣橱投影', () => {
     const empty = mergeWardrobe(undefined, { mode: 'undress_all' }, 2);
     const project = (wardrobe: typeof girl.wardrobe) => compose({ characters: [{ ...girl, wardrobe }] }).characters[0].tag;
     expect(project(empty)).toContain('nude, bare shoulders');
-    for (const outfit of [null, { ...empty, bottom: 'blue skirt' }, { ...empty, top: 'casual top' },
+    expect(project({ ...empty, bottom: 'blue skirt' })).toContain('topless, bare shoulders');
+    for (const outfit of [null, { ...empty, top: 'casual top' },
       { ...empty, outer: 'grey coat' }, { ...empty, dress: 'silk dress' }, { ...empty, innerwear: 'silk bra' }]) {
       expect(project(outfit)).not.toMatch(/nude|bare shoulders|skirt|casual top/);
     }
@@ -1313,7 +1320,7 @@ describe('W3-1 裸身与非主衣槽', () => {
     ['wide medium shot', true, 'nude, ' + legwear + ', red boots, gold earrings'],
     ['cowboy shot', true, 'nude, ' + legwear + ', red boots, gold earrings'],
     ['full body', false, 'nude, ' + legwear + ', red boots, gold earrings'],
-    ['', false, 'nude, ' + legwear + ', red boots, gold earrings'],
+    ['', false, 'nude, ' + legwear + ', gold earrings'],
   ] as const)('%s 足部焦点 %s 按景别保留配件，动作不能带回画外衣槽', (shotSize, focus, expected) => {
     const { tag } = compose({ shotSize, characters: [{ ...girl, wardrobe, body: null }] }, {
       scene: focus ? ['foot focus'] : [], actors: [actor('C01', legwear, 'red boots')],
@@ -1342,9 +1349,10 @@ describe('W3-1 裸身与非主衣槽', () => {
 
   it('局部裸露和衣物颜色保留原义，缺档仍可显式声明裸身', () => {
     const actors = [actor('C01', 'lower body nude', 'nude colored tights')];
-    const { tag } = compose({}, { actors }).characters[0];
+    const wardrobe = mergeWardrobe(undefined, { top: 'white shirt', legwear: 'nude colored tights' }, 1);
+    const { tag } = compose({ shotSize: 'full body', characters: [{ ...girl, wardrobe }] }, { actors }).characters[0];
     expect(tag).toContain('white shirt');
-    expect(tag).toContain('lower body nude, nude colored tights');
+    expect(tag.split(', ')).toEqual(expect.arrayContaining(['lower body nude', 'nude colored tights']));
     expect(tag.split(', ')).not.toContain('nude');
     expect(compose({ characters: [{ ...girl, wardrobe: null }] }, { actors: [actor('C01', 'naked except earrings')] })
       .characters[0].tag).toContain('nude, bare shoulders');
@@ -1436,7 +1444,7 @@ describe('v3.5 结构发型与全通道清洗', () => {
         actors: [actor('C01', wet, 'wet hair', 'windblown hair', 'messy hair', 'long hair')],
       }, { onDiagnostic: diag => expect(diag.removedHairConflicts).toEqual([wet, 'messy hair', 'long hair']) });
       const tag = result.characters[0].tag;
-      expect(tag).toContain(hair);
+      expect(tag).toContain(hair.replace(/length hair,/, 'length hair, medium hair,'));
       expect(tag).toContain('damp strands against cheeks, wet hair, windblown hair, slightly tousled strands');
       expect(tag).not.toMatch(/shoulders|messy hair|long hair/);
     });
@@ -1666,5 +1674,86 @@ describe('v3.5.3 工程评审回归', () => {
     expect(result.characters[0].tag).toContain('upturned sharp eyes');
     expect(result.characters[0].tag).not.toContain(eyeShape);
     expect(result.characters[1].tag).toContain(eyeShape);
+  });
+});
+
+describe('Hair length and wardrobe visibility', () => {
+  it.each([
+    ['collarbone', 'medium'], ['shoulder', 'medium'], ['chin', 'short'], ['ear', 'short'],
+    ['waist', 'long'], ['hip', 'long'], ['floor', 'long'],
+  ])('projects a canonical anchor for %s-length hair', (length, native) => {
+    const descriptive = length + '-length hair';
+    const canonical = native + ' hair';
+    const fixed = 'espresso brown hair, ' + descriptive;
+    expect(deriveRenderHair(fixed + ', airy see-through bangs', []).tags)
+      .toEqual(['espresso brown hair', descriptive, canonical, 'airy see-through bangs']);
+    expect(deriveRenderHair(fixed + ', ' + canonical, []).tags.filter(tag => tag === canonical)).toHaveLength(1);
+  });
+
+  it.each(['twintails', 'ponytail', 'bun', 'braid'])('temporarily removes loose tips when adding %s', style => {
+    const hair = 'espresso brown hair, collarbone-length hair, flipped ends, airy see-through bangs';
+    const body = { ...girl.body!, hair };
+    const characters = [{
+      ...girl, body, wardrobe: { ...outfit, state: [style, 'curled ends'] },
+    }];
+    const frame = compose({ characters, shotSize: 'medium shot' }, { actors: [actor('C01', 'straight ends')] });
+    expect(frame.characters[0].tag).toContain('collarbone-length hair, medium hair');
+    expect(frame.characters[0].tag.split(', ')).toContain(style);
+    expect(frame.characters[0].tag).not.toMatch(/(?:flipped|curled|straight) ends|long hair/);
+    expect(body.hair).toBe(hair);
+    expect(compose({ characters: [{ ...girl, body }] }).characters[0].tag).toContain('flipped ends');
+  });
+
+  it.each(['upper body', 'close-up', 'portrait'])('clears off-frame lower undressing cues in %s', shotSize => {
+    const wardrobe = mergeWardrobe(undefined, { top: 'red shirt', state: ['bottomless', 'panties down', 'briefs lowered'] }, 1);
+    const frame = compose({ characters: [{ ...girl, wardrobe }], shotSize }, {
+      scene: ['bottomless', 'briefs lowered'],
+      actors: [actor('C01', 'nude below waist', 'naked below waist', 'no underwear', 'looking up')],
+    });
+    expect(frame.tag).toContain(shotSize);
+    expect(frame.tag).not.toMatch(/bottomless|briefs lowered/);
+    const { tag } = frame.characters[0];
+    expect(tag).toContain('red shirt');
+    expect(tag).toContain('looking up');
+    expect(tag).not.toMatch(/bottomless|below waist|no underwear|panties down|briefs lowered/);
+  });
+
+  it('keeps an intact skirt and projects the missing upper garment explicitly', () => {
+    const wardrobe = mergeWardrobe(undefined, { bottom: 'blue skirt', state: ['naked below waist'] }, 1);
+    const { tag } = compose({ characters: [{ ...girl, wardrobe }], shotSize: 'cowboy shot' }, {
+      actors: [actor('C01', 'bottomless', 'white sailor shirt')],
+    }).characters[0];
+    expect(tag).toContain('blue skirt, topless');
+    expect(tag).not.toMatch(/bottomless|below waist|sailor shirt/);
+  });
+
+  it.each(['upper body', 'close-up'])('protects bare coverage under a supporting-male budget in %s', shotSize => {
+    const wardrobe = mergeWardrobe(undefined, { mode: 'undress_all' }, 1);
+    const body = { ...boy.body!, hair: 'dark copper brown wavy shoulder-length hair, golden streaks, spiky bangs, voluminous hair' };
+    const { characters } = compose({ characters: [girl, { ...boy, body, wardrobe }], shotSize }, {
+      actors: [actor('C02', 'standing with arms crossed near the window', 'looking down', 'sighing')],
+    });
+    expect(characters.find(character => character.name === boy.canonical)?.tag).toContain('nude, bare shoulders');
+  });
+
+  it('crops wardrobe and motion footwear when framing was omitted and keeps the kneeling pose', () => {
+    const wardrobe = mergeWardrobe(undefined, {
+      top: 'red shirt', bottom: 'black shorts', legwear: 'white crew socks, dark thighhighs', footwear: 'white sneakers',
+    }, 1);
+    const { tag } = compose({ characters: [{ ...girl, wardrobe }], shotSize: '' }, {
+      scene: ['indoors'], actors: [actor('C01', 'kneeling', 'sitting on heels', 'black loafers', 'short socks')],
+    }).characters[0];
+    expect(tag).toMatch(/dark thighhighs.*kneeling.*sitting on heels/);
+    expect(tag).not.toMatch(/sneakers|loafers|socks/);
+  });
+
+  it('drops stale shorts under a towel while preserving explicit layering', () => {
+    const wardrobe = mergeWardrobe(undefined, { outer: 'bath towel', bottom: 'blue shorts' }, 1);
+    const run = (...motion: string[]) => compose({ characters: [{ ...boy, wardrobe }], shotSize: 'cowboy shot' }, {
+      scene: ['bathroom'], actors: [actor('C02', ...motion)],
+    }).characters[0].tag;
+    expect(run('black trousers')).toContain('bath towel');
+    expect(run('black trousers')).not.toMatch(/shorts|trousers/);
+    expect(run('wearing bath towel over blue shorts')).toContain('bath towel, blue shorts');
   });
 });

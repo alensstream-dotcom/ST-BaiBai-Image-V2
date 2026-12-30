@@ -396,3 +396,61 @@ describe('clothingCompiler 分层遮挡、穿戴态与全通道冲突清洗', ()
     expect(lightPartner.scene).not.toContain('coat');
   });
 });
+
+describe('Wardrobe crop and coverage', () => {
+  const wardrobe = mergeWardrobe(undefined, {
+    bottom: 'blue skirt', legwear: 'ankle socks, crew socks, short socks, socks, thighhighs, garter straps',
+    footwear: 'white sneakers, brown loafers',
+  }, 1);
+  const input = {
+    wardrobe,
+    garmentItemsBySlot: {
+      bottom: [wardrobe.bottom], legwear: wardrobe.legwear.split(', '), footwear: wardrobe.footwear.split(', '),
+    },
+    framing: 'cowboy shot', footFocus: false, backView: false, isUndressed: false, lowerBare: false,
+    visibilityCues: [], motionCues: [], castCount: 1,
+  };
+
+  it('crops only short socks and shoes in a cowboy shot, and retains them for an explicit foot view', () => {
+    const cropped = compileWardrobeForFrame(input);
+    expect(cropped.tags).toEqual(['blue skirt', 'topless', 'thighhighs', 'garter straps']);
+    expect(cropped.visibility).toContainEqual(expect.objectContaining({ slot: 'legwear', level: 'PARTIAL' }));
+    for (const override of [{ framing: 'full body' }, { footFocus: true }, { requiredSlots: ['footwear', 'legwear'] as const }]) {
+      expect(compileWardrobeForFrame({ ...input, ...override }).tags).toEqual(expect.arrayContaining([
+        'ankle socks', 'crew socks', 'short socks', 'socks', 'thighhighs', 'garter straps', 'white sneakers', 'brown loafers',
+      ]));
+    }
+  });
+
+  it('uses medium wardrobe clipping for a pair without framing', () => {
+    const { tags } = compileWardrobeForFrame({ ...input, framing: '', castCount: 2 });
+    expect(tags).toContain('ankle socks');
+    expect(tags).not.toContain('white sneakers');
+  });
+
+  it.each(['bra', 'camisole'])('keeps an upper %s from being classified as topless', innerwear => {
+    expect(compileWardrobeForFrame({ ...input, framing: 'close-up', wardrobe: { ...wardrobe, innerwear },
+      garmentItemsBySlot: { ...input.garmentItemsBySlot, innerwear: [innerwear] } }).tags).not.toContain('topless');
+  });
+
+  it('keeps shorts when the bath towel is held instead of worn', () => {
+    const wardrobe = mergeWardrobe(undefined, {
+      outer: 'bath towel', bottom: 'gym shorts', wear: { outerPlacement: 'held' },
+    }, 1);
+    const { tags } = compileWardrobeForFrame({
+      ...input, wardrobe, garmentItemsBySlot: { outer: [wardrobe.outer], bottom: [wardrobe.bottom] },
+    });
+    expect(tags).toEqual(expect.arrayContaining(['holding bath towel', 'gym shorts']));
+  });
+
+  it('treats a towel and stale skirt in the same bottom slot as mutually exclusive', () => {
+    const bottom = 'towel wrapped around waist, blue skirt';
+    const withTowel = { ...input, wardrobe: { ...wardrobe, bottom },
+      garmentItemsBySlot: { ...input.garmentItemsBySlot, bottom: bottom.split(', ') } };
+    const cropped = compileWardrobeForFrame(withTowel);
+    expect(cropped.tags).toContain('towel wrapped around waist');
+    expect(cropped.tags).not.toContain('blue skirt');
+    expect(compileWardrobeForFrame({ ...withTowel, motionCues: ['wearing a towel wrapped around waist over a blue skirt'] }).tags)
+      .toContain('blue skirt');
+  });
+});

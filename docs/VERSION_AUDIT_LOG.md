@@ -402,6 +402,28 @@
 
 ---
 
+### 【版本 v3.5.7】21 楼 115 图全量目审根因治理 + 强迫语境事前预检脱敏 + 范例库去毒降权 + 最终全男兜底
+
+- **实测环境快照**：`副 API = pg / pg-gemini-helium（单次分工）` ｜ `生图模型 = NAI V4.5 Full` ｜ `测试规模 = 21 楼 / 120 槽 / 115 张真图全量目审（v3.5.6 跑完，F11–F30 + F42）` + 强迫题材拦截复盘。
+- **协作分工**：米米本地完成全量 115 张真图目审、NSFW 隔离板块（`outerFilter.ts`、`runner.ts`、`directorExemplarLibrary.ts`）改造、逐行审 diff 与全量回放验收；纯工程 8 项主体（9 个模块 + 80 条新单测）派给 `gpt-6.2-sol`（`xhigh`，隔离 `worktree`）并由主导精修 `upper body` 裸身去冗余下身词后合入主仓。
+
+#### 1. 🔴 21 楼 115 张真图全量目审暴露的 8 大核心问题
+1. **`F12` 全楼 6 张图全员大换头（外貌 + 衣橱清零）**：`outerFilter.ts` 把记忆首行 `Worlds: W1 现代都市与校园(modern)` 洗成了 `现代都市与社区`；模型回填 `W1` 后 `storyStore.ts` 因 `name` 不同判定 `collision = true` 且 `returningWorld()` 只认 `explicit` 档案，强行新建 `W2`，导致 `F12` 整楼全员 `body === null`（铂金狼尾晓雯变黑长直、棕发红发夹盈盈变金发/黑短发路人）。
+2. **描述性发长无原生强词导致裸身/远景飘成长发 & 泛称裙型 5 连变装**：`collarbone-length hair` 缺 Danbooru 原生强词 `medium hair`，致 `F21_0/F21_5/F22_0/F23_2/F29_4` 飘成及腰长直发；`F28_1–F28_5` 仅存泛称 `blue dress` 连续 5 帧穿出 5 款不同蓝裙，且临时 `twintails` 未清 `flipped ends`。
+3. **衣橱/状态互斥打架、空景别室内穿鞋与 `cowboy shot` 漏短袜**：`F20_0/F22_2` 有下装无上衣未补 `topless` 诱发 NAI 脑补白水手服，同时 `F22_2` 穿裙却挂 `nude below waist`；`F20_2/F21_0/F22_1` 的 `upper body` 漏清 `bottomless / nude below waist`；`F24_1` 空景别漏 `white sneakers`；21 帧 `cowboy shot` 带短袜拉歪画幅；`F15_0` 浴巾与短裤打架、`briefs lowered / erect penis` 跨多楼粘滞。
+4. **`F11_0` 两女叠裂出第三人**：`2girls, upper body` 未分配 `on left/on right` 且 NAI 4.5 居中叠加，直接多克隆出第 3 名女孩（`F17_0/F22_5/F27_2` 同样缺左右）。
+5. **`F28_0` 高俯视 POV 误扩成 `cowboy shot` 致反折屁股**：`frameIntent.ts` 因 `hands on another's thighs` / 普通扶腰拥抱强行把 `upper body` 拉宽成 `cowboy shot`。
+6. **协议细节与单手/偷看漏洞**：`F24_4` 误杀原生 `mutual#69`；`F27_5` `nipple sucking` 未归一；`F25_2/F29_3` 单手仍漏复数 `pov hands`；`F28_5` 单女无察觉偷看漏剥 `pov`。
+7. **全男图兜底缺口**：`shotPolicy.ts` 仅在全员已登记 `boy` 时拦截，未登记 `other` 男角逃逸后经 `composer.ts` 代词推断仍会出全男图。
+8. **强迫题材连吃拦截与 `v3.5.6` 范例卡红线词叠加**：`TIER2_EXTRA_RULES` 仅含 7 条非共识规则且需先原文撞墙 2 次才升级；`v3.5.6` `D40` 混入 `school restroom / uniform skirt`、`D70/D72/D76/D80` 含窒息/暴力/非自愿英文词、`D60`–`D87` 优先级 11–13 压过常规卡且 `D81` 宽泛误触 4 楼。
+
+#### 2. 🛠️ `v3.5.7` 完整改动与量化回放验收
+- **防外审预检 + 范例库去毒降权**：`outerFilter.ts` 保护 `Worlds:` 首行、补齐强迫/非自愿全谱系视觉等价自然转写与英文兜底并新增 `detectRecommendedOuterFilterTier()`（`runner.ts` 首次请求直达免撞墙）；`directorExemplarLibrary.ts` 保留全部 87 套几何姿势，去除 `D40/D70/D72/D76/D80/D82` 审核红线词、`D60`–`D87` 优先级回调 `8–10`、收紧 `D81` 仅明确透视/断面触发。
+- **纯工程 8 项闭环**：`storyStore.ts` 同 `era` 伪拆世界归并 + 跨世界 `body` 回落 + `<color> dress` 按时代锁版型 + 日常换装清瞬态下身词；`hairProjection.ts` 补原生 `medium/short/long hair` 强锚点与扎发去 `flipped ends`；`clothingCompiler.ts` + `composer.ts` 上身去下身裸态、缺上衣补 `topless`、空景别默认裁鞋、`cowboy shot` 裁短袜、浴巾与下装互斥；`frameIntent.ts` + `nai.ts` 双人 `upper body` 补左右与 NAI 4.5 `0.30/0.70` 坐标、保护高俯视 POV 与普通扶腰；`protocol.ts` 放行 `mutual#69` / `nipple sucking` / 单手扩展 / 无察觉偷看剥 `pov`；`shotPolicy.ts` + `pipeline.ts` 落地 `isRenderedMaleOnlyFrame()` 成图前最终全男闸门。
+- **验收数据**：`npm run typecheck` 0 错；`npm test` **118/118 文件、3,483 通过 | 3 跳过**（净增 82 条新测试）；真实 21 楼 + 41 楼回放（`scratch/v357_replay_21floors.ts`）全部达标：`F12` 保持 `W1` 且全员外貌完好、`blue dress → blue short-sleeved knee-length dress`、4/4 `2girls upper body` 开启左右与 NAI 4.5 坐标、`F28_0` 保持 `upper body`、`F24_1` 裁掉 `white sneakers`、21 帧 `cowboy shot` 短袜裁除、`F28_5` 剥 `pov`、2/2 单手修正、`D81` 41 楼误触 `4 → 0`、高危审核词 `→ 0`、成图全男兜底与强迫预检直达 T2 全部通过。
+
+---
+
 ## 五、新版本实测追加模板（下次实测直接复制使用）
 
 ```markdown

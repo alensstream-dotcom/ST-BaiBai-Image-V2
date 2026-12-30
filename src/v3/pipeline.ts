@@ -13,7 +13,7 @@ import { normalizeOrientation, type Orientation } from '@/backends/size';
 import { FORBIDDEN_SUBTAG } from '@/st/imageTagRegex';
 import { cleanVisualNl, composeFrameFromSnapshot, finalizeTranslatedCast, projectTranslatedCast } from './composer';
 import { scrubVisualNl, scrubVisualTags } from '@/autoTag/visualEffects';
-import { allowMaleOnly, evaluateShotPolicy } from './shotPolicy';
+import { allowMaleOnly, evaluateShotPolicy, isRenderedMaleOnlyFrame } from './shotPolicy';
 import { buildSingleCallMessages, buildStage1Messages, buildStage2Messages } from './prompts';
 import { buildV3SegmentedStory, normalizeV3Anchor, resolveAnchor } from './segmenter';
 import {
@@ -485,11 +485,13 @@ export async function runV3SingleCallPipeline(params: V3FloorPipelineParams) {
     const visual = visualByShotId.get(shot.shotId);
     if (!visual) result.stats.missingShotIds.push(shot.shotId);
     else {
-      result.plan.images.push(composeFrameFromSnapshot(shot, visual, {
+      const frame = composeFrameFromSnapshot(shot, visual, {
         nlOn, lockedSize, resolveRef, segmented,
         renderHairAnchors: true, identityFor: id => result.nextStore.identities.get(id),
         onDiagnostic: diag => result.wardrobeDiagnostics.push(diag),
-      }));
+      });
+      if (isRenderedMaleOnlyFrame(frame, params)) (result.stats.skippedMaleOnly ??= []).push(shot.shotId);
+      else result.plan.images.push(frame);
     }
   }
   return result;
@@ -587,7 +589,8 @@ export async function runV3FloorPipeline(params: V3FloorPipelineParams) {
       ...fixed, nl: final.nl, characters: final.characters, size: lockedSize ?? fixed.size, position: paragraphId, sourceLine,
       negative: splitVisualTags(image.negative ?? '').join(', '),
     };
-    plan.images.push(insertion);
+    if (isRenderedMaleOnlyFrame(insertion, params)) (stats.skippedMaleOnly ??= []).push(shot.shotId);
+    else plan.images.push(insertion);
   }
   return result;
 }

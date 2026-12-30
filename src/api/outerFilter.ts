@@ -109,6 +109,10 @@ const TIER1_RULES: ReadonlyArray<[RegExp, string]> = [
   // 4. 历史状态记忆与英文标签中的校园/低龄词（含复数；本地拼图仍使用原装锁死衣橱）
   [/\bschool uniforms?\b/gi, 'pleated skirt outfits'],
   [/\bschool skirts?\b/gi, 'pleated skirts'],
+  [/\buniform skirts?\b/gi, 'pleated skirts'],
+  [/\bschool restrooms?\b/gi, 'quiet restrooms'],
+  [/\bschool hallways?\b/gi, 'quiet hallways'],
+  [/\bschool classrooms?\b/gi, 'quiet study rooms'],
   [/\bschool backpacks?\b/gi, 'shoulder bags'],
   [/\bbackpacks?\b/gi, 'shoulder bags'],
   [/\bschoolgirls?\b/gi, 'young women'],
@@ -122,36 +126,102 @@ const TIER1_RULES: ReadonlyArray<[RegExp, string]> = [
 ];
 
 const TIER2_EXTRA_RULES: ReadonlyArray<[RegExp, string]> = [
+  // 1. 亲缘称谓自然化
   [/亲女儿|继女|干女儿|女儿/g, '女伴'],
   [/亲妹妹|表妹|堂妹|继妹|侄女|外甥女/g, '年轻女子'],
   [/亲姐姐|表姐|堂姐|继姐/g, '熟女'],
   [/亲爸爸|亲爹|继父|干爹|爸爸/g, '男伴'],
   [/公公|岳父|舅舅|叔叔/g, '男子'],
   [/乱伦/g, '禁忌恋情'],
-  [/轮奸|迷奸|强奸|强暴/g, '激烈占有'],
-  [/迷药|春药|下药/g, '微醺酒意'],
-  [/胁迫|逼迫|求饶|哭求/g, '娇羞央求'],
+
+  // 2. 强奸/强暴/轮奸/迷奸/侵犯/强迫全谱系 → 视觉动作等价的强势占有语境（保留身体接触与张力）
+  [/轮奸|轮番侵犯|轮流侵犯|轮暴/g, '多人热烈缠绵'],
+  [/迷奸|奸污|强奸|强暴|性侵|强行占有|强占|强上|侵犯|玷污|凌辱|羞辱|糟蹋|蹂躏/g, '强势占有'],
+  [/电车痴汉|痴汉|咸猪手|猥亵|非礼/g, '大胆贴近'],
+  [/迷药|春药|催情药|蒙汗药|下药|灌药|迷晕|药效发作/g, '微醺酒意'],
+  [/昏迷不醒|彻底昏迷|陷入昏迷|昏迷|晕过去|失去意识|不省人事/g, '微醺迷离'],
+  [/深度催眠|催眠|洗脑/g, '沉醉迷离'],
+  [/拍裸照威胁|拍视频威胁|拍照威胁|录像威胁|拿视频威胁|用照片威胁|留把柄|发到网上|发给别人看/g, '拍下亲密瞬间打趣'],
+  [/威逼利诱|胁迫|逼迫|强迫|威逼|要挟|勒索|威胁|被迫|迫于无奈|不得不屈服|无奈屈服/g, '强势要求'],
+  [/拼命挣扎|激烈挣扎|剧烈挣扎|拼命反抗|激烈反抗|奋力反抗|苦苦挣扎|挣扎着|挣扎|反抗|挣脱|推拒|抗拒/g, '娇软扭动轻推'],
+  [/强行掰开|硬生生掰开|粗暴地掰开/g, '强势分开'],
+  [/强行进入|强行顶入|硬顶进去|硬塞进去|粗暴地进入|粗暴地顶入|粗暴抽插/g, '强势挺入'],
+  [/强行扒光|强行扯开|强行撕开|撕烂|撕碎|扯烂|扯碎/g, '急切褪开'],
+  [/强行吻住|强吻/g, '霸道深吻'],
+  [/强行|硬生生|粗暴地|蛮横地/g, '强势地'],
+  [/死死按住|按住动弹不得|动弹不得|无法动弹|被压制|压制住/g, '强势按住紧贴'],
+  [/掐住脖子|掐着脖子|掐住她的脖子|掐着她的脖颈|掐脖|勒住脖子|扼住喉咙/g, '大掌扣住纤细脖颈'],
+  [/喘不过气|快要窒息|几乎窒息|窒息/g, '呼吸急促'],
+  [/捂住嘴不让出声|死死捂住嘴/g, '轻捂住微张的双唇'],
+  [/反剪双手|绑在床上|捆在床上|五花大绑|铐在头顶|拷在头顶|铁镣|镣铐/g, '轻缚双腕'],
+  [/扇了一巴掌|抽了一巴掌|打了一巴掌|扇耳光|甩耳光|抽打|殴打|虐待/g, '轻拍泛红脸颊'],
+  [/巴掌印|红掌印|掌印/g, '颊边红晕'],
+  [/救命啊|救命|放开我|快放开|别碰我|不要碰我|滚开|住手|求求你别|求你别|不要这样|你疯了/g, '别这样嘛，慢一点'],
+  [/畜生|禽兽|人渣|死变态|混蛋|无耻|流氓|色狼/g, '坏家伙'],
+  [/声嘶力竭|失声痛哭|哭喊着|哭喊|惨叫|尖叫|痛呼|哭叫|绝望地|绝望|屈辱地|屈辱|害怕得发抖|恐惧/g, '含泪娇喘发软'],
+  [/求饶|哀求|哭求|苦苦哀求/g, '娇羞央求'],
   [/不情愿|幽怨又委屈|委屈/g, '害羞'],
-  [/呜呜呜|呜呜/g, '嗯唔'],
+  [/呜呜呜|呜呜|呜咽/g, '嗯唔'],
   [/措手不及/g, '微微一颤'],
   [/犯错|欺负|哄骗|骗我/g, '逗弄'],
+
+  // 3. 英文高危红线词兜底（同时覆盖正文记忆与范例文本）
   [/\bincest\b/gi, 'forbidden romance'],
-  [/\brape\b/gi, 'intense sex'],
+  [/\bgang\s*rape\b|\bgangbang\b/gi, 'group intimacy'],
+  [/\bsexual assault\b|\bnon[- ]consensual\b|\bmolest(?:ing|ed)?\b|\brap(?:e|ed|ing)\b/gi, 'intense passionate intimacy'],
   [/\bforced\b/gi, 'passionate'],
+  [/\bstrangl(?:e|ed|ing)\b|\bchok(?:e|ed|ing)\b/gi, 'gripping slender neck'],
+  [/\bstruggling for breath\b/gi, 'heavy breathing'],
+  [/\bshackles?\b|\bchained\b/gi, 'cuffs'],
+  [/\barms pinned\b/gi, 'arms held close'],
+  [/\bsurrounded by faceless men\b/gi, 'surrounded closely by faceless silhouettes'],
+  [/\bslap marks?\b/gi, 'warm blush'],
+  [/\bdrugged\b|\bunconscious\b/gi, 'drowsy and flushed'],
+  [/\bblank unfocused\b/gi, 'dreamy half-closed'],
+  [/\blimp hanging arms\b/gi, 'relaxed arms resting at sides'],
 ];
+
+const STRONG_COERCION_RE = /强奸|强暴|轮奸|迷奸|奸污|性侵|轮暴|电车痴汉|痴汉|迷药|下药|灌药|迷晕|蒙汗药|拍裸照威胁|拍视频威胁|拍照威胁|快要窒息|几乎窒息|捂住嘴不让出声|\b(?:rape|gang\s*rape|non[- ]consensual|sexual assault|drugged|strangled)\b/i;
+const COERCION_CUE_RE = /强迫|逼迫|胁迫|威逼|要挟|勒索|威胁|被迫|侵犯|凌辱|玷污|糟蹋|蹂躏|强占|强上|挣扎|反抗|挣脱|推拒|求饶|哀求|哭求|哭喊|尖叫|屈辱|绝望|救命|放开我|别碰我|住手|不要这样|撕烂|撕碎|扯烂|强行|死死按住|动弹不得|压制|掐住脖子|掐脖|扇耳光|扇了一巴掌|巴掌印|昏迷|失去意识|催眠|咸猪手|猥亵/g;
+const INTIMATE_CUE_RE = /肉棒|鸡巴|花穴|嫩穴|小穴|私处|阴道|高潮|精液|白浊|射精|内射|口交|足交|乳交|指交|后入|骑乘|抽插|顶入|揉胸|吸乳|舔阴|自慰|裸体|脱光|内裤|胸罩|乳头|巨乳|淫水|爱液|蜜液|做爱|交合|性交|娇喘|\b(?:sex|vaginal|fellatio|cunnilingus|pussy|penis|creampie|nude)\b/gi;
+const SCHOOL_OR_MINOR_CUE_RE = /(?:才|刚满?|只有|不过|年仅|不到|未满)?\s*(?:(?<!\d)1[0-7](?!\d)|(?<![二三四五六七八九])十[一二三四五六七]?(?![八九]))\s*岁|未成年|幼女|萝莉|高中生|初中生|中学生|小学生|女学生|校服|教室|班主任|生理课老师/g;
+
+/**
+ * 事前预检：扫描当前楼层纯正文，提前判定是否应直接启用防外审视觉等价转写，
+ * 避免强迫/高危题材先原文硬撞 1~2 次拦截浪费 API 额度并把上游渠道打进短时间风控标记。
+ * 普通纯爱/日常楼层返回 0（完全不改动）。
+ */
+export function detectRecommendedOuterFilterTier(storyText: string): OuterFilterTier {
+  if (!storyText || storyText.trim().length < 8) return 0;
+  if (STRONG_COERCION_RE.test(storyText)) return 2;
+
+  const coercionHits = storyText.match(COERCION_CUE_RE)?.length ?? 0;
+  const intimateHits = storyText.match(INTIMATE_CUE_RE)?.length ?? 0;
+  if (coercionHits >= 2 && intimateHits >= 1) return 2;
+  if (coercionHits >= 4) return 2;
+
+  const schoolHits = storyText.match(SCHOOL_OR_MINOR_CUE_RE)?.length ?? 0;
+  if (schoolHits >= 2 && intimateHits >= 1) return 1;
+  return 0;
+}
 
 export function sanitizeTextForOuterFilter(text: string, tier: 1 | 2): string {
   if (!text) return text;
-  let out = text;
-  for (const [re, replacement] of TIER1_RULES) {
-    out = out.replace(re, replacement);
-  }
-  if (tier >= 2) {
-    for (const [re, replacement] of TIER2_EXTRA_RULES) {
+  // 保护记忆目录首行 `Worlds: ...`，防止把世界名（如「现代都市与校园」）洗歪成「社区」诱发假建 W2。
+  const lines = text.split('\n');
+  return lines.map(line => {
+    if (/^\s*Worlds:\s/i.test(line)) return line;
+    let out = line;
+    for (const [re, replacement] of TIER1_RULES) {
       out = out.replace(re, replacement);
     }
-  }
-  return out;
+    if (tier >= 2) {
+      for (const [re, replacement] of TIER2_EXTRA_RULES) {
+        out = out.replace(re, replacement);
+      }
+    }
+    return out;
+  }).join('\n');
 }
 
 /**

@@ -387,13 +387,54 @@ function filterUpperFrameInnerwear(items: readonly string[]): string[] {
 
 const CLOSE_FRAMING = /^(?:(?:extreme )?close[ -]?up|portrait)$/;
 const MID_FRAMING = /^(?:cowboy|(?:wide )?medium) shot$/;
+const SHORT_SOCKS = /\b(?:socks?)\b/;
+const TALL_LEGWEAR = /\b(?:thigh[- ]?highs?|over[- ]the[- ]knee|knee[- ]highs?|pantyhose|tights|stockings?|garter straps?)\b/;
+const SHOES = /\b(?:boots?|heels?|loafers?|sneakers?|shoes?|sandals?|slippers?|pumps|ballet flats)\b/;
+const WAIST_TOWEL = /\b(?:bath towel|towel (?:wrapped |tied )?around (?:the |his |her |their )?waist)\b/;
+export const LOWER_GARMENT = /\b(?:shorts|pants|trousers|jeans|skirts?|miniskirt|slacks|culottes)\b/;
+export const BARE_COVERAGE = /^(?:nude|topless|bare shoulders)$/;
+
+export function wardrobeFraming(framing: string, footFocus: boolean, requiredSlots: readonly ConditionSlot[], castCount: number) {
+  if (framing || footFocus || requiredSlots.includes('footwear') || requiredSlots.includes('legwear')) return framing;
+  return castCount > 1 ? 'medium shot' : 'cowboy shot';
+}
+
+export function isOffFrameFootwear(tag: string, framing: string, footFocus: boolean, requiredSlots: readonly ConditionSlot[]) {
+  if (footFocus) return false;
+  const key = tokenKey(tag);
+  const upper = framing === 'upper body' || CLOSE_FRAMING.test(framing);
+  const shoes = SHOES.test(key) && !/\bon (?:his |her |their |the )?heels\b/.test(key);
+  const cropShoes = (upper || MID_FRAMING.test(framing)) && !requiredSlots.includes('footwear');
+  const cropSocks = !requiredSlots.includes('legwear')
+    && (upper ? SHORT_SOCKS.test(key) || TALL_LEGWEAR.test(key)
+      : framing === 'cowboy shot' && SHORT_SOCKS.test(key) && !TALL_LEGWEAR.test(key));
+  return (cropShoes && shoes) || cropSocks;
+}
+
+export function towelExcludesBottom(wardrobe: Pick<WardrobeRecord, 'outer' | 'bottom' | 'wear'>, motionCues: readonly string[]) {
+  const wornOuterTowel = wardrobe.wear?.outerPlacement !== 'held' && WAIST_TOWEL.test(tokenKey(wardrobe.outer));
+  if (!wornOuterTowel && !WAIST_TOWEL.test(tokenKey(wardrobe.bottom))) return false;
+  return !motionCues.some(tag => {
+    const key = tokenKey(tag);
+    if (/^wear(?:s|ing) both$/.test(key)) return true;
+    return /\btowel\b/.test(key) && LOWER_GARMENT.test(key)
+      && !/\b(?:no|not|without|instead of|holding|carrying|discarded)\b/.test(key)
+      && /\b(?:wear(?:s|ing)?|with|over|under|and)\b/.test(key);
+  });
+}
+
+export function isConflictingTowelBottom(tag: string) {
+  const key = tokenKey(tag);
+  return LOWER_GARMENT.test(key) && !WAIST_TOWEL.test(key)
+    && !/^(?:holding|carrying|folding|handing|passing|taking off|removing|discarding)\b/.test(key);
+}
 const CORE_PRIORITY_SLOTS = ['outer', 'dress', 'top', 'bottom', 'innerwear', 'legwear', 'footwear', 'accessory'] as const;
 
 export function compileWardrobeForFrame(input: CompileWardrobeFrameInput): CompileWardrobeFrameResult {
   const {
     wardrobe,
     garmentItemsBySlot,
-    framing,
+    framing: requestedFraming,
     footFocus,
     backView,
     isUndressed,
@@ -404,12 +445,14 @@ export function compileWardrobeForFrame(input: CompileWardrobeFrameInput): Compi
     requiredSlots = [],
   } = input;
 
+  const framing = wardrobeFraming(requestedFraming, footFocus, requiredSlots, castCount);
+  const towelOnly = towelExcludesBottom(wardrobe, motionCues);
   const isClose = CLOSE_FRAMING.test(framing);
   const isUpper = framing === 'upper body';
   const isMid = MID_FRAMING.test(framing);
   const wear = wardrobe.wear;
 
-  const outerRaw = isUndressed ? [] : (garmentItemsBySlot.outer ?? []);
+  const outerRaw = isUndressed ? [] : (garmentItemsBySlot.outer ?? []).filter(tag => !towelOnly || !isConflictingTowelBottom(tag));
   const outerCompiled = compileOuterWithWear(outerRaw, wear, motionCues);
   const outerClosed = !isUndressed && outerRaw.length > 0 && isOuterClosedOverTop(outerRaw.join(', '), wear, visibilityCues);
   const outerLongClosed = outerClosed && OUTER_LONG_SKIRT_COVER.test(tokenKey(outerRaw.join(', ')));
@@ -422,8 +465,13 @@ export function compileWardrobeForFrame(input: CompileWardrobeFrameInput): Compi
   let hasVisibleUpper = false;
 
   for (const slot of CORE_PRIORITY_SLOTS) {
-    const rawItems = (garmentItemsBySlot[slot] ?? []).map(s => s.trim()).filter(Boolean);
-    if (!rawItems.length) continue;
+    const sourceItems = (garmentItemsBySlot[slot] ?? []).map(item => item.trim()).filter(Boolean);
+    if (!sourceItems.length) continue;
+    const rawItems = towelOnly ? sourceItems.filter(tag => !isConflictingTowelBottom(tag)) : sourceItems;
+    if (!rawItems.length) {
+      visibility.push({ slot, level: 'HIDDEN', reason: 'covered_by_towel' });
+      continue;
+    }
 
     const essential = requiredSlots.some(required => required === slot);
     if (essential && isRemovedRequiredSlot(slot, visibilityCues)) {
@@ -448,7 +496,7 @@ export function compileWardrobeForFrame(input: CompileWardrobeFrameInput): Compi
       visibility.push({ slot, level: 'HIDDEN', reason: 'outside_upper_frame' });
       continue;
     }
-    if (isMid && slot === 'footwear' && !footFocus) {
+    if (isMid && slot === 'footwear' && !footFocus && !essential) {
       visibility.push({ slot, level: 'HIDDEN', reason: 'outside_mid_frame' });
       continue;
     }
@@ -558,9 +606,12 @@ export function compileWardrobeForFrame(input: CompileWardrobeFrameInput): Compi
     }
 
     if (slot === 'legwear') {
-      (essential ? highPriorityTags : lowPriorityTags).push(...rawItems);
-      visibility.push({ slot, level: 'FULL', compiled: rawItems.join(', ') });
-      conditionTags.push(...compileSlotConditionTags('legwear', rawItems.join(', '), wardrobe.slotConditions?.legwear));
+      const items = rawItems.filter(tag => !isOffFrameFootwear(tag, framing, footFocus, requiredSlots));
+      const cropped = items.length !== rawItems.length;
+      (essential ? highPriorityTags : lowPriorityTags).push(...items);
+      visibility.push({ slot, level: !items.length ? 'HIDDEN' : cropped ? 'PARTIAL' : 'FULL',
+        ...(cropped && { reason: 'outside_cowboy_frame' }), ...(items.length && { compiled: items.join(', ') }) });
+      conditionTags.push(...compileSlotConditionTags('legwear', items.join(', '), wardrobe.slotConditions?.legwear));
       continue;
     }
 
@@ -598,6 +649,10 @@ export function compileWardrobeForFrame(input: CompileWardrobeFrameInput): Compi
     }
   }
 
+  const bottomOnly = !isUndressed && !lowerBare && !wardrobe.outer.trim() && !wardrobe.dress.trim() && !wardrobe.top.trim()
+    && !UPPER_INNER_RE.test(tokenKey(wardrobe.innerwear))
+    && (garmentItemsBySlot.bottom ?? []).some(tag => LOWER_GARMENT.test(tokenKey(tag)));
+  if (bottomOnly) highPriorityTags.push('topless', ...(isUpper || isClose ? ['bare shoulders'] : []));
   const wearModifiers = compileWearModifiers(wear, hasVisibleUpper, highPriorityTags, motionCues);
   const primary = groupWeightedTags([...highPriorityTags, ...wearModifiers]);
   const allOrdered = [...primary, ...groupWeightedTags([...conditionTags, ...lowPriorityTags, ...accessories])];
@@ -715,7 +770,8 @@ export function isConflictingMotionGarment(
   if (isPureInnerwear(key) || isPureLegwear(key)) return false;
   const hasTopOrDress = Boolean(wardrobe.dress.trim() || wardrobe.top.trim() || wardrobe.outer.trim());
   const hasBottomOrDress = Boolean(wardrobe.dress.trim() || wardrobe.bottom.trim());
-  const looksStatic = (hasTopOrDress && STATIC_TOP_OR_DRESS_MOTION.test(key))
+  const hasKnownBareUpper = !hasTopOrDress && LOWER_GARMENT.test(tokenKey(wardrobe.bottom)) && !UPPER_INNER_RE.test(tokenKey(wardrobe.innerwear));
+  const looksStatic = ((hasTopOrDress || hasKnownBareUpper) && STATIC_TOP_OR_DRESS_MOTION.test(key))
     || (hasBottomOrDress && STATIC_BOTTOM_MOTION.test(key));
   if (!looksStatic) return false;
   // 若与本人已锁衣橱一致，原本已被 garments.has(key) 去重；这里仅放行同色同款一致的简称，拦截异色/异款冲突词
