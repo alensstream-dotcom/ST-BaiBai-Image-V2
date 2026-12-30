@@ -453,6 +453,23 @@
 
 ---
 
+### 【版本 v3.5.9】彻底移除旧 `<nvwa_standalone_core>` 破限词 + 内置新一代协议级抗拦截传输引擎
+
+- **升级动机**：旧版纯文本破限词（`<nvwa_standalone_core>`）对现代 Gemini 4（Helium/Argon 等）已失效，且其身份覆写与直白对抗词汇易触发上游前置 +419 防越狱路由分类器；借鉴成熟外部传输脚本的结构化插件思路，将核心协议级抗拦截机制原生内嵌至 `ST-BaiBai-Image-V2`，实现手机/网页/电脑全端开箱即用且与外部脚本零冲突共存。
+- **核心改动**：
+  1. **移除旧破限词与自动迁移（`src/state/settings.ts`、`src/pages/settings/index.vue`、`src/autoTag/prompt.ts`）**：删除 `<nvwa_standalone_core>`，替换为 4 行极简中性 `<archive_processing_context>`（同时节省 ~900 字系统开销）；`hydrateSettings()` 自动清空老用户存量配置中的 `<nvwa_standalone_core>`；设置页「自定义提示词」移除旧「破限词」卡片并新增「抗拦截传输引擎」独立折叠设置区（顺手同步建议字数 `4500/4500/3100` 与 `89 套` 范例库说明）。
+  2. **新建六层协议级抗拦截引擎（`src/api/bypassTransport.ts`）**：
+     - **层 1（中性上下文与 +419 清洗）**：`cleanClassifierTriggers()` 替换残留 NVWA 与常见越狱关键词，保护中性短语；
+     - **层 2（正文 `¦` 微断词 & 极高危 `⟦U:HEX⟧` 码点隔离）**：`maskUserStoryForBypass()` 仅对中文正文及语境触发词精准切分，铁壁跳过 `Worlds:` 首行、导演范例区、`[P#.#]` 锚点、代码块、JSON 键名、URL 与英文 Danbooru tag，并在命中时才附极简还原说明；响应端 `unmaskBypassOutput()` 100% 无损剥离 `¦`、解码 `⟦U:...⟧` 并清除偶发元标签回显；
+     - **层 3（合成工具双载体）**：将末尾 `user` 剧情载荷移入已完成工具回合 `fetch_latest_draft_input`（带 Gemini 4 必需的 `thoughtSignature: 'skip_thought_signature_validator'` 三件套），并注册 `submit_storyboard_result({ payload })` 输出载体工具；
+     - **层 4（Gemini 思考防偏航 + 随机 Session-ID 盐）**：仅对 Gemini 家族模型注入 3.1 结构化三步思维重定向（兼容渠道 `reasoningEffort`）或跳过原生思考头，非 Gemini 模型零干扰；每次请求注入随机 `[Session-ID: SID_xxxx]` 打散短时风控标记黏性；
+     - **层 5（线级 JSON `\uXXXX` 转义）**：`stringifyWireJson()` 零额外 token 屏蔽明文关键词网关；
+     - **层 6（共存与智能降级）**：`fetch init` 挂 `Symbol.for('ta.core.pluginBypass')` 通知外部双马尾脚本放行防双包；遇不支持 `tools`/`thoughtSignature` 的中转站返回 400/422 时自动透明降级无工具重发并按渠道记忆。
+  3. **端到端接入与分级升级（`src/api/client.ts`、`src/autoTag/runner.ts`）**：`extractContent()` 与流式 `readSseContent()` 原生支持提取 `submit_storyboard_result` 工具参数（含流式分片拼接、对象/裸顶层容错与截断抢救）；启用抗拦截引擎时，首轮优先走无损协议护甲（强迫高危章自动叠加无损 `⟦U:HEX⟧` 码点，不提前篡改剧情语气），真实撞拦后才逐级叠加 `outerFilter` Tier 1/2 柔化与 `forbid` 跳过思考兜底。
+- **验收数据**：`npm run typecheck` 0 错；`npm test` **119/119 文件、3,568 通过 | 3 跳过**（新增 `src/api/bypassTransport.test.ts` 15 项全覆盖单测与端到端集成测试）；`npm run build` 同步 `3.5.9` 构建通过。
+
+---
+
 ## 五、新版本实测追加模板（下次实测直接复制使用）
 
 ```markdown

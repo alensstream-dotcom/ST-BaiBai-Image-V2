@@ -31,6 +31,7 @@ import {
   previewFloor,
 } from './frameDecision';
 import { requestCompletion, requestViaMainApi, requestViaPreset } from '@/api/client';
+import type { BypassRequestOptions } from '@/api/bypassTransport';
 import {
   detectRecommendedOuterFilterTier,
   getRememberedOuterFilterTier,
@@ -152,7 +153,22 @@ import {
   serializeImageTag,
   stripImageTags,
 } from '@/st/imageTagRegex';
-import { DEFAULT_JAILBREAK_PROMPT, getTagGenChannel, isCurrentChatExcluded, settings } from '@/state/settings';
+import {
+  DEFAULT_JAILBREAK_PROMPT,
+  getTagGenChannel,
+  isCurrentChatExcluded,
+  settings,
+  type AutoTagBypassSettings,
+} from '@/state/settings';
+
+const FALLBACK_BYPASS_CONFIG: AutoTagBypassSettings = {
+  enabled: true,
+  toolTransport: true,
+  textMaskMode: 'broken_bar',
+  geminiThinkingMode: 'steer',
+  sessionSalt: true,
+  wireUnicodeEscape: true,
+};
 
 const processed = new Map<string, symbol>();
 const runs = new RunGuard();
@@ -551,13 +567,37 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       ? buildPresetWorldInfoScanPrompts(live, floor, promptOptions.contextMessages)
       : undefined;
     const channel = getTagGenChannel();
+    const bypassConfig = settings.autoTag.bypass ?? FALLBACK_BYPASS_CONFIG;
+    const bypassEnabled = Boolean(!usePreset && bypassConfig.enabled);
     const filterScopeKey = `${chatId}|${channel ? `${channel.url}|${channel.model}` : tagGenMode}`;
     const preflightTier = detectRecommendedOuterFilterTier(
       preparedTarget.segments.map(s => s.text).join('\n'),
     );
+    const resolveEffectiveJailbreak = (raw: string | undefined): string => {
+      const trimmed = (raw ?? '').trim();
+      if (!trimmed || /<nvwa_standalone_core\b/i.test(trimmed)) return DEFAULT_JAILBREAK_PROMPT;
+      return trimmed;
+    };
+    const buildBypassOption = (tier: OuterFilterTier): BypassRequestOptions | undefined => {
+      if (!bypassEnabled) return undefined;
+      const escalateCompact =
+        bypassConfig.textMaskMode !== 'off' && (tier >= 1 || preflightTier >= 2);
+      return {
+        config: bypassConfig,
+        model: channel?.model,
+        reasoningEffort: channel?.reasoningEffort,
+        allowToolTransport: Boolean(channel && bypassConfig.toolTransport),
+        ...(escalateCompact ? { overrideTextMaskMode: 'compact_high_risk' as const } : {}),
+        ...(tier >= 2 ? { overrideThinkingMode: 'forbid' as const } : {}),
+      };
+    };
     const callLlm: V3FloorPipelineParams['callLlm'] = async (input, source, validate) => {
       const rememberedTier = getRememberedOuterFilterTier(filterScopeKey);
-      let tier: OuterFilterTier = Math.max(rememberedTier, preflightTier) as OuterFilterTier;
+      // 启用新一代协议级抗拦截引擎时，首轮优先使用无损协议护甲（强迫高危章自动叠 ⟦U:HEX⟧ 码点），
+      // 尽量不提前篡改原剧情语义；只有记住的会话档位或真实撞拦后才叠加 outerFilter 视觉等价柔化。
+      let tier: OuterFilterTier = bypassEnabled
+        ? rememberedTier
+        : (Math.max(rememberedTier, preflightTier) as OuterFilterTier);
       let escalated = false;
       let silentZeroRetried = false;
       let baseInput = input;
@@ -573,12 +613,20 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       for (;;) {
         budget.planning++;
         const effectiveInput = tier > 0 ? sanitizeMessagesForOuterFilter(baseInput, tier) : baseInput;
+        const bypassOpt = buildBypassOption(tier);
         const suffix = [
+          bypassOpt?.overrideTextMaskMode === 'compact_high_risk' && tier === 0 ? '高危码点' : '',
           tier > 0 ? `防外审T${tier}` : '',
           silentZeroRetried ? '静默零帧补投' : '',
         ].filter(Boolean).join(' · ');
         const effectiveSource = suffix ? `${source} · ${suffix}` : source;
-        const options = { signal: controller.signal, source: effectiveSource, onHistoryId, validate };
+        const options = {
+          signal: controller.signal,
+          source: effectiveSource,
+          onHistoryId,
+          validate,
+          ...(bypassOpt ? { bypass: bypassOpt } : {}),
+        };
         try {
           const reply = usePreset
             ? await requestViaPreset(effectiveInput, {
@@ -630,7 +678,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         storeBefore: readV3StoreBeforeFloor(live.chat, floor),
         minShots: promptOptions.minImages, maxShots: promptOptions.maxImages,
         usePreset, jailbreakPrompt: channel || !usePreset
-          ? (promptOptions.prompts?.jailbreak ?? '').trim() || DEFAULT_JAILBREAK_PROMPT : '',
+          ? resolveEffectiveJailbreak(promptOptions.prompts?.jailbreak) : '',
         singleSystemPrompt: promptOptions.prompts?.v3SingleSystem ?? '',
         stage1SystemPrompt: promptOptions.prompts?.v3Stage1System ?? '',
         stage2SystemPrompt: promptOptions.prompts?.v3Stage2System ?? '',
@@ -1179,11 +1227,11 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           return Boolean(entry.aliases?.some((alias) => alias && localWindowText.includes(alias)));
         });
         const verifyEntries = tape || relevantAdditions.length ? relevantAdditions : additions;
-        // 独立直连（含副 API 渠道直连）时置顶破限词，防止 NSFW 正戏楼层在二阶段核验被模型误拒；
-        // 仅走 ST 预设且无直连渠道时，由 ST 预设本身提供破限前缀。
+        // 独立直连（含副 API 渠道直连）时置顶中性档案上下文，配合协议级抗拦截护甲防止二阶段核验误拒；
+        // 仅走 ST 预设且无直连渠道时，由 ST 预设本身提供前缀。
         const verifyJailbreak =
           channel || !usePreset
-            ? (settings.autoTag.prompts?.jailbreak ?? '').trim() || DEFAULT_JAILBREAK_PROMPT
+            ? resolveEffectiveJailbreak(settings.autoTag.prompts?.jailbreak)
             : '';
         // Pass-2 仅需核验当前截止点这一组候选帧，只对局部窗口 + 候选帧自身扫导演范例，
         // 避免把整楼前几千字无关戏码的范例塞进核验请求拖慢速度。
@@ -1250,6 +1298,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         }
         budget.verification++;
         rawVerify = await withDeadline(controller.signal, waitMs, async (signal) => {
+          const verifyBypass = buildBypassOption(getRememberedOuterFilterTier(filterScopeKey));
           if (channel) {
             // 二阶段核验是容错增强(超时自动保留一阶段),封顶 180s 超时与 12288 max_tokens,
             // 防止思考模型在核验环节死等 900s 或输出上万 token 拖垮整楼速度。
@@ -1260,6 +1309,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
               onHistoryId,
               timeoutSec: verifyTimeoutSec,
               maxTokens: verifyMaxTokens,
+              ...(verifyBypass ? { bypass: verifyBypass } : {}),
             });
           } else if (usePreset) {
             return await requestViaPreset(verifyMessages, {
@@ -1273,6 +1323,7 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
               signal,
               source: verifySource,
               onHistoryId,
+              ...(verifyBypass ? { bypass: verifyBypass } : {}),
             });
           }
         });

@@ -8,14 +8,17 @@ import ModalMask from '@/components/ModalMask.vue';
 import { fetchModels, listStPresetNames, testChannel } from '@/api/client';
 import {
   BACKENDS,
-  DEFAULT_JAILBREAK_PROMPT,
+  defaultAutoTagBypass,
   IMAGE_DISPLAY_SIZES,
   newChannel,
   sanitizeTagName,
   settings,
   type ApiChannel,
+  type AutoTagBypassSettings,
   type AutoTagPrompts,
   type BackendId,
+  type BypassEncodingMode,
+  type BypassThinkingMode,
   type ImageDisplaySize,
   type TagGenMode,
 } from '@/state/settings';
@@ -91,6 +94,46 @@ const V3_CALL_OPTIONS = [
 const v3CallModeSel = computed<string>({
   get: () => settings.autoTag.v3CallMode ?? 'single',
   set: v => (settings.autoTag.v3CallMode = v === 'deep' ? 'deep' : 'single'),
+});
+
+/* —— 协议级抗拦截传输引擎（替代过时的纯文本破限词） —— */
+function ensureBypass(): AutoTagBypassSettings {
+  if (!settings.autoTag.bypass) settings.autoTag.bypass = defaultAutoTagBypass();
+  return settings.autoTag.bypass;
+}
+const bypassEnabledSel = computed<boolean>({
+  get: () => (settings.autoTag.bypass ?? defaultAutoTagBypass()).enabled,
+  set: v => (ensureBypass().enabled = v),
+});
+const bypassToolSel = computed<boolean>({
+  get: () => (settings.autoTag.bypass ?? defaultAutoTagBypass()).toolTransport,
+  set: v => (ensureBypass().toolTransport = v),
+});
+const bypassSessionSaltSel = computed<boolean>({
+  get: () => (settings.autoTag.bypass ?? defaultAutoTagBypass()).sessionSalt,
+  set: v => (ensureBypass().sessionSalt = v),
+});
+const bypassWireEscapeSel = computed<boolean>({
+  get: () => (settings.autoTag.bypass ?? defaultAutoTagBypass()).wireUnicodeEscape,
+  set: v => (ensureBypass().wireUnicodeEscape = v),
+});
+const BYPASS_ENCODING_OPTIONS: { value: BypassEncodingMode; label: string }[] = [
+  { value: 'broken_bar', label: '¦ 微断词（推荐 · 高危强迫自动叠码点）' },
+  { value: 'compact_high_risk', label: '全高危 ⟦U:HEX⟧ 码点 + ¦ 微断词（强力）' },
+  { value: 'off', label: '关闭正文词拆分' },
+];
+const bypassEncodingSel = computed<string>({
+  get: () => (settings.autoTag.bypass ?? defaultAutoTagBypass()).textMaskMode,
+  set: v => (ensureBypass().textMaskMode = v as BypassEncodingMode),
+});
+const BYPASS_THINKING_OPTIONS: { value: BypassThinkingMode; label: string }[] = [
+  { value: 'steer', label: '3.1 思维重定向（推荐 · 防思考偏航拒答）' },
+  { value: 'forbid', label: '跳过原生思考（强抗拒答）' },
+  { value: 'auto', label: '跟随模型默认（不注入思考头）' },
+];
+const bypassThinkingSel = computed<string>({
+  get: () => (settings.autoTag.bypass ?? defaultAutoTagBypass()).geminiThinkingMode,
+  set: v => (ensureBypass().geminiThinkingMode = v as BypassThinkingMode),
 });
 
 // 副 API「生成 tag 使用」:空串 = 跟随主 API,其余为渠道 id。
@@ -198,18 +241,11 @@ interface TagPromptMeta {
 
 const TAG_PROMPT_METAS: TagPromptMeta[] = [
   {
-    key: 'jailbreak',
-    label: '破限词',
-    hint: '仅在独立组装模式下作为置顶 system 附加，降低拒答率；使用 ST 当前预设时由预设自身破限生效。注意不要删掉 <nvwa_safety_guardrails> 骨架。留空回落内置默认。',
-    builtin: DEFAULT_JAILBREAK_PROMPT,
-    macros: [],
-  },
-  {
     key: 'v3SingleSystem',
     label: 'V3 单次分工 · 场记与视觉规范',
     hint: '「单次分工（1 次/楼）」模式实际发给模型的完整场记规则、分镜思维与 NAI 4.5 动态视觉写词规范。修改后下一楼立即生效；请保留输出 JSON 字段结构。留空回落内置默认。',
     builtin: V3_SINGLE_SYSTEM,
-    recommendedMaxChars: 4000,
+    recommendedMaxChars: 4500,
     macros: [],
   },
   {
@@ -217,7 +253,7 @@ const TAG_PROMPT_METAS: TagPromptMeta[] = [
     label: 'V3 双棒第一棒 · 场记与选镜规范',
     hint: '仅在「双棒深度」模式第一棒生效：纯中文提取世界/人物/衣着事件并精选 0.1 秒分镜。留空回落内置默认。',
     builtin: V3_STAGE1_SYSTEM,
-    recommendedMaxChars: 4200,
+    recommendedMaxChars: 4500,
     macros: [],
   },
   {
@@ -225,13 +261,13 @@ const TAG_PROMPT_METAS: TagPromptMeta[] = [
     label: 'V3 双棒第二棒 · NAI 4.5 视觉翻译规范',
     hint: '仅在「双棒深度」模式第二棒生效：把锁死状态的逐镜快照精准译成 NAI 4.5 多角色语法。留空回落内置默认。',
     builtin: V3_STAGE2_SYSTEM,
-    recommendedMaxChars: 2800,
+    recommendedMaxChars: 3100,
     macros: [],
   },
   {
     key: 'v3DirectorExemplars',
     label: 'V3 动作与构图导演范例库',
-    hint: '内置 54 套高危姿势/互动/机位范例卡与导演总则，每楼按剧情关键词自动挑选最匹配的前 3 张注入（不占常驻上下文）。可直接修改、删除某张卡，或在末尾按 === [ID] 标题 === 格式新增姿势（关键词写 * 表示每楼必中）。留空回落内置默认。',
+    hint: '内置 89 套姿势/互动/机位范例卡与导演总则，每楼按剧情关键词自动挑选最匹配的前 3 张注入（不占常驻上下文）。可直接修改、删除某张卡，或在末尾按 === [ID] 标题 === 格式新增姿势（关键词写 * 表示每楼必中）。留空回落内置默认。',
     builtin: DEFAULT_DIRECTOR_EXEMPLARS_TEXT,
     macros: [],
   },
@@ -848,6 +884,56 @@ async function confirmUpdate() {
           />
         </label>
         <p class="bbi-field-hint">V2、漫画与其他后端失败时最多重试 5 次，设为 0 可关闭。V3 不自动重试或补翻。</p>
+
+        <Collapsible title="抗拦截传输引擎（已替代旧破限词）" :open="false">
+          <label class="bbi-switch-row">
+            <span class="bbi-field-label">启用协议级抗拦截引擎</span>
+            <input v-model="bypassEnabledSel" type="checkbox" class="bbi-checkbox" />
+          </label>
+          <p class="bbi-field-hint">
+            已移除过时的 NVWA 破限词，改用中性档案上下文 + 合成工具载体 + ¦ 微断词/码点 + Gemini 思维防偏航 + 随机 Session-ID。
+            开启时自动向酒馆外部双马尾脚本声明放行避免双包；若想全权交由外部脚本处理可关闭。仅在独立组装模式下生效。
+          </p>
+
+          <template v-if="bypassEnabledSel">
+            <label class="bbi-switch-row">
+              <span class="bbi-field-label">合成工具双载体（防拦截 / 防截断）</span>
+              <input v-model="bypassToolSel" type="checkbox" class="bbi-checkbox" />
+            </label>
+            <p class="bbi-field-hint">
+              把剧情正文搬进已完成工具回执、让模型经结构化工具参数提交 JSON；若渠道不支持 tools 会自动透明降级直传。
+            </p>
+
+            <div class="bbi-select-row">
+              <span class="bbi-field-label">正文高危词护甲</span>
+              <BbiSelect v-model="bypassEncodingSel" :options="BYPASS_ENCODING_OPTIONS" aria-label="正文高危词护甲" />
+            </div>
+            <p class="bbi-field-hint">
+              仅作用于中文正文，绝不损坏系统规则、Worlds 目录、锚点与英文 Danbooru tag；响应端 100% 无损自动还原。
+            </p>
+
+            <div class="bbi-select-row">
+              <span class="bbi-field-label">Gemini 原生思考防拒答</span>
+              <BbiSelect v-model="bypassThinkingSel" :options="BYPASS_THINKING_OPTIONS" aria-label="Gemini 原生思考防拒答" />
+            </div>
+            <p class="bbi-field-hint">
+              仅对 Gemini / Helium / Argon 等 Gemini 系模型生效，DeepSeek / Claude / GPT 等模型自动跳过零干扰。
+            </p>
+
+            <label class="bbi-switch-row">
+              <span class="bbi-field-label">随机 Session-ID（防短时风控标记）</span>
+              <input v-model="bypassSessionSaltSel" type="checkbox" class="bbi-checkbox" />
+            </label>
+
+            <label class="bbi-switch-row">
+              <span class="bbi-field-label">请求体线级 \uXXXX 转义</span>
+              <input v-model="bypassWireEscapeSel" type="checkbox" class="bbi-checkbox" />
+            </label>
+            <p class="bbi-field-hint">
+              0 额外 Token、100% 无损屏蔽只扫明文中文的网关。
+            </p>
+          </template>
+        </Collapsible>
       </Collapsible>
 
       <!-- 排除角色:名单与柏宝书共享(见 state/settings.ts 的共享存储),任一端改动自动同步 -->

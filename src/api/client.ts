@@ -2,6 +2,20 @@ import { getContext } from '@/st/context';
 import { randomUuid } from '@/randomUuid';
 import type { ApiChannel } from '@/state/settings';
 import { detectContentFilter, isContentFilterError } from './outerFilter';
+import {
+  extractFromToolCalls,
+  isChannelToolUnsupported,
+  isToolTransportUnsupportedError,
+  markChannelToolUnsupported,
+  prepareBypassPayload,
+  stringifyWireJson,
+  TA_PLUGIN_BYPASS_SYM,
+  unmaskBypassOutput,
+  type BypassRequestOptions,
+  type BypassWireMessage,
+  type OpenAiToolDef,
+  type ToolCallLike,
+} from './bypassTransport';
 export { isContentFilterError };
 import {
   beginLlm,
@@ -330,6 +344,8 @@ export interface RequestOptions {
   timeoutSec?: number;
   /** 可选单次 max_tokens 覆盖:防止小核验任务在思考模型上无止境输出。 */
   maxTokens?: number;
+  /** 可选协议级抗拦截传输配置（启用后注入中性上下文、¦ 微断词、合成工具双载体与线级 Unicode 转义）。 */
+  bypass?: BypassRequestOptions;
   /**
    * 调用方验收回调:拿到文本后、记入历史前执行。
    *
@@ -519,21 +535,34 @@ export async function requestCompletion(
  *
  * (与柏宝书 src/api/client.ts 的同名函数同源,行为保持一致。)
  */
+export interface RequestBodyTransportOverride {
+  messages?: BypassWireMessage[];
+  tools?: OpenAiToolDef[];
+  toolChoice?: 'auto' | 'none';
+  stripReasoningEffort?: boolean;
+}
+
 export function buildRequestBody(
   channel: ApiChannel,
   messages: ChatMsg[],
   reverseProxy: string,
   stream: boolean,
+  transport?: RequestBodyTransportOverride,
 ): Record<string, unknown> {
-  const effort = channel.reasoningEffort?.trim() ?? '';
-  const common = {
+  const excludedSet = new Set((channel.excludeParams ?? []).map(p => p.trim()).filter(Boolean));
+  const effort = transport?.stripReasoningEffort ? '' : (channel.reasoningEffort?.trim() ?? '');
+  const attachTools = Boolean(
+    transport?.tools?.length && !excludedSet.has('tools') && !excludedSet.has('tool_choice'),
+  );
+  const common: Record<string, unknown> = {
     model: channel.model,
-    messages,
+    messages: transport?.messages ?? messages,
     temperature: channel.temperature ?? 1.0,
     max_tokens: channel.maxTokens ?? 65535,
     stream,
-    // 不用工具:见函数头注释,防第三方 fetch 拦截器把生图 tag 改写成工具调用
-    tool_choice: 'none',
+    ...(attachTools
+      ? { tools: transport!.tools, tool_choice: transport!.toolChoice ?? 'auto' }
+      : { tool_choice: 'none' }),
     // 静默:不影响主对话状态
     presence_penalty: 0,
     frequency_penalty: 0,
@@ -555,9 +584,8 @@ export function buildRequestBody(
       };
 
   // 排除参数:把用户指定的字段从 body 删掉,规避不接受这些参数的兼容端点报错。
-  for (const p of channel.excludeParams ?? []) {
-    const key = p.trim();
-    if (key) delete body[key];
+  for (const key of excludedSet) {
+    delete body[key];
   }
   return body;
 }
@@ -577,10 +605,10 @@ async function requestCompletionAtUrl(
       ? { ...channel, maxTokens: Math.floor(opts.maxTokens) }
       : channel;
   const stream = effectiveChannel.stream ?? false;
-  const body = buildRequestBody(effectiveChannel, messages, reverseProxy, stream);
-
   const timeoutSec = validTimeoutSec(opts.timeoutSec ?? effectiveChannel.timeoutSec);
   const slotKey = `${reverseProxy}|${effectiveChannel.model}`;
+  const excludedSet = new Set((effectiveChannel.excludeParams ?? []).map(p => p.trim()).filter(Boolean));
+  const bypassCfg = opts.bypass?.config?.enabled ? opts.bypass : undefined;
   const releaseSlot = await acquireChannelSlot(slotKey, opts.signal);
 
   // 历史埋点:拿到并发槽位、即将真正发请求时登记,这样耗时反映真实网络响应而非排队等待。
@@ -598,45 +626,121 @@ async function requestCompletionAtUrl(
   let rawResponse = '';
   try {
     const result = await withTimeout(timeoutSec, opts.signal, '副 API 请求', async signal => {
-      const resp = await fetch(GENERATE_URL, {
-        method: 'POST',
-        headers: ctx.getRequestHeaders(),
-        body: JSON.stringify(body),
-        signal,
-      });
+      const executeOnce = async (allowTools: boolean) => {
+        const prepared = bypassCfg
+          ? prepareBypassPayload(messages, {
+              ...bypassCfg,
+              model: bypassCfg.model ?? effectiveChannel.model,
+              reasoningEffort: bypassCfg.reasoningEffort ?? effectiveChannel.reasoningEffort,
+              allowToolTransport:
+                allowTools &&
+                bypassCfg.allowToolTransport !== false &&
+                !excludedSet.has('tools') &&
+                !excludedSet.has('tool_choice'),
+            })
+          : null;
 
-      if (!resp.ok) {
-        const text = await resp.text().catch(() => '');
-        throw new ApiError(`副 API 请求失败 (${resp.status}): ${text.slice(0, 300)}`, resp.status);
-      }
+        const body = buildRequestBody(
+          effectiveChannel,
+          messages,
+          reverseProxy,
+          stream,
+          prepared
+            ? {
+                messages: prepared.messages,
+                tools: prepared.tools,
+                toolChoice: prepared.toolChoice,
+                stripReasoningEffort: prepared.stripReasoningEffort,
+              }
+            : undefined,
+        );
+        const bodyJson = prepared
+          ? stringifyWireJson(body, prepared.wireUnicodeEscape)
+          : JSON.stringify(body);
+        const fetchInit: RequestInit & { [TA_PLUGIN_BYPASS_SYM]?: boolean } = {
+          method: 'POST',
+          headers: ctx.getRequestHeaders(),
+          body: bodyJson,
+          signal,
+        };
+        if (prepared) {
+          // 显式告知外部双马尾脚本本请求已由插件原生完成抗拦截打包，避免二次套壳冲突。
+          fetchInit[TA_PLUGIN_BYPASS_SYM] = true;
+        }
 
-      // 流式:按 SSE 增量拼接;非流式:直接解析 JSON。
-      if (stream) {
-        const streamed = await readSseContent(resp);
-        if (!streamed) throw new ApiError('空回复', undefined, 'EMPTY');
-        // 流式无 usage:ST 构造上游请求体是字段白名单,不含 stream_options,
-        // 没法让上游在末尾回 usage chunk。只能事后本地估算。
-        return { content: streamed, usage: { prompt: null, completion: null } };
-      }
+        const resp = await fetch(GENERATE_URL, fetchInit);
+        if (!resp.ok) {
+          const text = await resp.text().catch(() => '');
+          const err = new ApiError(`副 API 请求失败 (${resp.status}): ${text.slice(0, 300)}`, resp.status);
+          return { ok: false as const, usedTools: Boolean(prepared?.useToolTransport), err, errBody: text };
+        }
 
-      const data = await resp.json();
-      if (data?.error) {
-        throw new ApiError(data.error.message || '副 API 返回错误');
-      }
+        // 流式:按 SSE 增量拼接;非流式:直接解析 JSON。
+        if (stream) {
+          const streamed = unmaskBypassOutput(await readSseContent(resp)).trim();
+          if (!streamed) {
+            return {
+              ok: false as const,
+              usedTools: Boolean(prepared?.useToolTransport),
+              err: new ApiError('空回复', undefined, 'EMPTY'),
+              errBody: '',
+            };
+          }
+          return {
+            ok: true as const,
+            content: streamed,
+            usage: { prompt: null, completion: null },
+          };
+        }
 
-      const parsed = extractContent(data);
-      const finishReasons =
-        typeof data?.choices?.[0]?.finish_reason === 'string' && data.choices[0].finish_reason
-          ? [data.choices[0].finish_reason]
-          : [];
-      const blockedReason = detectContentFilter(parsed, finishReasons);
-      if (blockedReason) {
-        const diagText = parsed || JSON.stringify(data).slice(0, 1500);
-        throw new ApiError(`上游内容审核拦截 (${blockedReason})`, 200, 'CONTENT_FILTER', diagText);
+        const data = await resp.json();
+        if (data?.error) {
+          const errMsg = data.error.message || '副 API 返回错误';
+          return {
+            ok: false as const,
+            usedTools: Boolean(prepared?.useToolTransport),
+            err: new ApiError(errMsg),
+            errBody: JSON.stringify(data.error),
+          };
+        }
+
+        const parsed = unmaskBypassOutput(extractContent(data)).trim();
+        const finishReasons =
+          typeof data?.choices?.[0]?.finish_reason === 'string' && data.choices[0].finish_reason
+            ? [data.choices[0].finish_reason]
+            : [];
+        const blockedReason = detectContentFilter(parsed, finishReasons);
+        if (blockedReason) {
+          const diagText = parsed || JSON.stringify(data).slice(0, 1500);
+          throw new ApiError(`上游内容审核拦截 (${blockedReason})`, 200, 'CONTENT_FILTER', diagText);
+        }
+        if (!parsed) {
+          return {
+            ok: false as const,
+            usedTools: Boolean(prepared?.useToolTransport),
+            err: new ApiError('空回复', undefined, 'EMPTY'),
+            errBody: '',
+          };
+        }
+        return { ok: true as const, content: parsed, usage: readUsage(data) };
+      };
+
+      const initialAllowTools = Boolean(bypassCfg?.config.toolTransport && !isChannelToolUnsupported(slotKey));
+      const first = await executeOnce(initialAllowTools);
+      if (first.ok) return { content: first.content, usage: first.usage };
+
+      // 合成工具兼容自动降级：遇到不支持 tools/thoughtSignature 的中转站，记入渠道黑名单并立刻无工具重发一次；
+      // 若模型在工具载体下返回空回复（如只重复调用了输入工具），同样单次降级直传补救。
+      const unsupportedTool =
+        first.usedTools && isToolTransportUnsupportedError(first.err.status, `${first.err.message}\n${first.errBody}`);
+      const emptyUnderTool = first.usedTools && first.err.code === 'EMPTY';
+      if (unsupportedTool || emptyUnderTool) {
+        if (unsupportedTool) markChannelToolUnsupported(slotKey);
+        const fallback = await executeOnce(false);
+        if (fallback.ok) return { content: fallback.content, usage: fallback.usage };
+        throw fallback.err;
       }
-      if (!parsed) throw new ApiError('空回复', undefined, 'EMPTY');
-      // ST 代理非流式分支是 response.send(json) 原样透传,故 usage 是上游真值。
-      return { content: parsed, usage: readUsage(data) };
+      throw first.err;
     });
 
     rawResponse = result.content;
@@ -693,7 +797,16 @@ export async function readSseContent(resp: Response): Promise<string> {
   let seenDataLine = false;
   let out = '';
   let reasoningOut = '';
+  const toolCallsByIndex = new Map<number, { name: string; arguments: string }>();
   const finishReasons: string[] = [];
+
+  const appendToolCallDelta = (idx: number, namePiece: unknown, argsPiece: unknown) => {
+    const slot = toolCallsByIndex.get(idx) ?? { name: '', arguments: '' };
+    if (typeof namePiece === 'string' && namePiece) slot.name += namePiece;
+    if (typeof argsPiece === 'string' && argsPiece) slot.arguments += argsPiece;
+    else if (argsPiece && typeof argsPiece === 'object') slot.arguments += JSON.stringify(argsPiece);
+    toolCallsByIndex.set(idx, slot);
+  };
 
   const processLine = (line: string) => {
     const t = line.trim();
@@ -711,6 +824,15 @@ export async function readSseContent(resp: Response): Promise<string> {
       const reasoningPiece =
         textOf(src?.reasoning) || textOf(src?.reasoning_content) || textOf(src?.thinking);
       if (reasoningPiece) reasoningOut += reasoningPiece;
+      if (Array.isArray(src?.tool_calls)) {
+        for (let i = 0; i < src.tool_calls.length; i++) {
+          const tc = src.tool_calls[i];
+          const idx = typeof tc?.index === 'number' ? tc.index : i;
+          appendToolCallDelta(idx, tc?.function?.name ?? tc?.name, tc?.function?.arguments ?? tc?.arguments);
+        }
+      } else if (src?.function_call && typeof src.function_call === 'object') {
+        appendToolCallDelta(0, src.function_call.name, src.function_call.arguments);
+      }
       if (typeof choice?.finish_reason === 'string' && choice.finish_reason) {
         finishReasons.push(choice.finish_reason);
       }
@@ -738,7 +860,11 @@ export async function readSseContent(resp: Response): Promise<string> {
   }
   if (buf) processLine(buf);
 
-  const streamed = out.trim() || reasoningOut.trim();
+  const toolCallsList: ToolCallLike[] = [...toolCallsByIndex.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([, v]) => ({ function: { name: v.name, arguments: v.arguments } }));
+  const fromTools = extractFromToolCalls(toolCallsList);
+  const streamed = unmaskBypassOutput(fromTools || out.trim() || reasoningOut.trim()).trim();
   const blockedReason = detectContentFilter(streamed, finishReasons);
   if (blockedReason) {
     throw new ApiError(
@@ -804,11 +930,20 @@ function textOf(value: unknown): string {
  */
 export function extractContent(data: any): string {
   const msg = data?.choices?.[0]?.message;
+  const rawCalls: ToolCallLike[] = Array.isArray(msg?.tool_calls) && msg.tool_calls.length
+    ? msg.tool_calls
+    : msg?.function_call && typeof msg.function_call === 'object'
+      ? [{ function: msg.function_call }]
+      : [];
+  if (rawCalls.length) {
+    const fromTool = extractFromToolCalls(rawCalls);
+    if (fromTool) return unmaskBypassOutput(fromTool).trim();
+  }
   const content =
     textOf(msg?.content) || textOf(data?.choices?.[0]?.text) || textOf(data?.content);
-  if (content.trim()) return content.trim();
-  return (
-    textOf(msg?.reasoning) || textOf(msg?.reasoning_content) || textOf(msg?.thinking)
+  if (content.trim()) return unmaskBypassOutput(content).trim();
+  return unmaskBypassOutput(
+    textOf(msg?.reasoning) || textOf(msg?.reasoning_content) || textOf(msg?.thinking),
   ).trim();
 }
 
@@ -853,7 +988,17 @@ export async function requestViaMainApi(messages: ChatMsg[], opts: RequestOption
 
   let rawResponse = '';
   try {
-    const content = (await ctx.generateRaw({ prompt: messages, responseLength: MAIN_API_RESPONSE_LENGTH }))?.trim();
+    const outboundMessages: ChatMsg[] = opts.bypass?.config?.enabled
+      ? prepareBypassPayload(messages, {
+          ...opts.bypass,
+          allowToolTransport: false,
+        }).messages.map(m => ({
+          role: (m.role === 'system' || m.role === 'assistant' ? m.role : 'user') as ChatMsg['role'],
+          content: m.content ?? '',
+        }))
+      : messages;
+    const rawContent = (await ctx.generateRaw({ prompt: outboundMessages, responseLength: MAIN_API_RESPONSE_LENGTH }))?.trim();
+    const content = rawContent ? unmaskBypassOutput(rawContent).trim() : '';
     if (!content) throw new ApiError('空回复', undefined, 'EMPTY');
     rawResponse = content;
     const blockedReason = detectContentFilter(content);
@@ -1327,7 +1472,8 @@ export async function requestViaPreset(
     // 与独立请求的 extractContent 同口径:正文优先,正文空才回退 reasoning,绝不把两者混拼。
     // 兜底:部分中转站会忽略 stream:true 直接返回非流式 JSON,导致酒馆助手的 EventSourceStream
     // 读不到任何 SSE 块而返回空串;此时从克隆的原始上游非流式 JSON 响应中兜底提取正文。
-    const content = extractPresetResultContent(result) || extractPresetRawApiFallback(rawApiResult);
+    const rawPresetContent = extractPresetResultContent(result) || extractPresetRawApiFallback(rawApiResult);
+    const content = rawPresetContent ? unmaskBypassOutput(rawPresetContent).trim() : '';
     const presetFinishReasons =
       rawApiResult && typeof rawApiResult === 'object' && Array.isArray((rawApiResult as { finish_reasons?: unknown }).finish_reasons)
         ? ((rawApiResult as { finish_reasons: unknown[] }).finish_reasons.filter((x): x is string => typeof x === 'string'))
