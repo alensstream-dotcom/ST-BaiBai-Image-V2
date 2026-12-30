@@ -1586,3 +1586,33 @@ describe('v3.5.2 机位决策树与动物眼型防幻觉回归', () => {
     expect(frame.characters[0].tag).not.toContain('fox eyes');
   });
 });
+
+describe('v3.5.3 工程评审回归', () => {
+  it('无 viewerId 的远景保留路人，带中文旧档外貌只输出可渲染片段', () => {
+    const store = new V3StoryStore();
+    store.applyStage1Delta(1, {
+      world: { id: 'W1' },
+      identityUpdates: [
+        { id: 'C01', canonical: '林雪', gender: 'girl', body: {
+          hair: 'black hair', eyes: 'brown eyes', body: 'fair skin', extra: 'pearl hairpin', source: 'explicit',
+        } },
+        { id: 'C02', canonical: '陈川', gender: 'boy' },
+      ],
+    });
+    store.bodies.get('C01@W1')!.eyes = 'brown eyes, 杏眼, green eyes 绿色';
+    const { frame } = composeOne(V3StoryStore.fromSnapshot(store.toSnapshot()), 2, {
+      identityUpdates: [{ id: 'C01', canonical: '林雪', body: { eyes: 'almond eyes', source: 'inferred' } }],
+      events: [{ id: 'e', actors: ['C01', 'C02'] }],
+      shots: [{ id: 's', eventId: 'e', camera: 'pov', visible: ['C01', 'C02'], shotSize: 'full body' }],
+    }, {
+      scene: ['pov', 'distant view', 'from side'],
+      actors: [{ ref: 'C01', motion: ['walking'] }, { ref: 'C02', motion: ['walking'] }],
+    });
+    expect(frame.tag.split(', ')).toEqual(expect.arrayContaining(['walking', 'distant view', 'from side']));
+    expect(frame.tag.split(', ')).not.toContain('pov');
+    expect(frame.characters.map(c => c.name)).toEqual(['林雪', '陈川']);
+    expect(frame.characters[0].tag).toContain('brown eyes, almond eyes');
+    expect(frame.characters[0].tag).not.toMatch(/green eyes|[\u4e00-\u9fff]/);
+    expect(frame.characters[1].tag).not.toContain('head out of frame');
+  });
+});

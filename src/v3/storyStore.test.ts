@@ -1301,4 +1301,75 @@ describe('v3.5.1 占位升格、幽灵隔离、同场合复用、防粘滞领口
     expect(store.bodies.get('C06@W4')?.hair).toBe('jet black hair, long straight hair, airy see-through bangs');
     expect(store.bodies.get('C06@W4')?.eyes).toBe('warm amber eyes, sharp almond-shaped eyes, glossy pupils');
   });
+  it('修复成熟外貌的混合语言槽，保留已有英文维度并只提示受影响槽', () => {
+    const legacy = new V3StoryStore();
+    legacy.applyStage1Delta(1, {
+      world: town,
+      identityUpdates: [{ id: 'C06', canonical: '沈清秋', gender: 'girl' }],
+    });
+    legacy.bodies.set('C06@W4', {
+      hair: 'black hair', eyes: 'brown eyes, 杏眼, amber eyes 琥珀色, glossy pupils',
+      body: 'fair skin', extra: '珍珠发夹', source: 'explicit',
+    });
+    const store = V3StoryStore.fromSnapshot(legacy.toSnapshot());
+    const target = '沈清秋走进图书馆';
+    expect(store.buildStage1Memory(undefined, target)).toContain('外貌非英文待重写(eyes/extra');
+    expect(store.buildAppearanceGuide(undefined, target)).toContain('C06 沈清秋 外貌非英文待重写[eyes/extra]');
+
+    store.applyStage1Delta(2, {
+      identityUpdates: [{
+        id: 'C06', canonical: '沈清秋', gender: 'girl',
+        body: { hair: 'blonde hair', eyes: 'green eyes, almond eyes, 新瞳色', extra: 'pearl hairpin', source: 'inferred' },
+      }],
+    });
+    expect(store.bodies.get('C06@W4')).toEqual({
+      hair: 'black hair', eyes: 'brown eyes, glossy pupils, almond eyes',
+      body: 'fair skin', extra: 'pearl hairpin', source: 'explicit',
+    });
+    for (const guide of [store.buildStage1Memory(undefined, target), store.buildAppearanceGuide(undefined, target)]) {
+      expect(guide).not.toContain('外貌非英文待重写');
+    }
+
+    store.applyStage1Delta(3, {
+      identityUpdates: [{
+        id: 'C06', canonical: '沈清秋', gender: 'girl',
+        body: { eyes: 'blue eyes 蓝瞳', source: 'explicit' },
+      }],
+    });
+    expect(store.bodies.get('C06@W4')?.eyes).toBe('brown eyes, glossy pupils, almond eyes');
+
+    // 纯英文核心三槽完整但 extra 留空的成熟老档不应被误报成「外貌非英文待重写」
+    store.applyStage1Delta(4, {
+      identityUpdates: [{
+        id: 'C07', canonical: '林素雅', gender: 'girl',
+        body: { hair: 'black hair, short bob', eyes: 'dark brown eyes', body: 'young woman, fair skin', extra: '', source: 'explicit' },
+      }],
+    });
+    expect(store.buildStage1Memory(undefined, '林素雅路过走廊')).not.toContain('外貌非英文待重写');
+    expect(store.buildAppearanceGuide(undefined, '林素雅路过走廊')).not.toContain('C07 林素雅 外貌非英文待重写');
+  });
+
+  it.each(['observe', 'patch'] as const)('%s 用低来源英文修复当前衣槽与原预设', mode => {
+    const store = new V3StoryStore();
+    const apply = (floor: number, patch: NonNullable<Parameters<V3StoryStore['applyStage1Delta']>[1]['events']>[number]['wardrobePatch']) => {
+      store.applyStage1Delta(floor, { world: town, events: [{ id: 'e' + floor, wardrobePatch: patch }] });
+    };
+    const key = 'C06@W4';
+    apply(1, { C06: {
+      mode: 'replace_all', source: 'explicit', presetName: '日常',
+      top: '衬衫 cotton', bottom: 'navy pleated skirt', accessory: '珍珠项链',
+    } });
+    expect(store.closets.get(key)).toMatchObject([{ id: 'O01', top: '衬衫 cotton', accessory: '珍珠项链' }]);
+    // accessory 仅在原预设中仍为中文。
+    apply(2, { C06: { mode: 'patch', clearSlots: ['accessory'] } });
+    apply(3, { C06: { mode, source: 'inferred', top: 'white blouse, 白衬衫', accessory: 'pearl necklace' } });
+    const repaired = { top: 'white blouse', accessory: 'pearl necklace', bottom: 'navy pleated skirt', source: 'explicit' };
+    expect(store.wardrobes.get(key)).toMatchObject({ ...repaired, activePresetId: 'O01' });
+    expect(store.closets.get(key)).toMatchObject([{ ...repaired, id: 'O01' }]);
+
+    apply(4, { C06: { mode: 'undress_all' } });
+    apply(5, { C06: { mode: 'use_preset', usePreset: 'O01' } });
+    expect(store.wardrobes.get(key)).toMatchObject({ ...repaired, activePresetId: 'O01' });
+  });
+
 });

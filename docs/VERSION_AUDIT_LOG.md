@@ -350,6 +350,20 @@
 
 ---
 
+### 【版本 v3.5.4】双大脑（Codex 盲审 + 隔离实现 + 主导核验）7 项纯工程边界闭环加固
+
+- **协作模式**：`gpt-6.2-sol`（`xhigh`）只读盲审 `v3.5.2`–`v3.5.3` 纯工程 diff 揪出 7 处边缘漏网点 → 隔离 `worktree`（基于 `061b4cd`）一次性实现并补齐 34 条新测试 → 主导逐行核对 diff、补充纯英文 3 槽空 `extra` 防误报精调后合入主仓。
+- **7 项落地加固**：
+  1. **中英混写外貌逐片段修复**：`storyStore.ts` 导出 `isEnglishVisualTag()` 与 `composer.ts` 统一判据；旧档混写槽（如 `"brown eyes, 杏眼"`）绕过 `explicit` 锁死、以 `mergeBodySlotPreservingDims(value, oldEnglish, key)` 保留已锁定英文维度并替换中文；记忆与导引仅列受影响槽且不对 0 中文 3 槽完整老档误报。
+  2. **旁观分类双向纠偏与无 `viewerId` 远景男保护**：`protocol.ts` `analyzeNonInteractiveObserver()` 增扫 `Base.tag` 互动作、对全员直视观察者无 `profile/background` 的男女交互放行 `pov`；`composer.ts` 防止无 `viewerId` 远景/行走男角被误当画外观察者删除。
+  3. **最终有效机位全链路同步**：双棒 `projectTranslatedCast()` 先判 `stripPov` 再对同框男配套用 `supportingMale` 预算；单棒按 `lintAndFixFrame()` 后的最终 `finalIsPov` 决定左右排序与 `promoteActionAnchors()` 动作上浮。
+  4. **无察觉监控全通道去视线**：`stripViewerGaze` 同步清理 `Base.tag`、`chars[].tags` 与 `Base/Actor.nl` 直视镜头从句；收紧 `SPOTTED_VIEWER_RE` 不再被无关的 `"noticed her phone"` 抑制。
+  5. **衣橱中文老档自愈**：`mergeWardrobeDetails()` 与 `upsertClosetPreset()` 允许低来源英文 `observe/patch` 原地替换不可渲染中文衣槽并回写原预设（不新造重复套装）。
+  6. **眼型池与兽耳豁免作用域收严**：`appearancePool.ts` 移除 `doe eyes` 并补齐 `EYE_SHAPE_RE`；`composer.ts` 按当前角色自身属性判兽耳豁免（防同框狐娘传染人类）且兼容 `fox_eyes`。
+  7. **双棒 Stage 1 补漏 + 严格 JSON 解析单测**：`prompts.ts` 补全 `V3_STAGE1_SYSTEM` 8 槽纯英文衣橱示范；`promptBudget.test.ts` 直接 `JSON.parse` 两份提示词模板逐槽断言零中文。
+
+---
+
 ## 五、新版本实测追加模板（下次实测直接复制使用）
 
 ```markdown

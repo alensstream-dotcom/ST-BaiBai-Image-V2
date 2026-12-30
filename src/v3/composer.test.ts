@@ -1520,3 +1520,89 @@ describe('v3.5 结构发型与全通道清洗', () => {
     expect(fantasyRes.characters[0].tag).toContain('upturned fox eyes');
   });
 });
+
+describe('v3.5.3 工程评审回归', () => {
+  it('只渲染可用英文外貌片段', () => {
+    const mixed = {
+      ...girl,
+      body: { ...girl.body!, eyes: 'brown eyes, 杏眼, amber eyes 琥珀色, x, glossy pupils' },
+    };
+    const result = compose({ characters: [mixed] });
+    expect(result.characters[0].tag).toContain('brown eyes, glossy pupils');
+    expect(result.characters[0].tag).not.toMatch(/amber|(?:^|, )x(?:,|$)|[\u4e00-\u9fff]/);
+  });
+
+  it.each([
+    ['distant view', '', []],
+    ['from side', 'Seen from afar, the two figures wait beside a gate.', []],
+    ['from side', '', ['walking']],
+    ['from side', '', ['running']],
+    ['from side', '', ['profile']],
+    ['from side', '', ['in background']],
+    ['from side', '', ['beside the girl']],
+    ['from side', '', ['mutual#holding hands']],
+    ['from side', '', ['source#hug']],
+  ] as const)('无 viewerId 时保留远景或明确入镜的男角 %#', (scene, nl, motion) => {
+    const result = compose({ camera: 'pov', characters: [girl, boy] }, {
+      scene: ['pov', scene], nl, actors: [actor('C02', ...motion)],
+    }, { nlOn: false });
+    expect(result.tag).toContain('1girl, 1boy');
+    expect(result.tag.split(', ')).not.toContain('pov');
+    expect(result.characters[1]).toMatchObject({ name: boy.canonical });
+    expect(result.characters[1].tag).not.toContain('head out of frame');
+  });
+
+  it('无 viewerId 时两位对观者互动的角色均留在 POV 中', () => {
+    const result = compose({ camera: 'pov', characters: [girl, boy] }, {
+      actors: [actor('C01', 'looking at viewer'), actor('C02', 'waving at viewer')],
+    });
+    expect(result.tag.split(', ')).toContain('pov');
+    expect(result.characters.map(c => c.name)).toEqual([girl.canonical, boy.canonical]);
+  });
+
+  it('Base 动作使双女旁观镜头切换机位', () => {
+    const other = { ...girl, id: 'C03', canonical: '小红' };
+    const result = compose({ camera: 'pov', viewerId: 'C09', characters: [girl, other] }, {
+      scene: ['holding_hands', 'from side'],
+    });
+    expect(result.tag.split(', ')).not.toContain('pov');
+    expect(result.tag).toContain('from side');
+  });
+
+  it('切换机位后按横向位置排序，并将动作锚点上浮到 Base 前排', () => {
+    const other = { ...girl, id: 'C03', canonical: '小红' };
+    const result = compose({ camera: 'pov', shotSize: 'medium shot', characters: [girl, other] }, {
+      scene: ['rain'],
+      actors: [actor('C01', 'on right', 'french kiss'), actor('C03', 'on left', 'french kiss')],
+    });
+    expect(result.characters.map(c => c.name)).toEqual([other.canonical, girl.canonical]);
+    expect(result.tag).toBe('2girls, medium shot, french kiss, rain, three-quarter view');
+  });
+
+  it('清理未察觉监控下 Base 与角色的标签和 NL，保留手机与写字动作', () => {
+    const visual = {
+      scene: ['pov', 'security camera view', 'looking_at_viewer'],
+      nl: 'She noticed her phone light up. She looks directly into the lens and picks it up.',
+      actors: [{ ref: 'C01', motion: ['looking at camera', 'writing'], nl: "She writes at the desk, meeting the viewer's gaze." }],
+    };
+    const result = compose({ camera: 'pov', viewerId: 'C09' }, visual);
+    expect(result.tag).toContain('security camera view');
+    expect(result.tag).not.toMatch(/\bpov\b|looking/);
+    expect(result.nl).toBe('She noticed her phone light up. She picks it up.');
+    expect(result.characters[0].tag).toContain('writing');
+    expect(result.characters[0].tag).not.toContain('looking at camera');
+    expect(result.characters[0].nl).toBe('She writes at the desk.');
+  });
+
+  it.each(['fox_eyes', 'upturned_fox_eyes'])('仅柔化同框人类角色的 %s', eyeShape => {
+    const human = { ...girl, body: { ...girl.body!, eyes: 'gold eyes, ' + eyeShape } };
+    const kitsune = { ...human, id: 'C03', canonical: '小红' };
+    const result = compose({ characters: [human, kitsune] }, {
+      scene: ['shrine'],
+      actors: [actor('C01', 'smiling'), actor('C03', 'fox_ears')],
+    });
+    expect(result.characters[0].tag).toContain('upturned sharp eyes');
+    expect(result.characters[0].tag).not.toContain(eyeShape);
+    expect(result.characters[1].tag).toContain(eyeShape);
+  });
+});

@@ -522,15 +522,48 @@ export function isSingleHand(tags: string[], nl = '') {
 
 const markedObserver = (tags: readonly string[]) =>
   tags.some(t => /^(?:head out of frame|pov crotch|pov penis|pov hands?|pov arms?)$/.test(tokenKey(t)));
-const isPartialObserverBlock = (tags: readonly string[]) => markedObserver(tags)
+export const isPartialObserverBlock = (tags: readonly string[]) => markedObserver(tags)
   || tags.some(t => /(?:forearms?|hands?|arms?)\s+reaching|neck visible at lower edge/i.test(t));
 const OUT_OF_FRAME_CUE = /\b(?:out of frame|implied)\b/;
 
 const REMOTE_VOYEUR_FRAMING_RE = /\b(?:(?:looking|peeking|watching|seen|viewed|watched)(?: across| in| inside)? through (?:(?:a|an|the) )?(?:open |half[- ]open )?(?:window|door|doorway|crack|gap)|cracked door(?: foreground)?|door crack|peeping|voyeur|security camera|surveillance(?: camera)?|cctv|hidden camera|spy cam|corner camera|distant view|watched from a distance|seen from (?:behind at )?a distance|from afar|binoculars|telescope)\b/i;
-const UNAWARE_WATCH_RE = /\b(?:security camera|surveillance(?: camera)?|cctv|hidden camera|spy cam|corner camera|unaware|secretly watching|without noticing)\b/i;
-const SPOTTED_VIEWER_RE = /\b(?:noticed|discovered|caught|spotting|turned toward (?:the )?(?:camera|viewer|doorway)|looking back at (?:the )?(?:camera|viewer)|glaring at (?:the )?(?:camera|viewer)|selfie|video call)\b/i;
+const UNAWARE_WATCH_RE = /\b(?:security camera|surveillance(?: camera)?|cctv|hidden camera|spy cam|corner camera|unaware|peeping|voyeur|peeking through|secretly watching|without noticing)\b/i;
+const SPOTTED_VIEWER_RE = /\b(?:noticed (?:the )?(?:camera|lens|viewer|observer|someone (?:peeking|watching)|being watched)|discovered (?:the )?(?:camera|observer|peeking)|(?:noticed|caught) (?:him|her|someone)(?=\s*(?:[,.!?;]|$)|\s+(?:peeking|watching)\b)|caught (?:peeking|watching)|look(?:s|ed|ing)? back at (?:the )?(?:camera|viewer)|turn(?:s|ed|ing)? toward (?:the )?(?:camera|viewer|doorway)|glar(?:es?|ed|ing) at (?:the )?(?:camera|viewer)|selfie|video call)\b/i;
 const PAIR_INTERACTION_RE = /^(?:mutual#|source#|target#)|\b(?:looking at each other|facing each other|facing partner|kissing each other|holding hands|beside companion|beside her|beside him|walking together|hugging each other|yuri)\b/i;
-export const VIEWER_GAZE_TAG_RE = /^(?:looking (?:up |down )?at viewer|looking at camera|eye contact)$/i;
+const DIRECT_VIEWER_GAZE = /\b(?:(?:(?:is|are|was|were) )?(?:look(?:s|ed|ing)?|gaz(?:e|es|ed|ing)|star(?:e|es|ed|ing)) (?:straight |directly |up |down )*(?:at|into|toward) (?:(?:the |a )?(?:viewer|camera|lens))|(?:meet(?:s|ing)?|met) (?:the )?(?:viewer|camera)[’']s gaze)\b/i;
+export const VIEWER_GAZE_TAG_RE = new RegExp(`^(?:${DIRECT_VIEWER_GAZE.source}|eye contact)$`, 'i');
+
+export const isRemoteObserverFraming = (scene: string) => REMOTE_VOYEUR_FRAMING_RE.test(tokenKey(scene));
+export const hasPairInteractionCue = (value: string) => PAIR_INTERACTION_RE.test(tokenKey(value));
+
+const VIEWER_DIRECTED_RE = /\b(?:look(?:s|ed|ing)?|wav(?:e|es|ed|ing)|smil(?:e|es|ed|ing)|talk(?:s|ed|ing)?|fac(?:e|es|ed|ing)) (?:straight |directly |up |down )*(?:at|to|toward) (?:the )?viewer\b/i;
+
+export const isViewerDirected = (value: string) => VIEWER_DIRECTED_RE.test(tokenKey(value));
+
+function allFullCharactersAddressViewer(chars: readonly { tags: readonly string[]; nl?: string }[]) {
+  return chars.length >= 2 && chars.every(ch => {
+    const text = [...ch.tags, ch.nl ?? ''].map(tokenKey).join(', ');
+    return !/\b(?:profile|background)\b/.test(text) && isViewerDirected(text);
+  });
+}
+
+export function stripViewerGazeNl(nl: string): string {
+  if (!DIRECT_VIEWER_GAZE.test(nl)) return nl;
+  const gaze = new RegExp(DIRECT_VIEWER_GAZE.source, 'gi');
+  return nl.split(/(?<=[.!?])\s+/).map(sentence => {
+    const marked = sentence.replace(gaze, '\u0000');
+    if (marked === sentence) return sentence;
+    // Remove a gaze-only sentence or the gaze predicate within a larger sentence.
+    return marked
+      .replace(/^(?:(?:[\w'-]+|(?:the|an?) (?:[\w'-]+ ){0,2}(?:girl|woman|boy|man|subject|figure))\s+)?\u0000[.!?]?$/i, '')
+      .replace(/^\u0000[,:;]?\s+([a-z])/i, (_, first: string) => first.toUpperCase())
+      .replace(/,\s*\u0000(?=\s+(?:and|or|but)\b)\s*/gi, ' ')
+      .replace(/,\s*\u0000\s*(?=[,;.!?]|$)/g, '')
+      .replace(/\s*(?:,?\s+\b(?:and|or|while|then)\s+)\u0000/gi, '')
+      .replace(/\u0000\s*(?:,?\s*(?:and|or|while|then)\s+)?/gi, '')
+      .replace(/\s+([,;.!?])/g, '$1').trim();
+  }).filter(Boolean).join(' ');
+}
 
 /**
  * 区分「互动型第一人称 POV」与「画外非参与旁观 / 隔窗门缝监控偷窥」：
@@ -545,20 +578,22 @@ export function analyzeNonInteractiveObserver(params: {
   allowLegacyOutsideObserver?: boolean;
 }): { stripPov: boolean; stripViewerGaze: boolean } {
   if (params.hasPartialObserver) return { stripPov: false, stripViewerGaze: false };
-  const sceneText = [...params.baseTags.map(tokenKey), params.baseNl ?? ''].join(', ');
+  const sceneText = [...params.baseTags, params.baseNl ?? ''].map(tokenKey).join(', ');
   if (/\bselfie\b/i.test(sceneText)) return { stripPov: false, stripViewerGaze: false };
 
   const fullChars = params.chars.filter(ch => !isPartialObserverBlock(ch.tags));
   const fullCount = fullChars.length;
   const hasFullBoy = fullChars.some(ch => ch.tags.some(isMaleTag));
   const hasPairInteraction = fullCount >= 2 && (
-    fullChars.some(ch => ch.tags.some(t => PAIR_INTERACTION_RE.test(tokenKey(t))) || PAIR_INTERACTION_RE.test(ch.nl ?? ''))
-    || PAIR_INTERACTION_RE.test(params.baseNl ?? '')
+    fullChars.some(ch => ch.tags.some(hasPairInteractionCue) || hasPairInteractionCue(ch.nl ?? ''))
+    || params.baseTags.some(hasPairInteractionCue) || hasPairInteractionCue(params.baseNl ?? '')
   );
-  const observingOthers = fullCount >= 2 && (hasPairInteraction || (hasFullBoy && !params.allowLegacyOutsideObserver));
-  const isRemoteVoyeur = REMOTE_VOYEUR_FRAMING_RE.test(sceneText);
-  const stripPov = observingOthers || isRemoteVoyeur;
-  const stripViewerGaze = stripPov && UNAWARE_WATCH_RE.test(sceneText) && !SPOTTED_VIEWER_RE.test(sceneText);
+  const observingOthers = fullCount >= 2 && (hasPairInteraction
+    || (hasFullBoy && !params.allowLegacyOutsideObserver && !allFullCharactersAddressViewer(fullChars)));
+  const stripPov = observingOthers || isRemoteObserverFraming(sceneText);
+  const stripViewerGaze = stripPov && UNAWARE_WATCH_RE.test(sceneText)
+    && !SPOTTED_VIEWER_RE.test(sceneText)
+    && !params.chars.some(ch => [...ch.tags, ch.nl ?? ''].some(cue => SPOTTED_VIEWER_RE.test(tokenKey(cue))));
   return { stripPov, stripViewerGaze };
 }
 
@@ -849,7 +884,8 @@ export function lintAndFixFrame(
     && (baseTags.some(t => kissLipRe.test(t)) || chars.some(ch => ch.tags.some(t => kissLipRe.test(t))))
     && !baseTags.some(t => kissNonLipRe.test(t))
     && !chars.some(ch => ch.tags.some(t => kissNonLipRe.test(t)));
-  const fullCharCount = chars.filter(ch => !isPartialObserverBlock(ch.tags)).length;
+  const fullChars = chars.filter(ch => !isPartialObserverBlock(ch.tags));
+  const fullCharCount = fullChars.length;
   const hasPartialObserver = chars.some(ch => isPartialObserverBlock(ch.tags));
   if ((!viewerId || fullCharCount >= 2) && isMutualLipKiss && baseTags.some(t => /^pov$/i.test(t))) {
     baseTags = baseTags.filter(t => !/^(?:pov|pov hands|pov hand|from slightly above|from above|high angle)$/i.test(t));
@@ -897,15 +933,20 @@ export function lintAndFixFrame(
     baseTags = baseTags.filter(t => !/^(?:pov|pov hands|pov hand)$/i.test(tokenKey(t)));
   }
   if (observerPolicy.stripViewerGaze) {
+    const keep = (tag: string) => !VIEWER_GAZE_TAG_RE.test(tokenKey(tag));
+    baseTags = baseTags.filter(keep);
+    baseNl = stripViewerGazeNl(baseNl);
     for (const ch of chars) {
-      ch.tags = ch.tags.filter(t => !VIEWER_GAZE_TAG_RE.test(tokenKey(t)));
+      ch.tags = ch.tags.filter(keep);
+      if (ch.nl) ch.nl = stripViewerGazeNl(ch.nl);
     }
   }
 
   if (!viewerId && (
     (hasMaleHeadVisible && (!nextEnabled() || !outsideObserver)) ||
     observerOnScreen ||
-    (fullCharCount >= 2 && !outsideObserver)
+    (fullCharCount >= 2 && !outsideObserver
+      && !(fullChars.some(ch => ch.tags.some(isMaleTag)) && allFullCharactersAddressViewer(fullChars)))
   )) {
     baseTags = baseTags.filter((t) => !/^pov$/i.test(t));
   }

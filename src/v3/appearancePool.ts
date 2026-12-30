@@ -129,7 +129,7 @@ export const EYE_COLORS_FANTASY: readonly AppearanceTrait[] = [
 ];
 
 export const EYE_SHAPES: readonly AppearanceTrait[] = [
-  { tag: 'large round doe eyes', zh: '圆润鹿眼', keys: ['doe eyes', 'round eyes', 'large round eyes'] },
+  { tag: 'large round eyes', zh: '圆润大眼', keys: ['large round eyes', 'round eyes', 'doe eyes'] },
   { tag: 'sharp almond-shaped eyes', zh: '锐利杏眼', keys: ['almond-shaped', 'almond eyes'] },
   { tag: 'tsurime, upturned sharp eyes', zh: '上挑凤眼', keys: ['upturned sharp eyes', 'fox eyes', 'tsurime', 'upturned eyes'] },
   { tag: 'tareme, gentle droopy eyes', zh: '温柔下垂眼', keys: ['tareme', 'droopy eyes', 'downturned eyes'] },
@@ -392,7 +392,7 @@ const HAIR_BANGS_RE = /\b(?:bangs?|fringe|sidelocks?|ahoge|center[- ]parted|midd
 const HAIR_STYLE_RE = /\b(?:hime[- ]cut|wolf[- ]cut|jellyfish[- ]cut|twin drills?|ponytail|twintails?|twin tails?|bun|buns|updo|braid|braids|bob|pixie|wavy|waves|curly|curls|ringlets|straight hair|flipped ends|layered|tousled|boyish|flowing hair)\b/i;
 
 const EYE_COLOR_RE = /\b(?:heterochrom(?:ia|atic)|black|brown|amber|hazel|chestnut|olive|grey|gray|blue|sapphire|icy|green|emerald|violet|purple|amethyst|red|crimson|ruby|golden|gold|yellow|pink|rose|turquoise|cyan|aqua)\b.*\beyes?\b|\bheterochrom(?:ia|atic)\b/i;
-const EYE_SHAPE_RE = /\b(?:doe eyes|round eyes|almond|tsurime|fox eyes|upturned|tareme|droopy|downturned|narrow eyes|half[- ]lidded|sleepy eyes|cat[- ]like eyes|cat eyes|slender eyes|elongated eyes|tapered outer|eyelids?)\b/i;
+const EYE_SHAPE_RE = /\b(?:doe eyes|round eyes|almond|tsurime|fox eyes|upturned sharp eyes|upturned|expressive bright eyes|tareme|droopy|downturned|narrow eyes|half[- ]lidded|sleepy eyes|cat[- ]like eyes|cat eyes|slender eyes|elongated eyes|tapered outer|eyelids?)\b/i;
 const EYE_PUPIL_RE = /\b(?:pupils?|irises?|iris|eyelash(?:es)?|highlights?|limbal|ringed|concentric|jewel[- ]like|crystalline|star[- ]shaped|heart[- ]shaped|slit|cross[- ]shaped|flower[- ]shaped|diamond[- ]shaped|gradient)\b/i;
 
 const BODY_AGE_RE = /\b(?:young woman|adult woman|mature woman|late teens|early 20s|mid[- ]20s|20s|30s|youthful|mature|young man|adult man|middle[- ]aged|elderly)\b/i;

@@ -59,7 +59,7 @@ describe('日漫 8 维女性外貌特征库与动态防撞脸池', () => {
     ].map(t => t.tag).join(' | ');
     expect(allTags).not.toMatch(/bandage|crutch|plaster|backpack|handbag|nurse|teacher/i);
     // 人类眼型池不含动物名（fox/cat），防止 NAI 4.5 在现代角色上幻觉狐耳/猫耳
-    expect(EYE_SHAPES.map(e => e.tag).join(' | ')).not.toMatch(/\b(?:fox|cat)\b/i);
+    expect(EYE_SHAPES.map(e => e.tag).join(' | ')).not.toMatch(/\b(?:fox|cat|doe)\b/i);
   });
 
   it('同世界 14 位女角均完整列出多维指纹，并自动过滤已占用特征', () => {
@@ -158,6 +158,15 @@ describe('日漫 8 维女性外貌特征库与动态防撞脸池', () => {
       const cleaned = cleanBodyFragments(item.tag).join(', ');
       expect(cleaned, `被 cleanBodyFragments 误杀或截断: ${item.tag}`).toBe(item.tag);
     }
+  });
+
+  it.each([
+    ['cat-like eyes', 'expressive bright eyes'],
+    ['fox_eyes', 'upturned sharp eyes'],
+    ['large round doe eyes', 'large round eyes'],
+  ])('用 %s 的新词替换旧眼型并保留瞳色和瞳孔', (oldShape, newShape) => {
+    expect(mergeBodySlotPreservingDims('brown eyes, ' + oldShape + ', glossy pupils', newShape, 'eyes'))
+      .toBe(newShape + ', brown eyes, glossy pupils');
   });
 
   it('人物外貌特征不受世界观时代限制：现代日常首楼同样平等开放亮眼发色、瞳色与日漫瞳孔', () => {

@@ -804,20 +804,27 @@ describe('v3.5 选镜与零图状态', () => {
     expect(result.plan.images[0].tag).toContain('1boy');
   });
 
-  it('双棒跳过全男镜头，旁观男女时剥离互动 POV，清理正向特效并记录，不修改负面词', async () => {
+  it('双棒旁观男女剥离 POV 后精简男配，跳过全男镜头并清理正向特效', async () => {
     const plan = stage1(1);
     const { params } = fixture({
       ...plan, identityUpdates: [male, ...plan.identityUpdates],
       shots: [skipped, { ...plan.shots[0], viewer: '我', camera: 'pov', visible: ['C04', 'C03'] }],
     }, { images: [{
       shotId: 's0', tag: '1.2::speed lines, rain::, raw photo', nl: 'She waves with motion blur.', negative: 'motion blur, raw photo',
-      characters: [{ name: '陈川', tag: 'boy, profile, afterimages' }, { name: '小青', tag: 'girl, waving', nl: 'She waves with speed lines.' }],
+      characters: [
+        { name: '陈川', tag: 'boy, profile, afterimages, walking, green shirt, black pants, leaning against the railing beside the stairs, holding a folded paper map, slight smile, gentle smile, faint smile, looking away' },
+        { name: '小青', tag: 'girl, waving', nl: 'She waves with speed lines.' },
+      ],
     }] });
     const res = await runV3FloorPipeline(params);
     expect(batches().at(-1)).toEqual(['s0']);
     expect(res.stats.missingShotIds).toEqual([]);
     expect(res.plan.images[0]).toMatchObject({ nl: 'She waves.', negative: 'motion blur, raw photo',
-      characters: [{ tag: 'boy, profile' }, { nl: 'She waves.' }] });
+      characters: [{ name: '陈川' }, { nl: 'She waves.' }] });
+    const maleCaption = res.plan.images[0].characters[0].tag;
+    expect(maleCaption.split(', ')).toEqual(expect.arrayContaining(['boy', 'profile', 'walking', 'green shirt']));
+    expect(maleCaption.split(', ')).not.toContain('slight smile');
+    expect(maleCaption.match(/\b[a-z]+\b/g)?.length).toBeLessThanOrEqual(26);
     expect(res.plan.images[0].tag).toContain('1girl, 1boy, hetero, girl focus, 1.2::rain::');
     expect(res.plan.images[0].tag).not.toMatch(/\bpov\b/);
     expect(res.wardrobeDiagnostics[0].removedEffects).toEqual(expect.arrayContaining(['speed lines', 'afterimages', 'motion blur', 'raw photo']));

@@ -181,9 +181,28 @@ export function splitVisualTags(value: string) {
   return visualFragments(value).filter(isVisualFragment);
 }
 
-/** 是否包含至少一条不含中文的纯英文视觉短 tag（避免把纯中文误判为有效可生图外貌）。 */
+const CHINESE_FRAGMENT = /[\u4e00-\u9fff]/;
+
+export function isEnglishVisualTag(tag: string): boolean {
+  return /[A-Za-z]{2,}/.test(tag) && !CHINESE_FRAGMENT.test(tag);
+}
+
 export function hasEnglishVisualTags(value = ''): boolean {
-  return splitVisualTags(value).some(tag => /[A-Za-z]{2,}/.test(tag) && !/[\u4e00-\u9fff]/.test(tag));
+  return splitVisualTags(value).some(isEnglishVisualTag);
+}
+
+function hasUnrenderableChineseFragment(value: string): boolean {
+  return splitVisualTags(value).some(tag => CHINESE_FRAGMENT.test(tag));
+}
+
+function bodySlotsToRepair(body?: BodyRecord) {
+  if (!body) return [...LOOK];
+  const hasChinese = LOOK.some(key => hasUnrenderableChineseFragment(body[key]));
+  if (hasChinese || !LOOK.some(key => hasEnglishVisualTags(body[key]))) {
+    return LOOK.filter(key => hasUnrenderableChineseFragment(body[key]) || !hasEnglishVisualTags(body[key]));
+  }
+  // 0 中文且已有有效英文的成熟档案：只补缺失的核心三槽（hair/eyes/body），不把仅 extra 留空的旧档误报成「外貌非英文」。
+  return (['hair', 'eyes', 'body'] as const).filter(key => !hasEnglishVisualTags(body[key]));
 }
 
 const words = (tag: string) => tokenKey(tag).replace(/[-\s]+/g, ' ');
@@ -312,15 +331,20 @@ function mergeBody(
     && (oldHasAnyEnglish ? oldEnglishCount >= 2 : oldFilledCount >= 2);
   const next: BodyRecord = { hair: '', eyes: '', body: '', extra: '', source: 'inferred', ...old };
   for (const key of LOOK) {
-    const value = cleanLook(patch[key], key);
+    let value = cleanLook(patch[key], key);
     if (!value) continue;
-    const oldHasEn = hasEnglishVisualTags(next[key]);
+    const oldValue = next[key];
+    const oldHasEn = hasEnglishVisualTags(oldValue);
     const newHasEn = hasEnglishVisualTags(value);
-    // 绝不用纯中文覆盖已有的纯英文外貌槽！
+    // 保留纯中文旧档兼容性，但含有效英文的补丁只写可生图词。
     if (oldHasEn && !newHasEn) continue;
-    // 若旧槽为非英文脏档（如误记录为中文）而新值为纯英文，立即放行覆盖自愈！
-    if (next[key] && !oldHasEn && newHasEn) {
-      next[key] = value;
+    if (newHasEn && hasUnrenderableChineseFragment(value)) {
+      value = splitVisualTags(value).filter(isEnglishVisualTag).join(', ');
+    }
+    // 修复中文脏档时保留槽内已有效的英文维度，绕过成熟外貌的锁。
+    if (oldValue && newHasEn && (!oldHasEn || hasUnrenderableChineseFragment(oldValue))) {
+      const oldEnglish = splitVisualTags(oldValue).filter(isEnglishVisualTag).join(', ');
+      next[key] = oldEnglish ? mergeBodySlotPreservingDims(value, oldEnglish, key) : value;
       if (patch.source === 'explicit') next.source = 'explicit';
       continue;
     }
@@ -726,12 +750,17 @@ export function mergeWardrobe(
   return mergeWardrobeDetails(old, patch, floor, closet).outfit;
 }
 
-type ObservedSlots = Partial<Record<typeof SLOTS[number], string>>;
+type WardrobeDetails = Partial<Record<typeof SLOTS[number], string>>;
+
+function isWardrobeLanguageRepair(current: string, incoming: string): boolean {
+  return hasUnrenderableChineseFragment(current) && !hasEnglishVisualTags(current) && hasEnglishVisualTags(incoming);
+}
 
 function mergeWardrobeDetails(
   old: WardrobeRecord | undefined, patch: WardrobePatchInput, floor: number, closet?: readonly OutfitPreset[],
 ) {
-  const observed: ObservedSlots = {};
+  const details: WardrobeDetails = {};
+  let repairedLanguage = false;
   const effectiveMode = patch.mode ?? (trim(patch.usePreset) ? 'use_preset' : 'patch');
   const previous = old && clothingHistory(old, old.lastClothed);
 
@@ -741,7 +770,7 @@ function mergeWardrobeDetails(
       state: [], updatedAt: floor,
     };
     if (previous) bare.lastClothed = { ...previous };
-    return { outfit: bare, observed, reusedSameOccasionPreset: false };
+    return { outfit: bare, details, reusedSameOccasionPreset: false };
   }
 
   if (
@@ -849,42 +878,44 @@ function mergeWardrobeDetails(
   const inner: string[] = [];
   const incomingRank = SOURCE_RANK[patch.source ?? (resolvedMode === 'observe' ? 'explicit' : 'inferred')];
   const existingRank = SOURCE_RANK[next.source ?? 'inferred'];
-  const observe = (slot: typeof SLOTS[number], garment: string) => {
-    if (isGenericGarment(garment) || (next[slot] && incomingRank < existingRank)) return;
-    next[slot] = garment;
-    observed[slot] = garment;
+  const activePreset = next.activePresetId && closet?.find(preset => preset.id === next.activePresetId);
+  const setDetail = (slot: typeof SLOTS[number], garment: string) => {
+    const repairsLanguage = isWardrobeLanguageRepair(next[slot], garment)
+      || (!!activePreset && isWardrobeLanguageRepair(activePreset[slot], garment));
+    if (reusedSameOccasionPreset && (slot !== 'innerwear' || !!next.innerwear) && !repairsLanguage) return;
+    if (!repairsLanguage) {
+      if (resolvedMode === 'observe' && (isGenericGarment(garment) || (next[slot] && incomingRank < existingRank))) return;
+      if (resolvedMode === 'patch' && isSpecificGarment(next[slot]) && isGenericGarment(garment)
+        && !isSpecialSceneGarment(next[slot])) return;
+    }
+    const value = repairsLanguage ? splitVisualTags(garment).filter(isEnglishVisualTag).join(', ') : garment;
+    next[slot] = value;
+    details[slot] = value;
+    repairedLanguage ||= repairsLanguage;
   };
 
   for (const key of SLOTS) {
-    if (reusedSameOccasionPreset && (key !== 'innerwear' || !!next.innerwear)) continue;
     const value = patch[key];
     if (cleared(key)) {
-      if (resolvedMode !== 'observe') next[key] = '';
+      if (resolvedMode !== 'observe' && !reusedSameOccasionPreset) next[key] = '';
     } else if (value) {
       let parts = splitVisualTags(value).filter(isStableTag);
       if (key === 'bottom') {
         const { bottom, legwear } = splitBottom(parts);
         if (legwear.length && (resolvedMode !== 'replace_all' || bottom.length)) {
           // legwear 在 bottom 之后处理，明写的袜装或清空指令仍优先。
-          if (resolvedMode === 'observe') observe('legwear', legwear.join(', '));
-          else next.legwear = legwear.join(', ');
+          setDetail('legwear', legwear.join(', '));
           parts = bottom;
         }
       }
       const garment = parts.join(', ');
       if (!garment) continue;
-      if (resolvedMode === 'observe') {
-        observe(key, garment);
+      if (resolvedMode === 'patch' && !reusedSameOccasionPreset && next[key]
+        && (key === 'top' || key === 'bottom') && isPureInnerwear(garment, key)) {
+        inner.push(garment);
         continue;
       }
-      if (resolvedMode === 'patch' && next[key]) {
-        if ((key === 'top' || key === 'bottom') && isPureInnerwear(garment, key)) {
-          inner.push(garment);
-          continue;
-        }
-        if (isSpecificGarment(next[key]) && isGenericGarment(garment) && !isSpecialSceneGarment(next[key])) continue;
-      }
-      next[key] = garment;
+      setDetail(key, garment);
     }
   }
 
@@ -904,7 +935,7 @@ function mergeWardrobeDetails(
     && REDUNDANT_DRESS_SKIRT.test(next.bottom) && !NON_SKIRT_BOTTOM.test(next.bottom);
   if (redundantDressSkirt) next.bottom = '';
   const effectiveNewBottom = newBottom && !redundantDressSkirt;
-  if (resolvedMode === 'patch' && (old || switchedPreset)) {
+  if (resolvedMode === 'patch' && !reusedSameOccasionPreset && (old || switchedPreset)) {
     if (newDress && !newTop && !effectiveNewBottom && next.dress) {
       if (OVER_TOP_DRESS.test(next.dress)) next.bottom = '';
       else { next.top = ''; next.bottom = ''; }
@@ -952,7 +983,7 @@ function mergeWardrobeDetails(
 
   // 来源标注（仅在显式提供或 observe/use_preset 升级时维护，避免污染旧快照）
   if (patch.source) {
-    next.source = resolvedMode === 'observe' && next.source && SOURCE_RANK[next.source] > SOURCE_RANK[patch.source]
+    next.source = (resolvedMode === 'observe' || repairedLanguage) && next.source && SOURCE_RANK[next.source] > SOURCE_RANK[patch.source]
       ? next.source
       : patch.source;
   } else if (resolvedMode === 'observe') {
@@ -988,7 +1019,7 @@ function mergeWardrobeDetails(
   if (next.stateUpdatedAt === floor) delete next.stateUpdatedAt;
   const daily = clothingHistory(next, previous);
   if (daily) next.lastClothed = { ...daily };
-  return { outfit: next, observed, reusedSameOccasionPreset };
+  return { outfit: next, details, reusedSameOccasionPreset };
 }
 
 function clip(value: string, limit: number) {
@@ -1145,15 +1176,27 @@ function upsertClosetPreset(
   key: string,
   outfit: WardrobeRecord,
   patch: WardrobePatchInput,
-  observed: ObservedSlots,
+  details: WardrobeDetails,
   reusedSameOccasionPreset = false,
 ): OutfitPreset | undefined {
   const effectiveMode = patch.mode ?? (trim(patch.usePreset) ? 'use_preset' : 'patch');
   const existing = (closetMap.get(key) ?? []).map(clonePreset);
 
   if (effectiveMode === 'undress_all') return undefined;
+  const repairPresetSlots = (target: OutfitPreset) => {
+    let changed = false;
+    for (const slot of SLOTS) {
+      const value = details[slot];
+      if (!value || !outfit[slot] || !isWardrobeLanguageRepair(target[slot], value)) continue;
+      target[slot] = value;
+      changed = true;
+    }
+    if (changed) closetMap.set(key, existing);
+    return target;
+  };
   if (reusedSameOccasionPreset && outfit.activePresetId) {
-    return existing.find(p => p.id === outfit.activePresetId);
+    const target = existing.find(p => p.id === outfit.activePresetId);
+    return target && repairPresetSlots(target);
   }
 
   const hasCore = DAILY_CORE.some(slot => isSpecificGarment(outfit[slot]));
@@ -1166,7 +1209,7 @@ function upsertClosetPreset(
       : findMatchingPreset(existing, requestedPreset);
     if (matched) {
       outfit.activePresetId = matched.id;
-      return matched;
+      return repairPresetSlots(matched);
     }
     if (!hasCore) return undefined;
   }
@@ -1178,8 +1221,10 @@ function upsertClosetPreset(
     const source = patch.source ?? 'explicit';
     let changed = false;
     for (const slot of SLOTS) {
-      const value = observed[slot];
-      if (!value || !outfit[slot] || (target[slot] && SOURCE_RANK[source] < SOURCE_RANK[target.source])) continue;
+      const value = details[slot];
+      if (!value || !outfit[slot]) continue;
+      if (target[slot] && SOURCE_RANK[source] < SOURCE_RANK[target.source]
+        && !isWardrobeLanguageRepair(target[slot], value)) continue;
       target[slot] = value;
       changed = true;
     }
@@ -1197,9 +1242,9 @@ function upsertClosetPreset(
   let design = outfit;
   if (effectiveMode === 'observe') {
     // 首次建档也只用本次揭晓的具体衣物，避免用当前快照整套覆盖旧预设。
-    if (existing.length || !DAILY_CORE.some(slot => observed[slot])) return undefined;
+    if (existing.length || !DAILY_CORE.some(slot => details[slot])) return undefined;
     design = { ...outfit, wear: cleanWearState(patch.wear) };
-    for (const slot of SLOTS) design[slot] = observed[slot] ?? '';
+    for (const slot of SLOTS) design[slot] = details[slot] ?? '';
   }
 
   // 3) patch 模式：保护原有套装不被临时脱外套破坏！仅在衣柜为空且首次凑齐具体衣槽时建 O01，
@@ -1209,6 +1254,7 @@ function upsertClosetPreset(
       ? existing.find(p => p.id === outfit.activePresetId)
       : undefined;
     if (current) {
+      repairPresetSlots(current);
       let changed = false;
       for (const slot of SLOTS) {
         if (slot === 'accessory' && (!patch.accessory || patch.addAccessory?.length || patch.removeAccessory?.length)) continue;
@@ -1461,18 +1507,20 @@ export class V3StoryStore {
       }
       const body = local && LOOK.some(k => local[k]) ? local : undefined;
       if (!body) references ??= referenceBodies(this.bodies);
-      const ref = !body && references?.get(person.id);
+      const ref = body ? undefined : references?.get(person.id);
       const outfit = wardrobeAt(this.wardrobes.get(key), currentFloor);
       const label = [person.id, person.canonical, ...names.filter(n => n !== person.canonical)].join(' ');
       const lightweight = person.gender === 'boy' && !body && !outfit && !ref;
       const placeholderTag = isPlaceholderCanonical(person.canonical)
         ? `待定名占位(揭晓真名须复用${person.id})`
         : '';
-      const nonEnglishBody = !!body && !LOOK.some(k => hasEnglishVisualTags(body[k]));
+      const activeBody = body ?? ref?.body;
+      const repairSlots = person.gender === 'girl' ? bodySlotsToRepair(activeBody) : [];
+      const hasChineseLook = !!activeBody && LOOK.some(k => hasUnrenderableChineseFragment(activeBody[k]));
       const missingBodyTag = person.gender === 'girl' && !body && !ref
-        ? `外貌缺失(本楼须补全${person.id}四槽body)(限纯英文)`
-        : person.gender === 'girl' && nonEnglishBody
-          ? `外貌非英文待重写(本楼须将${person.id}四槽body转为纯英文Danbooru短词)`
+        ? `外貌缺失(本楼须补全${person.id}四槽body)(${repairSlots.join('/')}, 限纯英文)`
+        : repairSlots.length
+          ? `${hasChineseLook ? '外貌非英文待重写' : '外貌不完整待补齐'}(${repairSlots.join('/')}，本楼须用纯英文Danbooru短词)`
           : '';
       const detail = lightweight ? ['boy', placeholderTag, clip(person.notes, 36)].filter(Boolean).join(' ') : [
         person.gender, placeholderTag, missingBodyTag, body && body.source + ' ' + describe(body, LOOK),
@@ -1523,10 +1571,17 @@ export class V3StoryStore {
         && (name === person.canonical || findIdentity(this.identities, name) === person));
       if (!names.length) continue;
       const body = this.bodies.get(person.id + '@' + worldId);
-      if (!body || !LOOK.some(k => hasEnglishVisualTags(body[k]))) missingGirls.push(`${person.id} ${person.canonical}`);
+      const repairSlots = bodySlotsToRepair(body);
+      if (repairSlots.length) {
+        const hasChineseLook = !!body && LOOK.some(k => hasUnrenderableChineseFragment(body[k]));
+        const label = !body
+          ? `外貌缺失(本楼须补全${person.id}四槽body)`
+          : hasChineseLook ? '外貌非英文待重写' : '外貌不完整待补齐';
+        missingGirls.push(`${person.id} ${person.canonical} ${label}[${repairSlots.join('/')}]`);
+      }
     }
     if (!missingGirls.length) return guide;
-    const repairHeader = `【⚠ 老女角外貌缺失或非英文待补全】以下已建档女角缺少有效英文固定外貌，本楼务必在 identityUpdates 中复用原 ID 用纯英文 Danbooru 短词（严禁中文）一次性补齐/重写 body 4 槽（hair/eyes/body/extra）：${missingGirls.join('、')}`;
+    const repairHeader = `【⚠ 老女角外貌缺失或非英文待补全】本楼务必在 identityUpdates 中复用原 ID，用纯英文 Danbooru 短词（严禁中文）补齐/重写所列 body 槽：${missingGirls.join('、')}`;
     return guide ? `${repairHeader}\n${guide}` : repairHeader;
   }
 
@@ -1753,13 +1808,13 @@ export class V3StoryStore {
         // mergeWardrobe 会丢弃否定词。仅给本事件的镜头保留摘镜信号，不写入跨楼状态。
         if (!patch.clearState && !patch.clearSlots?.includes('state') && patch.mode !== 'undress_all'
           && patch.state?.flatMap(visualFragments).some(isAbsentEyewear)) eyewearOff.add(key);
-        const { outfit, observed, reusedSameOccasionPreset } = mergeWardrobeDetails(old, patch, floor, currentCloset);
+        const { outfit, details, reusedSameOccasionPreset } = mergeWardrobeDetails(old, patch, floor, currentCloset);
         // 缺档表示未知，首次仅有占位的补丁不能被投影成已脱衣。
         if (old || patch.mode === 'undress_all' || hasOutfitDetails(outfit)) {
           if (!eventClosets.has(key) && currentCloset) {
             eventClosets.set(key, currentCloset.map(clonePreset));
           }
-          upsertClosetPreset(eventClosets, key, outfit, patch, observed, reusedSameOccasionPreset);
+          upsertClosetPreset(eventClosets, key, outfit, patch, details, reusedSameOccasionPreset);
           // 若当前无 lastClothed 或当前为非日常特殊服，尝试从衣橱找到最近日常套装兜底，防止公共场景回穿残缺
           const updatedCloset = eventClosets.get(key) ?? currentCloset;
           if (!outfit.lastClothed && updatedCloset?.length) {

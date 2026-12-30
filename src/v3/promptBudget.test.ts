@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { V3_SINGLE_SYSTEM, V3_STAGE1_SYSTEM, V3_STAGE2_SYSTEM } from './prompts';
+import { isEnglishVisualTag, SLOTS } from './storyStore';
 
 /**
  * 贴近主流大模型（Gemini / GPT / DeepSeek）词表的轻量 Token 估算器：
@@ -29,6 +30,35 @@ describe('V3 常驻系统提示词预算（字符 + 估算 Token 双重门禁）
     expect(estimateTokens(V3_STAGE1_SYSTEM)).toBeLessThanOrEqual(2600);
     for (const field of ['identityUpdates', 'events', 'wardrobePatch', 'use_preset', 'observe', 'wear', 'slotConditions', 'clearSlots', 'shots', 'viewer', '纯男', '承托面', '关键道具']) {
       expect(V3_STAGE1_SYSTEM.includes(field), field).toBe(true);
+    }
+  });
+
+  it.each([
+    ['单次分工', V3_SINGLE_SYSTEM],
+    ['第一阶段', V3_STAGE1_SYSTEM],
+  ])('%s 明示纯英文限制，且 JSON 示例的外貌及衣槽可直接用于生图', (_, prompt) => {
+    expect(prompt).toContain('纯英文');
+    expect(prompt).toContain('禁中文');
+    const template = prompt.match(/^\{\r?\n[\s\S]*?^\}/m);
+    expect(template).not.toBeNull();
+    const example = JSON.parse(template![0]) as {
+      identityUpdates: { body: Record<string, string> }[];
+      events: { wardrobePatch: Record<string, Record<string, string>> }[];
+    };
+    const checkEnglish = (value: string, field: string) => {
+      expect(value, field).not.toMatch(/[\u4e00-\u9fff]/);
+      expect(value.split(',').every(isEnglishVisualTag), field).toBe(true);
+    };
+    const body = example.identityUpdates[0].body;
+    for (const slot of ['hair', 'eyes', 'body', 'extra']) checkEnglish(body[slot], slot);
+    const wardrobe = Object.values(example.events[0].wardrobePatch)[0];
+    for (const slot of SLOTS) {
+      if (slot === 'dress' && wardrobe.dress === '') {
+        // 上下装示例明确留空互斥的连衣裙槽。
+        expect(wardrobe.top && wardrobe.bottom).toBeTruthy();
+      } else {
+        checkEnglish(wardrobe[slot], slot);
+      }
     }
   });
 

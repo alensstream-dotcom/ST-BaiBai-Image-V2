@@ -1920,3 +1920,56 @@ describe('v3.5 画面清洗', () => {
     expect(isSingleHand(['left hand', 'right hand'])).toBe(false);
   });
 });
+
+describe('v3.5.3 旁观检测与视线清理', () => {
+  const woman = { name: 'A', tag: 'girl, looking_at_viewer', nl: '' };
+  const man = { name: 'B', tag: 'boy, waving_at_viewer', nl: '' };
+
+  it('Base 中的配对动作足以剥离旁观 POV，并保留动作标签', () => {
+    const result = lintAndFixFrame('2girls, pov, 1.2::holding_hands::', '', [
+      woman, { ...man, tag: 'girl' },
+    ], 'portrait', { viewerId: 'C09' });
+    expect(result.tag).toBe('2girls, 1.2::holding_hands::');
+  });
+
+  it.each([{}, { viewerId: 'C09' }])('全员对观者互动保留 POV，侧脸、背景或散步仍剥离', settings => {
+    const check = (partner: typeof man) => lintAndFixFrame(
+      'pov, upper body', '', [woman, partner], 'portrait', settings,
+    ).tag.split(', ');
+    expect(check(man)).toContain('pov');
+    expect(check({ ...man, tag: 'boy', nl: 'He talks to the viewer.' })).toContain('pov');
+    for (const cue of ['profile', 'background']) {
+      expect(check({ ...man, tag: man.tag + ', ' + cue })).not.toContain('pov');
+    }
+    expect(check({ ...man, tag: 'boy, walking' })).not.toContain('pov');
+    expect(check({ ...man, tag: 'boy' })).not.toContain('pov');
+  });
+
+  it.each([
+    'She noticed her phone light up.',
+    'She discovered a scratch on the desk.',
+    'She caught a ball.',
+  ])('清理监控的双通道镜头视线，保留无关事件 %s', event => {
+    const result = lintAndFixFrame(
+      'pov, security camera view, 1.2::looking_at_camera::, eye contact',
+      event + ' The seated woman looks directly into the lens. She looks directly into the lens and picks up a book. The clock ticks.',
+      [{ ...woman, nl: "She puts the book on the desk, looking directly at the camera, then folds her hands. Meeting the viewer’s gaze." }],
+      'portrait', { viewerId: 'C09' },
+    );
+    expect(result.tag).toBe('security camera view');
+    expect(result.nl).toBe(event + ' She picks up a book. The clock ticks.');
+    expect(result.characters[0]).toMatchObject({
+      tag: 'girl', nl: 'She puts the book on the desk, then folds her hands.',
+    });
+  });
+
+  it.each([
+    'She noticed the camera and looks directly into the lens.',
+    'She caught him peeking and looks directly into the lens.',
+    'She is looking back at the camera.',
+  ])('察觉偷窥或监控仍保留基底及角色视线 %s', nl => {
+    const result = lintAndFixFrame('pov, hidden camera, looking at viewer', '', [{ ...woman, nl }], 'portrait');
+    expect(result.tag).toBe('hidden camera, looking at viewer');
+    expect(result.characters[0]).toEqual({ ...woman, nl });
+  });
+});
