@@ -3,7 +3,7 @@ import { scanDirectorExemplars } from '@/autoTag/directorExemplarLibrary';
 import { buildSingleCallMessages, buildStage1Messages, buildStage2Messages } from './prompts';
 import { V3StoryStore } from './storyStore';
 import {
-  extractJsonObject, parseSingleCallOutput, parseStage1Output, parseStage2Output,
+  resolveProtagonistId, extractJsonObject, parseSingleCallOutput, parseStage1Output, parseStage2Output,
   runV3FloorPipeline, runV3SingleCallPipeline, type V3FloorPipelineParams,
 } from './pipeline';
 
@@ -312,11 +312,11 @@ describe('W2 连楼和逐镜回归', () => {
     expect(callLlm).toHaveBeenCalledOnce();
     expect(plan.images).toMatchObject([
       { tag: '1girl, solo, pov, upper body', characters: [{
-        name: '小青', tag: 'girl, ' + hair + ', refined delicate face, gentle beauty, white shirt, looking at another, arms crossed',
+        name: '小青', tag: 'girl, ' + hair + ', long hair, refined delicate face, gentle beauty, white shirt, looking at another, arms crossed',
       }] },
       { tag: '1girl, 1boy, hetero, girl focus, pov, upper body', characters: [
         { name: '陆辰东', tag: 'boy, head out of frame, right hand passing thermos cup, blue sleeves' },
-        { name: '小青', tag: 'girl, long wavy dark brown hair, refined delicate face, gentle beauty, white shirt, hair down, holding thermos cup, crying' },
+        { name: '小青', tag: 'girl, long wavy dark brown hair, long hair, refined delicate face, gentle beauty, white shirt, hair down, holding thermos cup, crying' },
       ] },
     ]);
     expect(JSON.parse(plan.changes[0].value)).toMatchObject({ hair, body: 'refined delicate face', extra: 'gentle beauty' });
@@ -385,9 +385,9 @@ describe('W3 连楼和逐镜回归', () => {
     const { plan, nextStore } = await runV3SingleCallPipeline({ ...params, floor: 30 });
     expect(callLlm).toHaveBeenCalledOnce();
     expect(plan.images.map(f => f.characters[0].tag)).toEqual([
-      'girl, ' + hair + ', nude, bare shoulders, gold earrings, nipples',
-      'girl, long black hair, nude, black stockings, red heels, gold earrings, hair spread on pillow, nipples',
-      'girl, ' + hair + ', blue short-sleeved knee-length dress, black stockings, gold earrings',
+      'girl, ' + hair + ', long hair, nude, bare shoulders, gold earrings, nipples',
+      'girl, long black hair, long hair, nude, black stockings, red heels, gold earrings, hair spread on pillow, nipples',
+      'girl, ' + hair + ', long hair, blue short-sleeved knee-length dress, black stockings, gold earrings',
     ]);
     expect(storeBefore.wardrobes.get('C03@W1')?.dress).toBe('white short-sleeved knee-length dress');
     expect(nextStore.wardrobes.get('C03@W1')).toMatchObject({ dress: 'blue short-sleeved knee-length dress', footwear: 'red heels', state: [] });
@@ -987,4 +987,20 @@ it('retains overhead POV upper framing with only a translated thigh-contact cue'
   expect(images[0].tag).not.toContain('cowboy shot');
   expect(images[0].characters[0].tag).toContain('kneeling');
   expect(images[0].characters[0].tag).not.toMatch(/bottomless|white sneakers/);
+});
+
+it('requires one consistent protagonist identity across names, aliases and markers', () => {
+  const identities = new Map([
+    ['A', { id: 'A', canonical: 'Alex', aliases: ['Al', 'Sam'], gender: 'boy' as const, notes: '' }],
+    ['B', { id: 'B', canonical: 'Ben', aliases: ['Dad', 'Sam'], gender: 'boy' as const, notes: '' }],
+  ]);
+  expect(resolveProtagonistId(identities, ' ALEX ')).toBe('A');
+  expect(resolveProtagonistId(identities, 'al')).toBe('A');
+  expect(resolveProtagonistId(identities, 'Sam')).toBeUndefined();
+  expect(resolveProtagonistId(identities, 'Dad')).toBeUndefined();
+  identities.get('B')!.aliases.push('我');
+  expect(resolveProtagonistId(identities)).toBe('B');
+  expect(resolveProtagonistId(identities, 'Alex')).toBeUndefined();
+  identities.get('A')!.aliases.push('user');
+  expect(resolveProtagonistId(identities)).toBeUndefined();
 });

@@ -1591,7 +1591,7 @@ describe('v3.5.0 回归', () => {
     }, { scene: ['rain'], actors: [{ ref: 'C01', motion: [
       'flowing hair', 'hairpin', 'messy hair', 'wet hair plastered to face and shoulders', 'motion blur',
     ] }] });
-    expect(frame.characters[0].tag).toContain(hair + ', gold hairpin');
+    expect(frame.characters[0].tag).toContain('black hair, medium wavy hair, medium hair, high bun, gold hairpin');
     expect(frame.characters[0].tag).toContain('slightly tousled strands, damp strands against cheeks');
     expect(frame.characters[0].tag).not.toMatch(/motion blur|messy hair|shoulders/);
   });

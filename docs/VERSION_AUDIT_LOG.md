@@ -485,6 +485,28 @@
 
 ---
 
+### 【版本 v3.6.0】黄金基线 `golden-v3.5.8` 50 楼 298 图残余缺陷全量收口 + 93 套导演范例库 + 集成 v3.5.9 原生抗拦截传输引擎
+
+- **协作分工**：基于 `golden-v3.5.8`（`065413f`）50 楼 298 图实测目审暴露的 6 大类余瑕与用户拍板的三项定夺（1=B 仅主角男默认无脸、2=跨玻璃 3 人强拆焦、3=吸收 5 张法典图鉴姿势），严格按双大脑纪律切分：
+  - **Part A（纯工程 5 项，零 NSFW）**：`gpt-6.3-astra (xhigh)` 架构盲审（抓出 `wavy bob cut, shoulder-length hair` 误判、`unbuttoned skirt` 经 `UPPER_EXPOSED` 误曝遮盖内搭、`captionBudget` 裁 `faceless male`、二棒译文绕过 `state.filter()` 等关键隐患） → `gpt-6.3-astra (low)` 在同步至 `3d7aef6` 的隔离 worktree 实施并通过 120/120 文件测试 → 主导逐行审查 diff 移植主仓。
+  - **Part B（NSFW 物理护栏 + 提示词 + 4 套法典图鉴新卡 `D90`–`D93`）**：100% 本地实施。
+- **核心改动清单**：
+  1. **复合发长原生独立锚点（`appearancePool.ts`、`hairProjection.ts`、`composer.ts`）— 修 `F51_5`**：抽 `isMixedHairLength()`，按「描述长度 > 复合长度 > bob/pixie 兜底」三级优先级插入原生 `${length} hair`（如 `long straight hair → long straight hair, long hair`），排除 `jellyfish cut`/`medium brown hair`/负权组且不破坏二棒带权译文（新建 `hairProjection.test.ts` 24 项用例）。
+  2. **上身景别下装状态双层防漏（`clothingCompiler.ts`、`composer.ts`）— 修 `F18_4`、`F19_0`**：新增 `isOffFrameLowerGarmentState()` 匹配正倒装下装/下身内衣状态（`unbuttoned skirt`/`panties wet`/`damp panties` 等，保留 `holding skirt` 与 `unzipped jacket`），在进入 `visibleInnerwear()` 前与 `keep()` 早退前双向过滤，彻底杜绝上身半裸/二棒直译漏出下装状态或误曝已遮内搭。
+  3. **NAI 4.5「1 离屏观察者 + 2 互补左右可见主体」排序与坐标放开（`frameGeometry.ts`、`composer.ts`、`nai.ts`）— 修 `F49_2`**：`sortFrameCast()` 保持观察者原位只排 2 位可见主角左→右；`resolveNaiCoords()` 仅对 NAI 4.5 放开 `0.50 / 0.30 / 0.70` 坐标（严排贴身纠缠/纵深/特写，保留 V5 居中），同步修齐 `analyzeNaiFrameBudget()` 与 `hasDepthSeparation()`。
+  4. **监控视角规范化与防乱码 UI 抑制（`visualEffects.ts`、`protocol.ts`）— 修 `F39_5`、`F58_4`**：正通道场景裸词 `surveillance camera / security camera / cctv` 归一为 `security camera view`（不碰实体道具如 `broken security camera`），终审自动追加一次 `-1::timestamp, watermark, ui, overlay::`。
+  5. **仅主角男默认 `faceless male` 与去盯镜头（`pipeline.ts`、`composer.ts`、`captionBudget.ts`）— 修 `F49_5` 保 `F33_4`**：`resolveProtagonistId()` 精确唯一识别主角 ID（避开泛称与亲属称谓），非 POV 有女角且非 `male/boy focus` 帧中仅对主角男默认补 `faceless male`（`captionBudget` 显式防裁）并剥离其 `looking at viewer` 及对应 NL，外人配角男（如爸爸 `王孟刚`）100% 保留自然面容。
+  6. **本地亲密物理与半水下护栏（`composer.ts`）— 修 `F38_5`、`F39_5`、`F32_5`、`F56_1`、`F56_2`、`F52_4`**：男角已有坐/站/跪姿禁追加 `lying on back`；骑乘活跃插入态剥离女角 `holding penis` 防双器官（保留预备插入）；非 POV 单人异性亲密手交/跨坐自动补轻量男块并去 `solo`（豁免独处自慰）；`panties_off` 等下划线伪词转标准词，活跃下身插入/溢液且非隔衣摩擦时自动把闭口裤装（豁免裙装）补 `shorts pulled down / pants down, no panties`；`underwater view edge` 等伪词转 `partially underwater shot, caustics`，伴随水下下身交互且景别过近时自动放宽为 `cowboy shot`。
+  7. **系统提示词强拆焦与导演范例库扩容至 93 套（`prompts.ts`、`directorExemplarLibrary.ts`、`settings/index.vue`）**：死守硬预算（`V3_SINGLE_SYSTEM <= 4500/2800`）注入跨玻璃 3 人强拆焦、主角男无脸与外人留脸、站立抱起 `from side`、半水下 `partially underwater shot, caustics, cowboy shot`；吸纳 5 张法典图鉴新增 `D90`（侧面火车便当）、`D91`（半水下背身手交）、`D92`（倒置仰拍抬腿正身位）、`D93`（正身抱腿分穴预备插入 POV），全库 93 套 0 残影。
+- **验收数据**：
+  - `npm run typecheck` **0 errors**；
+  - `npm test` **120/120 文件、3,624 passed | 3 skipped**；
+  - **50 楼 298 帧 `golden-v3.5.8` 防退化全量回放**：10/10 红线回归项全部 **0**；`hairLongAnchorAdded=66`、`protagonistFacelessApplied=47`、`externalMaleFacePreserved=6`、`povPairCoordsUnlocked=1 (F49_2)`、`securityCamNormalized=35`、`underwaterFixed=1 (F52_4)`、`shortsPulledDownFixed=4 (含 F56_1/F56_2)`、`upperBodyLowerStateCleaned=6 (含 F18_4/F19_0)`，以及 `Direct F38_5 / F39_5 / F32_5` 全部定向通过；
+  - `npm run build` 同步 `3.6.0` 构建通过。
+- **下轮重点实测目标**：① 在酒馆用高强迫题材 H 书实测 `v3.5.9` 内置 6 层抗拦截传输引擎实战穿透率；② 复验 `F49_2`、`F49_5`、`F33_4`、`F51_5`、`F52_4`、`F56_1/2/5`、`F38_5`、`F39_5`、`F58_4` 同类场景在新版本下的 NAI 4.5 实图质量严格优于 `golden-v3.5.8`。
+
+---
+
 ## 五、新版本实测追加模板（下次实测直接复制使用）
 
 ```markdown

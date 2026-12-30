@@ -31,7 +31,7 @@ export const V3_STAGE1_SYSTEM = `你是专业中文长篇小说「连续性场�
 6. **沉浸机位决策树（POV 优先、男角退让）**：
    - **互动默认 POV**：面对面、**摸头/擦泪/捧脸**及手足交互默认男主 \`camera="pov"\`（\`viewer\` 填观察者 charId），纯看不进 \`visible\`，接触仅露前景手/袖/下身（禁 \`full body\`）；两人散步默认落后半步看她回眸（0 男身），交谈牵手再切正面 POV。
    - **旁观/独处/自拍**：旁观他人或偷窥/监控（\`viewer\` 仍记观察者，不挂互动 \`pov\`）——暗中跟踪/门窗/监控用前景遮挡或高位+无察觉，公开路过用通透中远景交代同向动态；无人独处自然偷拍感不盯镜头；自拍/视频切前置 \`selfie\` POV 单臂出画；女主在男身后用前上高俯拍让其全脸越肩露出。
-   - **third_person 例外**：仅嘴碰身体（深吻/舔脚/吮乳/咬颈）、紧抱/背后抱、背/扛、正立特写、或须露女主脸的后入/桌边戏用 \`third_person\`（男角推边 \`head out of frame\` 或极简；优先 1～2 人避 3 人缠斗）。
+   - **third_person 例外**：仅嘴碰身体（深吻/舔脚/吮乳/咬颈）、紧抱/背后抱、背/扛、正立特写、或须露女主脸的后入/桌边戏用 \`third_person\`（主角男默认无脸 \`faceless male\` 推边不抢脸，外人配角男保留自然面容）；**强拆焦**：跨玻璃/隔窗的 3 人场景严禁硬塞同框（只切室外 2 人或室内 1 女望窗外），避 2 女同时抱 1 男双臂缠斗。
 7. **仅输出纯 JSON（禁多余解释）**：
 {
   "world": { "id": "W1", "name": "简短世界名", "era": "modern|medieval_fantasy|ancient_wuxia|scifi", "dressCode": "该时代典型服饰" },
@@ -66,7 +66,7 @@ export const V3_STAGE2_SYSTEM = `你是专精 NovelAI V4.5 Full 多角色语法�
    - 互动 \`camera="pov"\`：面对面、摸头/擦泪/捧脸、手足互动及自拍（\`selfie, pov, one arm extended toward viewer\`）写 \`pov\`（禁 \`full body\`）；**纯看0男块**，手触极简 \`boy, head out of frame, ...\`（单手禁 \`pov hands\`），禁男发型全身。
    - **亲密不丢男下身**：骑乘/传教士/后入/口交/手交/足交/乳交时，POV 男块必写 \`pov crotch, penis\`（骑乘补 \`lying on back\`），第三人称男块必写 \`nude, penis\` 与底座体位（\`faceless male, head out of frame, lying on back\`），Base 带体位与 \`penis\`。
    - **旁观/门窗/监控禁 \`pov\`**：用前景遮挡（\`cracked door foreground / looking through window\`）或高位监控（无察觉禁 \`looking at viewer\`），路过用通透 \`medium shot / wide shot\`。
-   - \`third_person\`：禁 \`pov\`；深吻/舔脚/吮乳用 \`from side / three-quarter view\` 配男 \`profile\`；女主在男身后切前上 \`high angle, from above\` 压低男角；后入/桌边男推边 \`head out of frame\`。
+   - \`third_person\`：禁 \`pov\`；深吻/舔脚/吮乳/站立抱起用 \`from side / three-quarter view\`；女主在男身后切前上 \`high angle, from above\` 压低男角；主角男默认 \`faceless male\` 推边（外人配角男可留面容）；半水下必写 \`partially underwater shot, caustics, cowboy shot\`。
 5. **NAI 4.5 多角色与主动/承受铁律**：
    - 角色块以 \`girl\`/\`boy\` 开头，Base 写人数（\`1girl, solo\` / \`1girl, 1boy, hetero, girl focus\` / \`2girls, yuri\`）。
    - **主动/承受铁律**：仅对原生双人交互动作（\`kiss/hug/headpat/wiping/pulling/fellatio/handjob/footjob/paizuri/cunnilingus/breast sucking/breast grab/sex/vaginal\`）加 \`source#/target#/mutual#\`，**禁给情绪词或自造短语加前缀**！\`source#\`=出手施动方，\`target#\`=承受方（**POV 女主擦拭/拉拽/侍奉男主时，女是 \`source#\`、男观察者是 \`target#\`，禁默认观察者作 \`source#\`！**）；禁内部 ID（C01）；2女1男用 \`cooperative fellatio\`。
@@ -187,26 +187,26 @@ export function buildStage2Messages(options: Stage2PromptOptions): ChatMsg[] {
 export const V3_SINGLE_SYSTEM = `你是「长篇小说场记+NAI 4.5视觉导演」，按序两段分工，只输出纯JSON：上半场追踪状态定格0.1秒中文分镜（**body 4槽与wardrobePatch 8槽/state必填纯英文短tag，禁中文！**）；下半场visual与shots同序**1:1 忠实直译**英文构图道具动作，外貌衣橱由程序拼入，禁篡改发瞳衣色。
 
 ### 上半场：场记与沉浸分镜
-1. 现实与世界：标timeline("present"|"memory"|"dream"|"video"|"hypothetical")；仅present更新现实与入镜。回旧世界复用Worlds原world.id，新背景才新建。
-2. 身份(女角纯英文+人设胸型、男角轻量)：全名/简称/错字绑同charId，双胞胎分档；占位揭真名复用原charId留旧名进aliases。男角仅记身份别名(body可省)。**新女角填满纯英文body 4槽**(发色长发型刘海;瞳色眼型瞳孔;年龄肤色脸型体型胸型;常驻饰品，**禁中文**)，原文优先(explicit)，未写照建议池补(inferred)；发瞳大胆岔开不拘时代(花纹瞳留约30~40%点缀)，仅服景守时代；**胸型按人设错开**(熟女/御姐用large/huge breasts，娇小/运动用modest breasts/slender chest，匀称用medium breasts，禁撞号)；老角锁body(仅换发、缺/非英文或inferred首写更新)。
+1. 现实与世界：标timeline("present"|"memory"|"dream"|"video"|"hypothetical")；仅present更新现实与入镜。回旧世界复用Worlds原world.id。
+2. 身份(女角纯英文+人设胸型、男角轻量)：全名/简称/错字绑同charId，双胞胎分档；占位揭真名复用原charId留旧名进aliases。男角仅记身份别名(body可省)。**新女角填满纯英文body 4槽**(发色长发型刘海;瞳色眼型瞳孔;年龄肤色脸型体型胸型;常驻饰品，**禁中文**)，原文优先(explicit)，未写照建议池补(inferred)；发瞳大胆岔开不拘时代(花纹瞳留约30~40%点缀)，服景守时代；**胸型按人设错开**(熟女/御姐用large/huge breasts，娇小/运动用modest breasts/slender chest，匀称用medium breasts，禁撞号)；老角锁body(仅换发、缺/非英文或inferred首写更新)。
 3. 服装一致性(命名衣橱×三层×五模式，0图楼也推进)：
-   - 三层：①8槽(**纯英文短tag，禁中文**)存固有设计(dress互斥top+bottom，背带裙配top；发面饰归body.extra)；②穿戴态放wear(开合/搭肩系腰手持/卷袖/松领)，污损放slotConditions(脱清零)，配饰用addAccessory/removeAccessory；③0.1秒形变(掀裙/拉裤/滑落)写motion(未显怀禁pregnant)。
-   - 五模式(未换衣禁发wardrobePatch)：use_preset切已存或穿搭池ID(填usePreset，可叠wear/clearSlots；睡衣/居家/校服/运动优先复用)；replace_all换整套给presetName(英文主色版型，守时代)；patch局部穿脱(clearSlots清层)/改wear/污损/配饰，先穿后脱拆两event；observe补细节或纠偏inferred(explicit)；undress_all全裸(留袜鞋用replace_all)。新女角未写选模板ID或补核心槽；后段补衣色前镜沿用；离卧浴泳医入公场换常服(明写除外)。
+   - 三层：①8槽(**纯英文短tag，禁中文**)存固有设计(dress互斥top+bottom，背带裙配top；发面饰归body.extra)；②穿戴态放wear(开合/搭肩系腰手持/卷袖/松领)，污损放slotConditions(脱清零)，配饰用addAccessory/removeAccessory；③0.1秒形变写motion(未显怀禁pregnant)。
+   - 五模式(未换衣禁发wardrobePatch)：use_preset切已存或穿搭池ID(填usePreset，可叠wear/clearSlots；同场合优先复用)；replace_all换整套给presetName(英文主色版型，守时代)；patch局部穿脱(clearSlots清层)/改wear/污损/配饰，先穿后脱拆两event；observe补细节或纠偏inferred(explicit)；undress_all全裸(留袜鞋用replace_all)。新女角未写选模板ID或补核心槽；后段补衣色前镜沿用；离卧浴泳医入公场换常服(明写除外)。
 4. 纯女焦距与单核心静止帧(禁残影、禁脑补)：
-   - 仅选现场女性画面(亲密/NSFW高光>情绪冲突>登场)，纯男段照记events/sceneEnd但shots与visual返回[]；避汉字/屏显/抢物/空中碰撞。
-   - 每镜绑1 eventId+pos+1句evidence，只选1当下动作，禁跨句拼帧快进；快动作选停姿或反应，禁残影/速度线/运动模糊。
-   - action按必见部位反推景别，写清可见状态、承托面与方位、接触点、关键剧情道具及归属、手位与表情视线(未写不编造，禁站桩)。
+   - 仅选现场女性画面(亲密/NSFW高光>冲突>登场)，纯男段记events/sceneEnd但shots与visual返回[]；避汉字/屏显/抢物/空中碰撞。
+   - 每镜绑1 eventId+pos+1句evidence，只选1当下动作，禁跨句拼帧；快动作选停姿或反应，禁残影/速度线/运动模糊。
+   - action按必见部位定景别，写清状态、承托面方位、接触点、关键剧情道具归属、手位与表情视线(未写禁编造)。
 5. 沉浸机位(POV优先、男角退让)：
-   - 互动POV：面对面、摸头/擦泪/捧脸及手足交互默认camera="pov"(viewer填观察者ID)，纯看0男块，接触仅露前景手/下身(禁full body)；两人散步落后半步看回眸，交谈牵手切正面POV。
-   - 旁观/独处/自拍：旁观他人或偷窥监控(记viewer，禁互动pov)——门窗/监控用遮挡或高位+无察觉，路过用通透中远景；独处自然偷拍不盯镜头；自拍切selfie POV单臂出画；女主在男身后切前上高俯拍越肩露全脸。
-   - third_person例外：仅嘴碰身体(深吻/舔脚/吮乳/咬颈)、紧抱/背后抱、背/扛、正立特写、或须露女主脸的后入/桌边戏(男推边head out of frame或极简；优先1~2人避3人缠斗)。
+   - 互动POV：面对面/摸头擦泪捧脸/手足交互默认camera="pov"(viewer填观察者)，纯看0男块，接触仅露前景手/下身(禁full body)；两人散步落后半步看回眸，交谈牵手切正面POV。
+   - 旁观/独处/自拍：旁观/偷窥监控(记viewer禁pov)——门窗监控用遮挡或高位无察觉，路过用中远景；独处不盯镜头；自拍selfie POV单臂出画；女在男后用前上高俯拍越肩露脸。
+   - third_person例外：仅嘴碰身体(深吻/舔脚/吮乳/咬颈)、紧抱/背后抱、背/扛、正立特写、或须露女主脸的后入/桌边戏(主角男默认faceless male推边，外人配角男留面容)；**强拆焦**：隔窗/跨空间3人禁硬塞同框(只拍室外2人或室内1女望窗外)，避双女同抱1男双臂。
 
 ### 下半场：NAI 4.5 忠实直译
-6. 1:1 忠实直译 shots(禁残影)：shotId按S1..同序，actors[].ref填visible的charId。shots场地物件、承托面、关键剧情道具、接触点、手位、情绪与可见状态逐项落tag(未写不编造)；禁motion lines/speed lines/motion blur/afterimage/dynamic angle；范例仅契合时借机位。
+6. 1:1 忠实直译 shots(禁残影)：shotId按S1..同序，actors[].ref填visible的charId。场地物件、承托面、关键剧情道具、接触点、手位、情绪与状态逐项落tag(未写禁编造)；禁motion lines/speed lines/motion blur/afterimage/dynamic angle；范例仅契合时借机位。
 7. Tag与nl分工(主动承受+男下身)：
    - scene(英文短词)：机位景别、主动作、时代环境、关键剧情道具、光影(古风西幻禁现代词；加-1::extra people, crowd::；轻落红禁bloodstain on bedsheets)。
    - actors[].motion：姿势、手位、表情视线、衣态与交互前缀。**主动/承受铁律**：仅原生交互(kiss/hug/headpat/wiping/pulling/fellatio/handjob/footjob/paizuri/cunnilingus/breast sucking/breast grab/sex/vaginal)加source#/target#/mutual#，**禁给情绪词或自造短语加前缀**；source#=施动方、target#=承受方(**POV女主擦/拉/侍奉男时，女source#、男target#，禁默认观察者source#**)。2女1男用cooperative fellatio，leg lock互斥spread legs。
-   - **亲密不丢男下身**：pov纯看0男块，手触极简["head out of frame",...]；骑乘/传教士/后入/口手足乳交，POV男写\`pov crotch, penis\`(骑乘补lying on back)，第三人称男写nude, penis与底座(faceless male, head out of frame, lying on back)，Base带体位与penis。旁观/门窗/监控禁pov(无察觉禁looking at viewer)；third_person吻舔吮侧角男profile，后入/俯拍男推边露女主脸。
+   - **亲密不丢男下身**：pov纯看0男块，手触极简["head out of frame",...]；亲密交互POV男写\`pov crotch, penis\`(骑乘补lying on back)，第三人称男写nude, penis与底座(faceless male, head out of frame, lying on back)，Base带体位与penis；站立抱起用from side，半水下写partially underwater shot, caustics, cowboy shot；旁观/监控禁pov与looking at viewer，吻舔吮侧角男profile，后入/俯拍男推边露女主脸。
    - nl限1句18~28词英文(禁双引号)，写方位、动作与道具归属，禁重复光影发瞳衣色；actors[].nl默认""。
 
 ### 输出JSON（字段保序；body与wardrobePatch必为纯英文！）

@@ -17,7 +17,7 @@ import { allowMaleOnly, evaluateShotPolicy, isRenderedMaleOnlyFrame } from './sh
 import { buildSingleCallMessages, buildStage1Messages, buildStage2Messages } from './prompts';
 import { buildV3SegmentedStory, normalizeV3Anchor, resolveAnchor } from './segmenter';
 import {
-  buildStage2Payload, CONDITION_SLOTS, groupShots, isVisualFragment, SLOTS, splitVisualTags, visualFragments, type V3StoryStore,
+  isSharedTitleAlias, buildStage2Payload, CONDITION_SLOTS, groupShots, isVisualFragment, SLOTS, splitVisualTags, visualFragments, type V3StoryStore,
 } from './storyStore';
 import type {
   BodyPatchInput, IdentityUpdateInput, ShotSnapshot, SingleCallOutput, SingleVisualShot,
@@ -456,6 +456,18 @@ function validatedPlan<T extends Stage1Output>(
   };
 }
 
+export function resolveProtagonistId(identities: V3StoryStore['identities'], name = '') {
+  const normalize = (value: string) => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+  const requested = normalize(name);
+  const kinship = /^(?:我|他|她)?(?:父亲|父親|爸爸?|老爸|爹爹?|母亲|母親|妈妈?|老妈|兄长|兄弟|哥哥?|弟弟?|姐姐?|妹妹?|叔叔?|伯伯?|爷爷|奶奶|丈夫|老公|儿子|女儿|舅舅?|姑姑?|阿姨|公公|婆婆|外公|外婆|大哥|大伯|堂兄|表哥|姐夫|岳父|继父|养父|父母)$/;
+  const englishKinship = /^(?:(?:my|his|her|older|younger|big|little|step|grand) ?)*(?:father|dad|daddy|mother|mom|brother|sister|uncle|aunt|son|daughter|husband|wife|grandpa|grandma|cousin|nephew|niece)$/;
+  const named = requested && !isSharedTitleAlias(requested) && !kinship.test(requested) && !englishKinship.test(requested);
+  const matches = [...identities.values()].filter(person =>
+    [person.canonical, ...person.aliases].map(normalize).some(alias =>
+      /^(?:我|主角|主人公|男主|user)$/.test(alias) || (named && alias === requested)));
+  return matches.length === 1 ? matches[0].id : undefined;
+}
+
 export async function runV3SingleCallPipeline(params: V3FloorPipelineParams) {
   const { segments, nlOn, lockedSize, singleSystemPrompt, customDirectorExemplarsText } = params;
   const { segmented, prompt } = prepareFloor(params);
@@ -477,6 +489,7 @@ export async function runV3SingleCallPipeline(params: V3FloorPipelineParams) {
   const parse = validatedPlan(parseSingleCallOutput, targetStoryText.length, params, segmented);
   const { output, result, shots, resolveRef } = await requestOnce(params, messages, 'V3单次分工', parse);
   result.stats.exemplarIds = exemplars.matchedIds;
+  const protagonistId = resolveProtagonistId(result.nextStore.identities, params.protagonistName);
   const visualByShotId = new Map<string, SingleVisualShot>();
   for (const visual of output.visual ?? []) {
     if (!visualByShotId.has(visual.shotId)) visualByShotId.set(visual.shotId, visual);
@@ -487,7 +500,7 @@ export async function runV3SingleCallPipeline(params: V3FloorPipelineParams) {
     else {
       const frame = composeFrameFromSnapshot(shot, visual, {
         nlOn, lockedSize, resolveRef, segmented,
-        renderHairAnchors: true, identityFor: id => result.nextStore.identities.get(id),
+        protagonistId, renderHairAnchors: true, identityFor: id => result.nextStore.identities.get(id),
         onDiagnostic: diag => result.wardrobeDiagnostics.push(diag),
       });
       if (isRenderedMaleOnlyFrame(frame, params)) (result.stats.skippedMaleOnly ??= []).push(shot.shotId);
@@ -506,6 +519,7 @@ export async function runV3FloorPipeline(params: V3FloorPipelineParams) {
   const floorStoryLength = segments.map(s => s.text).join('\n').length;
   const parseStage1 = validatedPlan(parseStage1Output, floorStoryLength, params, segmented);
   const { result, shots, resolveRef } = await requestOnce(params, buildStage1Messages(prompt), '场记分镜', parseStage1);
+  const protagonistId = resolveProtagonistId(result.nextStore.identities, params.protagonistName);
   const { stats, plan } = result;
   if (!shots.length) return result;
 
@@ -566,7 +580,7 @@ export async function runV3FloorPipeline(params: V3FloorPipelineParams) {
     const nl = (value = '') => nlOn ? cleanVisualNl(scrubVisualNl(value, removedEffects)) : '';
     const chars = (image.characters ?? []).map(c => ({ ...c, tag: positive(c.tag), nl: nl(c.nl) }));
     const baseNl = nl(image.nl);
-    const projected = projectTranslatedCast(shot, positive(image.tag, true), chars, resolveRef, segmented, baseNl);
+    const projected = projectTranslatedCast(shot, positive(image.tag, true), chars, resolveRef, segmented, baseNl, protagonistId);
     removedInvalidInteractions.push(...projected.removedInvalidInteractions.filter(tag => !removedInvalidInteractions.includes(tag)));
     const size = lockedSize ?? image.size ?? shot.size;
     const fixed = lintAndFixFrame(projected.base, baseNl, projected.characters, size, {

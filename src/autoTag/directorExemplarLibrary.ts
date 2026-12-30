@@ -1563,6 +1563,88 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
       '男(下层仰躺): boy, <简洁外观>, faceless male, nude, lying on back, head on right, penis, hands on another\'s thighs, mutual#69',
     ],
   },
+  {
+    id: 'D90_nsfw_suspended_congress_side',
+    title: 'NSFW 侧面火车便当 / 站立托臀抱起交合（from side 侧面展示防男主光背挡屏）',
+    priority: 10,
+    anyMatchers: [
+      /(?:火车便当|悬空抱起|抱起做爱|抱起交合|站立托臀|托起臀部.{0,6}(?:进入|插入|交合|顶入))/,
+      /(?:双腿缠.{0,4}腰|挂在.{0,4}腰上|盘在.{0,4}腰).{0,10}(?:站立|抱起|托起|进入|插入|交合|顶入)/,
+    ],
+    cooccurMatchers: [
+      [/(?:抱起|托起|托住臀|举起)/, /(?:双腿缠|盘在腰|挂在腰|揽住脖|勾住脖)/, /(?:站立|进入|插入|顶入|交合|做爱)/],
+      [/(?:双腿下面|胳膊伸到.{0,6}腿|站了起来)/, /(?:抱起|悬空)/, /(?:进入|插入|顶入|交合|做爱|操)/],
+    ],
+    size: 'portrait',
+    directorNote: '站立抱起/火车便当严禁从男主正后方取景（男主宽背会挡掉 60% 画面且遮住女主！）。黄金侧面配方：portrait + cowboy shot + from side + suspended congress, carry sex, standing sex——男主退居画面右侧侧面无脸（faceless male, standing, holding girl, hands on ass, nude, penis），女主居画面左侧清晰露出侧脸、双臂勾颈与双腿盘腰（lifted up, legs wrapped around waist, arms around neck）；若穿着裤装必写 shorts pulled down / pants down, no panties（裙装写 lifted dress / lifted skirt, no panties），绝不隔着完好短裤画插入！',
+    baseTag: '1girl, 1boy, hetero, girl focus, cowboy shot, from side, suspended congress, carry sex, standing sex, sex, vaginal, penetration, penis, indoors, warm ambient lighting',
+    baseNl: 'Seen from a side cowboy shot, the standing faceless man on the right lifts her with both hands under her thighs while she wraps her arms around his neck and legs around his waist.',
+    chars: [
+      '女主(左侧被抱起): girl, <固定外貌与可见上衣>, lifted up, legs wrapped around waist, arms around neck, shorts pulled down, no panties, blush, sweat, heavy breathing, open mouth, target#sex',
+      '男主(右侧侧面托臀): boy, faceless male, standing, holding girl, hands on ass, nude, penis, source#sex',
+    ],
+  },
+  {
+    id: 'D91_nsfw_partially_underwater_handjob',
+    title: 'NSFW 半水下双视角 / 泳池水下背身绕前手交（partially underwater shot + caustics + cowboy shot）',
+    priority: 10,
+    anyMatchers: [
+      /(?:半水下|水下视角|水面上下|水下.{0,8}(?:手交|撸动|套弄|握住|爱抚|交合|进入))/,
+      /(?:泳池|游泳池|池水|海水|水里|水中).{0,10}(?:手交|撸动|套弄|伸进水下|水下握住|绕到身后.{0,6}水下)/,
+    ],
+    cooccurMatchers: [
+      [/(?:泳池|游泳池|温泉池|海水|水面|水里|水下)/, /(?:手交|撸动|套弄|伸入水下|水下握|水面下)/],
+      [/(?:泳池|游泳|池水|温泉池)/, /(?:水下|水面下|水里).{0,10}(?:摸|抓|握|撸|套弄|摩擦|手交|游过来)/],
+    ],
+    size: 'portrait',
+    directorNote: 'NAI 4.5 画半水下截面必须使用原生标签 partially underwater shot, caustics（严禁自造 underwater view edge 等非原生词！），且景别必须开到 cowboy shot 才能同时拍清水面上的脸与水面下的手部互动！背身绕前手交用 from side, cowboy shot, partially underwater shot, caustics（女在身后 behind another, leaning on person, breast press, reach-around, source#handjob, penis grab, whispering；男在右侧 head out of frame, faceless male, leaning forward, pants pull, penis, target#handjob）；正面 POV 水下手交则加 pov, pov crotch 并保持 cowboy shot。',
+    baseTag: '1girl, 1boy, hetero, girl focus, cowboy shot, from side, partially underwater shot, caustics, swimming pool, clear turquoise water, sunlit ripples, outdoors',
+    baseNl: 'In a side partially underwater cowboy shot with sunlit water caustics, she leans against his back from behind whispering near his ear while reaching around underwater to stroke him.',
+    chars: [
+      '女主(左侧身后绕前): girl, <固定外貌与泳装>, partially submerged, standing, behind another, leaning on person, breast press, reach-around, source#handjob, penis grab, whispering, blush, looking at another',
+      '男主(右侧前倾受控): boy, head out of frame, faceless male, partially submerged, hunched over, leaning forward, pants pull, penis, target#handjob',
+    ],
+  },
+  {
+    id: 'D92_nsfw_upside_down_missionary_legs_lift',
+    title: 'NSFW 倒置仰拍抬腿正身位（dutch angle + upside-down + legs lift + leg grab 强张力俯角）',
+    priority: 9,
+    anyMatchers: [
+      /(?:倒置视角|上下颠倒|抬腿正身|架起双腿.{0,8}(?:进入|插入|顶入|交合|传教士))/,
+      /(?:抓着.{0,4}双腿|抓住.{0,4}脚踝).{0,8}(?:抬高|折起|分开).{0,8}(?:进入|插入|传教士|顶入)/,
+    ],
+    cooccurMatchers: [
+      [/(?:仰卧|仰躺|躺在床上)/, /(?:抓起|架起|高抬|折起).{0,6}(?:双腿|腿)/, /(?:传教士|正身|正面进入|插入|交合)/],
+    ],
+    size: 'landscape',
+    directorNote: '正面抬腿传教士需要极强视觉张力时，使用 front view, dutch angle, upside-down, full body 让仰躺女主倒置居于画面下方前景、男主位于上方无脸出框（head out of frame, faceless male），同时清晰交代 folded legs, spread legs, legs lift, leg grab 与女主仰头沉醉表情（严禁添加 speed line / motion blur）。',
+    baseTag: '1girl, 1boy, hetero, girl focus, front view, dutch angle, upside-down, full body, sex, vaginal, penis, pussy, indoors, bedroom, on bed, warm dim lighting',
+    baseNl: 'From a tilted upside-down front angle on the bed, the faceless man above grips her lifted folded legs wide open during penetration while she lies inverted in the lower foreground.',
+    chars: [
+      '女主(下方倒置仰躺): girl, <固定外貌>, nude, lying, on back, folded legs, spread legs, legs lift, blush, sweat, heavy breathing, parted lips, target#sex',
+      '男主(上方抓腿): boy, head out of frame, faceless male, nude, leg grab, penis, source#sex',
+    ],
+  },
+  {
+    id: 'D93_nsfw_imminent_penetration_hugging_legs_pov',
+    title: 'NSFW 正身抱腿分穴预备插入 POV（from above + hugging own legs + spread pussy + imminent penetration）',
+    priority: 10,
+    anyMatchers: [
+      /(?:抱腿.{0,8}(?:分穴|掰开|抵住|预备插入|即将插入))/,
+      /(?:掰开|拨开|分开).{0,6}(?:花唇|阴唇|私处|内裤|泳衣).{0,8}(?:抵住|对准|顶在入口|即将插入|准备进入)/,
+    ],
+    cooccurMatchers: [
+      [/(?:仰躺|仰卧|抱住双腿|蜷起双腿|抬起双腿)/, /(?:掰开|拨开|分开).{0,4}(?:私处|花穴|内裤|泳衣)/, /(?:抵住|对准|顶在入口|准备进入|即将插入)/],
+    ],
+    size: 'portrait',
+    directorNote: '第一人称俯视「抱腿分穴、龟头抵在入口即将插入」黄金定格：使用 pov, from above, cowboy shot 俯拍仰躺女主（lying on back, hugging own legs, legs up, folded legs, soles, panties aside / swimsuit aside, pussy, clitoris），前景仅露男主一只分穴的手与勃起顶端（pov hand, spread pussy, penis, erection, imminent penetration），精准定格未完全进入前的紧张停顿，不写已插入的 sex/vaginal。',
+    baseTag: '1girl, 1boy, hetero, girl focus, pov, from above, cowboy shot, imminent penetration, pussy, penis, indoors, bedroom, on bed, soft natural lighting',
+    baseNl: 'From a first-person overhead view, she lies back hugging her folded legs up in flustered surprise while the viewer hand parts her aside and poises right at the entrance.',
+    chars: [
+      '女主(仰躺抱腿惊慌): girl, <固定外貌与可见衣着>, lying on back, hugging own legs, legs up, folded legs, soles, panties aside, pussy, clitoris, sweat, blush, surprised, open mouth',
+      '男主(前景手与下身): boy, head out of frame, pov crotch, pov hand, spread pussy, penis, erection, imminent penetration',
+    ],
+  },
 ];
 
 export interface DirectorExemplarScanOptions {
@@ -1574,7 +1656,7 @@ export interface DirectorExemplarScanOptions {
   lockedSize: Orientation | null;
   /** 每楼最多注入几张完整范例卡（默认 3，硬上限防撑爆上下文） */
   maxExemplars?: number;
-  /** 用户在「自定义提示词」中编辑的范例库文本；留空则使用内置 89 套默认库。 */
+  /** 用户在「自定义提示词」中编辑的范例库文本；留空则使用内置 93 套默认库。 */
   customLibraryText?: string;
 }
 
@@ -1618,7 +1700,7 @@ function parseMatcherToken(raw: string): RegExp[] {
     .map(part => new RegExp(escapeRegexLiteral(part), 'i'));
 }
 
-/** 将内置导演总则与全部 89 套范例卡序列化为易读可编辑的纯文本格式（供设置页「自定义提示词」编辑）。 */
+/** 将内置导演总则与全部 93 套范例卡序列化为易读可编辑的纯文本格式（供设置页「自定义提示词」编辑）。 */
 export function serializeDirectorExemplarsToText(
   exemplars: readonly DirectorExemplar[] = DIRECTOR_EXEMPLARS,
   preamble: readonly string[] = DEFAULT_DIRECTOR_PREAMBLE,

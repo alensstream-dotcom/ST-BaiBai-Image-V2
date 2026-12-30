@@ -1,5 +1,5 @@
-import { tokenKey } from '@/autoTag/visibilityMask';
-import { explicitHairLength, inferTiedHairAnchor } from './appearancePool';
+import { isColorTrait, tokenKey } from '@/autoTag/visibilityMask';
+import { isMixedHairLength, explicitHairLength, inferTiedHairAnchor } from './appearancePool';
 import { groupWeightedTags } from './captionBudget';
 
 const HAIR_DOWN = /\b(?:hair down|loose (?:messy )?hair(?! strands)|untied hair|hair untied|hair spread)\b/;
@@ -44,19 +44,42 @@ export function frameHair(hair: string, changes: readonly string[]) {
   }).filter(Boolean);
 }
 
+function members(tags: readonly string[]) {
+  return tags.flatMap((tag, index) => tag.startsWith('-') ? []
+    : tokenKey(tag).split(',').map(part => ({ key: part.trim(), index })));
+}
+
+export function hasNativeHairAnchor(tags: readonly string[]) {
+  return members(tags).some(({ key }) => /^(?:(?:very )?(?:long|short)|medium) hair$/.test(key));
+}
+
 export function deriveRenderHair(fixedHair: string, changes: readonly string[], inferTiedLength = true) {
   const fixed = frameHair(fixedHair, []);
   const hair = frameHair(fixedHair, changes);
   const ownStyles = changes.filter(tag => isSelfHairChange(tag) && !isLooseHairChange(tag));
   const explicit = changes.filter(tag => explicitHairLength(tag) && !/\b(?:another['’]s|her|his|their)\b/.test(tokenKey(tag)));
   const pieces = [...hair, ...ownStyles];
-  if (!hair.some(explicitHairLength)) pieces.push(...explicit);
-  const descriptiveIndex = pieces.findIndex(tag => DESCRIPTIVE_LENGTH.test(tokenKey(tag)) && explicitHairLength(tag));
-  const length = descriptiveIndex < 0 ? undefined : explicitHairLength(pieces[descriptiveIndex]);
-  const nativeAnchor = length && `${length} hair`;
-  if (nativeAnchor && !pieces.some(tag => tokenKey(tag) === nativeAnchor)) pieces.splice(descriptiveIndex + 1, 0, nativeAnchor);
-  const inferred = !inferTiedLength || pieces.some(explicitHairLength) ? undefined
-    : inferTiedHairAnchor(pieces) ?? inferTiedHairAnchor(fixed);
+  if (!members(hair).some(({ key }) => explicitHairLength(key))) pieces.push(...explicit);
+  const positive = members(pieces);
+  const keys = positive.map(part => part.key);
+  const mixed = isMixedHairLength(keys);
+  let nativeAnchor: string | undefined;
+  if (!mixed && !hasNativeHairAnchor(pieces)) {
+    const lengths = positive.flatMap(({ key, index }) => {
+      if (/^medium[- ]/.test(key) && isColorTrait(key.slice(7), 'hair')) return [];
+      const length = explicitHairLength(key);
+      return length ? [{ key, index, length }] : [];
+    });
+    const winner = lengths.find(({ key }) => DESCRIPTIVE_LENGTH.test(key))
+      ?? lengths.find(({ key }) => /\b(?:long|medium|short)\b/.test(key))
+      ?? lengths[0];
+    if (winner) {
+      nativeAnchor = winner.length + ' hair';
+      pieces.splice(winner.index + 1, 0, nativeAnchor);
+    }
+  }
+  const inferred = !inferTiedLength || mixed || keys.some(explicitHairLength) ? undefined
+    : inferTiedHairAnchor(keys) ?? inferTiedHairAnchor(fixed.filter(tag => !tag.startsWith('-')));
   if (inferred) pieces.push(inferred.tag);
   const unique = new Map<string, string>();
   for (const tag of pieces) {

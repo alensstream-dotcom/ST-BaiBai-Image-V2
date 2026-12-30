@@ -9,8 +9,8 @@ import {
 import { analyzeNonInteractiveObserver, normalizeInteractionTag } from './protocol';
 
 describe('directorExemplarLibrary', () => {
-  it('ships 89 distinct single-prototype director exemplars with unique ids', () => {
-    expect(DIRECTOR_EXEMPLARS).toHaveLength(89);
+  it('ships 93 distinct single-prototype director exemplars with unique ids', () => {
+    expect(DIRECTOR_EXEMPLARS).toHaveLength(93);
     const ids = new Set(DIRECTOR_EXEMPLARS.map(e => e.id));
     expect(ids.size).toBe(DIRECTOR_EXEMPLARS.length);
   });
@@ -154,10 +154,10 @@ describe('directorExemplarLibrary', () => {
     expect(deepKiss.text).toContain('three-quarter view');
   });
 
-  it('round-trips all 89 built-in exemplars via editable text and applies custom cards / wildcards / raw notes', () => {
+  it('round-trips all 93 built-in exemplars via editable text and applies custom cards / wildcards / raw notes', () => {
     expect(DEFAULT_DIRECTOR_EXEMPLARS_TEXT).toBe(serializeDirectorExemplarsToText());
     const parsed = parseDirectorExemplarsText(DEFAULT_DIRECTOR_EXEMPLARS_TEXT);
-    expect(parsed.exemplars).toHaveLength(89);
+    expect(parsed.exemplars).toHaveLength(93);
     expect(parsed.preamble.length).toBeGreaterThanOrEqual(4);
 
     // 自定义新增一张姿势范例卡（支持普通中文词 + * 必中）
@@ -307,6 +307,10 @@ Base.nl: Soft light fills the frame.
       ['阳光下的户外网球场里，他站立托起她一条腿单腿高举进入交合。', 'D87_nsfw_standing_leg_lift_outdoor', 'standing sex, leg lift'],
       ['昏暗房间里红绳将她单腿悬吊高抬，做着绳艺龟甲缚与股绳的侧后入交合。', 'D88_nsfw_shibari_bondage_sex', 'shibari, bondage, red rope'],
       ['床上两人摆出六九式姿势互相口交，她倒趴在他身上嘴对准下身同时被舔。', 'D89_nsfw_sixtynine_clean', 'mutual#69'],
+      ['他站立双手托起她的臀部将她悬空抱起，她双腿缠住他的腰做着火车便当交合。', 'D90_nsfw_suspended_congress_side', 'from side, suspended congress'],
+      ['清澈泳池里她绕到他身后贴在背上，双手伸进水下绕到前面给他手交撸动。', 'D91_nsfw_partially_underwater_handjob', 'partially underwater shot, caustics'],
+      ['床上她仰躺着被他高高抓起双腿折起分开，倒置视角下正面进入传教士交合。', 'D92_nsfw_upside_down_missionary_legs_lift', 'dutch angle, upside-down'],
+      ['她仰躺在床上害羞地抱住双腿，他伸手拨开内裤掰开花唇将硬物抵在入口即将插入。', 'D93_nsfw_imminent_penetration_hugging_legs_pov', 'hugging own legs, legs up'],
     ];
 
     for (const [story, expectedId, expectedSnippet] of cases) {

@@ -4,7 +4,7 @@ import { randomUuid } from '@/randomUuid';
 import type { ImageCharacterPrompt } from '@/autoTag/protocol';
 import { isPartialObserverBlock, isRemoteObserverFraming, observerView } from '@/autoTag/protocol';
 import {
-  hasDepthSeparation, INDEPENDENT_PAIR_RE, PAIR_CLOSE_FRAMING_RE, PAIR_CONTACT_RE, PAIR_TIGHT_GEOMETRY_RE,
+  analyzePovObserverPair, geometryKeys, hasDepthSeparation, INDEPENDENT_PAIR_RE, PAIR_CLOSE_FRAMING_RE, PAIR_CONTACT_RE, PAIR_TIGHT_GEOMETRY_RE,
   parseHorizontalSlot, REMOTE_COMPOSITION_RE,
 } from '@/autoTag/frameGeometry';
 import { tokenKey } from '@/autoTag/visibilityMask';
@@ -603,6 +603,22 @@ export function resolveNaiCoords(
   const spread = (mode: 'group' | 'weapon' | 'pair', xs: number[], reason: string) => ({
     mode, useCoords: true, xs, reason,
   });
+  const pair = isNai45(model) && analyzePovObserverPair(characters);
+  if (pair) {
+    const keys = [base, ...characters.map(ch => ch.tag)].flatMap(geometryKeys);
+    const prose = [baseNl, ...characters.map(ch => ch.nl)].join(', ');
+    const combined = [...keys, prose].join(', ').replace(/[_-]/g, ' ');
+    if (PAIR_CLOSE_FRAMING_RE.test(combined)) return centered('close-framing');
+    const depth = hasDepthSeparation(keys, prose) || (/\bforeground\b/i.test(prose) && /\bbackground\b/i.test(prose));
+    if (depth || REMOTE_COMPOSITION_RE.test(combined) || isRemoteObserverFraming(combined)) return centered('depth');
+    // Only the partial-observer layout allows these mild cues.
+    const contact = combined.replace(/\b(?:pov|head out of frame|holding hands|hands held|hand clutching|gripping bar)\b/gi, '');
+    if (CLOSE_CONTACT_RE.test(contact) || GROUP_CONTACT_RE.test(contact) || PAIR_CONTACT_RE.test(contact)
+      || /\b(?:carr(?:y|ies|ying)|embraces?|hugs|kisses|restrains?|supports?|covering (?:\S+ ){0,2}mouth|lap|straddl\w*|intimate|entangled|entwined|intertwined|grind\w*|intercourse|anal|missionary|cowgirl|doggystyle)\b/i.test(contact)) {
+      return centered('group-contact');
+    }
+    return spread('pair', characters.map((_, i) => i === pair.left ? 0.3 : i === pair.right ? 0.7 : 0.5), 'pov-observer-pair');
+  }
   if (characters.length >= 3) {
     const combined = [base, ...characters.map(c => c.tag)].join(', ').replace(/[_-]/g, ' ');
     if (CLOSE_CONTACT_RE.test(combined) || GROUP_CONTACT_RE.test(combined)) return centered('group-contact');
@@ -670,7 +686,7 @@ export function analyzeNaiFrameBudget(nai: NaiRunConfig, values: NaiGenerateValu
   return {
     artistEstimated, qualityEstimated, sceneEstimated, baseNlWords, characterEstimated, totalEstimated,
     styleRisk: placement.hasMisplacedArtists || placement.styleConflicts.length > 0 || analyzeQualityTags(quality).length > 0,
-    coordsRisk: characters.length >= 3 && !shouldSpreadGroupCoords(values.prompt, characters, values.size ?? 'portrait'),
+    coordsRisk: characters.length >= 3 && !resolveNaiCoords(values.prompt, values.nl ?? '', characters, values.size ?? 'portrait', nai.model).useCoords,
   };
 }
 
