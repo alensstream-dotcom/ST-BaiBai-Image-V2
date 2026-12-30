@@ -5,6 +5,7 @@ import { witnessesEnabled, nextEnabled, isColorTrait, tokenKey } from '@/autoTag
 import { storyBeats, isOtherWorld } from '@/autoTag/wardrobeScene';
 import { scrubVisualNl, scrubVisualTags } from './visualEffects';
 import { hasFrameMirror, isBackViewEyeDetail, shouldHideEyesInBackView, stripBackViewEyeNl } from './frameGeometry';
+import { expandSafeBustTags } from '@/v3/appearancePool';
 import { FORBIDDEN_SUBTAG, serializeImageTag } from '@/st/imageTagRegex';
 import {
   CHAR_TAG_FIELDS,
@@ -382,9 +383,18 @@ export function contactKey(tag: string) {
 }
 
 const INTERACTION_WEIGHT = /^([+-]?(?:\d+\.?\d*|\.\d+)::)(.+)::$/s;
+const NEGATIVE_WEIGHT_RE = /^-\d*(?:\.\d+)?::/;
 const INTERACTION_ROLE = /^(source|target|mutual)\s*#\s*(.*)$/i;
 const INVALID_INTERACTION = /^(?:(?:(?:the )?other|another)(?: (?:person|girl|boy|woman|man))?|each other|someone|somebody|anyone|nobody|he|she|they|it|him|her|them|his|hers|their|you|your|me|us|self|partner|girl|boy|[cwse]\d+|undressing|looking at another|(?:[\w-]+ )*focus|(?:extreme )?close[ -]?up|portrait|(?:upper|lower|full) body|(?:in|on|at) (?:the )?(?:left|right|center)|(?:front|back|side) view)$/;
+const NON_INTERACTION_STATE = /^(?:(?:very|slightly|visibly|still|already|deeply|quietly|softly) )*(?:exhausted|tired|sleepy|shy|nervous|flushed|blushing|crying|smiling|shocked|startled|angry|scared|happy|sad|dizzy|panting|trembling|sweating|asleep|sleeping|unconscious|collapsed|unaware|relaxed|calm|relieved|breathing|gasping|sighing)\b/;
+const NON_NATIVE_PASSIVE = /^(?:received|touched|being)\b/;
+const NON_NATIVE_HANDOFF = /^(?:extending|offering|handing|passing|receiving|accepting|reaching (?:under|into))\b/;
 const NON_NATIVE_ACTION = /^(?:(?:helping (?:to )?)?(?:undress(?:ing)?|(?:remove|take off|taking off|removing) (?:\w+['’]s )?.+)|(?:(?:one|both|left|right) )?hands? on (?:another['’]s|her|his|their) .+|(?:holding|carrying|wielding) (?:[\w-]+ )*(?:cup|book|umbrella|sword|dagger|phone|bag)|(?:pulling|tugging|grabbing|touching|hands? on) (?:the )?(?:coat|jacket|blazer|cardigan)|(?:looking|facing|standing|walking|smiling)(?: .+)?)$/;
+const NAMED_PAIR_ACTION = /^(?:hug(?:s|ging)?(?: from behind)?|(?:french |deep )?kiss(?:ing)?|headpat(?:s|ting)?|shoulder pat|(?:[\w-]+ )?massage|piggyback|princess carry|feeding|offer|kabedon|sitting on lap|lap pillow|holding hands|foot licking|breast grab|breast sucking|cunnilingus|fingering|sex|vaginal|anal|(?:cooperative )?fellatio|deepthroat|(?:performing )?oral|licking penis|handjob|nursing handjob|footjob|two-footed footjob|paizuri|thighjob|armpit sex|licking testicles|sucking testicles|leg lock|behind another|nipple tweak|facing another|head on another['’]s shoulder|spanking|whipping|straddling|leash|collar|sword fighting)$/;
+const POSITIONED_CONTACT = /^(?:hands? (?:on|over) another['’]s|hand on shoulder|hand covering phone bottom|arms? around (?:waist|another['’]s))\b/;
+const CONTACT_RECIPIENT = /\b(?:another|someone|face|head|hair|cheeks?|ears?|lips?|neck|shoulders?|arms?|forearms?|wrists?|hands?|fingers?|waist|hips?|legs?|knees?|feet|ankles?|back|chest|breasts?|collar|clothes|twin ?tails?|tears|sweat)\b/;
+const FEMALE_INITIATED_ACT = /^(?:fellatio|deepthroat|licking penis|paizuri|handjob|nursing handjob|footjob|two-footed footjob|thighjob|armpit sex|licking testicles|sucking testicles)$/;
+const MALE_INITIATED_ACT = /^(?:cunnilingus|breast sucking|vaginal|deep penetration)$/;
 const ACTION_ALIASES: Record<string, string> = {
   hairpat: 'headpat',
   "holding another's hand": 'holding hands',
@@ -397,8 +407,55 @@ const ACTION_ALIASES: Record<string, string> = {
   'sucking nipples': 'breast sucking',
 };
 
+function canMirrorAction(action: string): boolean {
+  const key = tokenKey(action).replaceAll('’', "'");
+  const words = key.split(' ');
+  if (words.length > 5 || OUT_OF_FRAME_CUE.test(key) || /\b(?:own|herself|himself|oneself|themself|themselves)\b/.test(key)) return false;
+  if (NAMED_PAIR_ACTION.test(key) || POSITIONED_CONTACT.test(key)) return true;
+  const verb = contactVerb(words[0]) ?? contactVerb(words[words.length - 1]);
+  const knownVerb = verb || /^(?:carrying|carry|lifting|wiping|wipe|massaging|massage)$/.test(words[0]);
+  if (!knownVerb) return false;
+  return (verb !== 'hold' && words.length === 1) || CONTACT_RECIPIENT.test(key);
+}
+
+function fixFixedAsymmetricDirections(chars: { tags: string[] }[], baseTags: readonly string[]) {
+  if (chars.length !== 2) return;
+  const [a, b] = chars;
+  const aFemale = a.tags.some(t => /^girl$/i.test(tokenKey(t)));
+  const bFemale = b.tags.some(t => /^girl$/i.test(tokenKey(t)));
+  const aMale = a.tags.some(isMaleTag);
+  const bMale = b.tags.some(isMaleTag);
+  if (!((aFemale && bMale) || (aMale && bFemale))) return;
+  const allText = [...baseTags, ...a.tags, ...b.tags].map(tokenKey).join(', ');
+  if (/\b(?:pegging|futanari|strap[- ]?on)\b/.test(allText)) return;
+
+  const flipRole = (tag: string, expectedRole: 'source' | 'target') => {
+    const weight = tag.match(INTERACTION_WEIGHT);
+    const inner = weight?.[2] ?? tag;
+    const m = inner.match(/^(source|target)#(.+)$/i);
+    if (!m || m[1].toLowerCase() === expectedRole) return tag;
+    const next = `${expectedRole}#${m[2].trim()}`;
+    return weight ? `${weight[1]}${next}::` : next;
+  };
+
+  for (const ch of chars) {
+    const isFemale = ch.tags.some(t => /^girl$/i.test(tokenKey(t)));
+    ch.tags = ch.tags.map(tag => {
+      const weight = tag.match(INTERACTION_WEIGHT);
+      const inner = weight?.[2] ?? tag;
+      const m = inner.match(/^(source|target)#(.+)$/i);
+      if (!m) return tag;
+      const actionKey = tokenKey(m[2]).replaceAll('’', "'");
+      if (FEMALE_INITIATED_ACT.test(actionKey)) return flipRole(tag, isFemale ? 'source' : 'target');
+      if (MALE_INITIATED_ACT.test(actionKey)) return flipRole(tag, isFemale ? 'target' : 'source');
+      return tag;
+    });
+  }
+}
+
 export function normalizeInteractionTag(tag: string): string | undefined {
   const raw = tag.trim();
+  if (NEGATIVE_WEIGHT_RE.test(raw)) return raw;
   const weight = raw.match(INTERACTION_WEIGHT);
   const inner = weight?.[2] ?? raw;
   const plainKey = tokenKey(inner).replaceAll('’', "'");
@@ -408,17 +465,21 @@ export function normalizeInteractionTag(tag: string): string | undefined {
   const match = inner.match(INTERACTION_ROLE);
   if (!match) return raw;
   const role = match[1].toLowerCase();
-  const body = tokenKey(match[2]).replaceAll('’', "'");
-  if (!/^(?:69|[a-z][a-z0-9 '-]*)$/.test(body) || INVALID_INTERACTION.test(body) || /\b[cwse]\d+\b/.test(body)) return;
-  const alias = Object.hasOwn(ACTION_ALIASES, body) ? ACTION_ALIASES[body] : undefined;
+  const rawBody = match[2].trim();
+  const body = tokenKey(rawBody).replaceAll('’', "'");
+  if (!/^(?:69|[a-z][a-z0-9 '-]*)$/.test(body) || INVALID_INTERACTION.test(body) || NON_NATIVE_PASSIVE.test(body) || /\b[cwse]\d+\b/.test(body)) return;
   const wrap = (value: string) => weight ? weight[1] + value + '::' : value;
+  if (NON_INTERACTION_STATE.test(body)) return role === 'target' ? undefined : wrap(rawBody);
+  if (NON_NATIVE_HANDOFF.test(body)) return wrap(rawBody);
+  if (body === 'interlocked fingers') return wrap('mutual#interlocked fingers');
+  const alias = Object.hasOwn(ACTION_ALIASES, body) ? ACTION_ALIASES[body] : undefined;
   if (alias) return wrap(role + '#' + alias);
-  if (body === "hand on another's shoulder") return raw;
+  if (body === "hand on another's shoulder" || body === "head on another's shoulder" || body === 'facing another') return raw;
   const words = body.split(' ').length;
   if (NON_NATIVE_ACTION.test(body) || words > 5 || (role === 'mutual' && words >= 4)) {
     return role === 'target' ? undefined : wrap(body);
   }
-  return /\s#|#\s/.test(match[0]) ? wrap(role + '#' + match[2].trim()) : raw;
+  return /\s#|#\s/.test(match[0]) ? wrap(role + '#' + rawBody) : raw;
 }
 
 function interactionFamily(tag: string) {
@@ -846,9 +907,10 @@ export function lintAndFixFrame(
       value = value.replace(chineseLettering, '').replace(/\s+([.,!?])/g, '$1').replace(/\s{2,}/g, ' ').trim();
       if (/^(?:[+-]?[\d.]+::::|[.,!?])$/.test(value)) return '';
     }
-    return inCombat ? value : value.replace(bloodOnBed, 'tiny faint red spot');
+    return inCombat || NEGATIVE_WEIGHT_RE.test(value) ? value : value.replace(bloodOnBed, 'tiny faint red spot');
   };
-  const splitTags = (s: string) => s.split(',').flatMap(t => {
+  // 负权重组里的逗号不结束标签，避免把后续组员当正向词改写。
+  const splitTags = (s: string) => (s.match(/\s*-\d*(?:\.\d+)?::[\s\S]*?::(?=\s*(?:,|$))|[^,]+/g) ?? []).flatMap(t => {
     const cleaned = cleanVisualText(t.trim());
     const tag = normalizeInteractionTag(cleaned);
     if (cleaned && !tag && !removedInvalidInteractions.includes(cleaned)) removedInvalidInteractions.push(cleaned);
@@ -1116,15 +1178,16 @@ export function lintAndFixFrame(
     baseTags.splice(insertAt, 0, 'hetero');
   }
 
-  // 清洗上下文重写过的标签，再让有效的主动与被动动作配对。
+  // 清洗上下文重写过的标签，纠偏固定不对称亲密方向，再让有效的主动与被动动作配对。
   normalizeFrameInteractions(chars, removedInvalidInteractions).forEach((ch, index) => { chars[index].tags = ch.tags; });
+  fixFixedAsymmetricDirections(chars, baseTags);
   if (chars.length === 2) {
     const [a, b] = chars;
     const syncPair = (from: typeof a, to: typeof b) => {
       const existing = new Set(to.tags.map(contactKey));
       for (const t of from.tags) {
         const match = (t.match(INTERACTION_WEIGHT)?.[2] ?? t).match(/^(source|target)#(.+)$/i);
-        if (!match) continue;
+        if (!match || !canMirrorAction(match[2])) continue;
         const want = (match[1].toLowerCase() === 'source' ? 'target#' : 'source#') + match[2].trim();
         const key = contactKey(want);
         if (existing.has(key)) continue;
@@ -1433,7 +1496,7 @@ export function lintAndFixFrame(
     if (!stillPov && cleanedNl) {
       cleanedNl = cleanedNl.replace(/\breaching(?:\s+symmetrically)?\s+from\s+(?:the\s+)?(?:bottom|lower)\s+left\s+and\s+(?:bottom|lower)\s+right\b/gi, 'reaching forward symmetrically');
     }
-    return { name: ch.name, tag: dedup(cTags).join(', '), nl: cleanedNl };
+    return { name: ch.name, tag: dedup(expandSafeBustTags(cTags)).join(', '), nl: cleanedNl };
   });
 
   return { tag: dedup(baseTags).join(', '), nl: baseNl, characters: fixedChars, size };

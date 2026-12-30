@@ -9,8 +9,8 @@ import {
 import { analyzeNonInteractiveObserver, normalizeInteractionTag } from './protocol';
 
 describe('directorExemplarLibrary', () => {
-  it('ships 87 distinct single-prototype director exemplars with unique ids', () => {
-    expect(DIRECTOR_EXEMPLARS).toHaveLength(87);
+  it('ships 89 distinct single-prototype director exemplars with unique ids', () => {
+    expect(DIRECTOR_EXEMPLARS).toHaveLength(89);
     const ids = new Set(DIRECTOR_EXEMPLARS.map(e => e.id));
     expect(ids.size).toBe(DIRECTOR_EXEMPLARS.length);
   });
@@ -154,10 +154,10 @@ describe('directorExemplarLibrary', () => {
     expect(deepKiss.text).toContain('three-quarter view');
   });
 
-  it('round-trips all 87 built-in exemplars via editable text and applies custom cards / wildcards / raw notes', () => {
+  it('round-trips all 89 built-in exemplars via editable text and applies custom cards / wildcards / raw notes', () => {
     expect(DEFAULT_DIRECTOR_EXEMPLARS_TEXT).toBe(serializeDirectorExemplarsToText());
     const parsed = parseDirectorExemplarsText(DEFAULT_DIRECTOR_EXEMPLARS_TEXT);
-    expect(parsed.exemplars).toHaveLength(87);
+    expect(parsed.exemplars).toHaveLength(89);
     expect(parsed.preamble.length).toBeGreaterThanOrEqual(4);
 
     // 自定义新增一张姿势范例卡（支持普通中文词 + * 必中）
@@ -305,6 +305,8 @@ Base.nl: Soft light fills the frame.
       ['她悄悄钻到办公桌下跪着深喉口交，仰起头从桌下直直望着上方。', 'D85_nsfw_under_table_oral', 'under table, from above'],
       ['健身房瑜伽垫上她穿着运动内衣做鸽子式韧带拉伸，双臂高举微微出汗。', 'D86_solo_yoga_stretch_flexible', 'yoga mat, stretching, pigeon pose'],
       ['阳光下的户外网球场里，他站立托起她一条腿单腿高举进入交合。', 'D87_nsfw_standing_leg_lift_outdoor', 'standing sex, leg lift'],
+      ['昏暗房间里红绳将她单腿悬吊高抬，做着绳艺龟甲缚与股绳的侧后入交合。', 'D88_nsfw_shibari_bondage_sex', 'shibari, bondage, red rope'],
+      ['床上两人摆出六九式姿势互相口交，她倒趴在他身上嘴对准下身同时被舔。', 'D89_nsfw_sixtynine_clean', 'mutual#69'],
     ];
 
     for (const [story, expectedId, expectedSnippet] of cases) {

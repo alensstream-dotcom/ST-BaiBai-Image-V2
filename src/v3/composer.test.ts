@@ -1079,11 +1079,17 @@ describe('W5-7 公共场景只在当前帧恢复常服', () => {
     expect(shot).toEqual(before);
     expect(compose(shot, { scene: ['bathroom'] }).characters[0].tag).toBe('boy, nude');
   });
-  it.each(['bedroom', 'bathroom', 'shower', 'bathtub', 'hotel', 'motel', 'bedsheets', 'mattress', 'standing sex',
-    'sex from behind', 'foot licking', 'handjob', 'undressing', 'uncensored', 'nsfw', 'nude', 'naked'])(
+  it.each(['bedroom', 'bathroom', 'shower', 'bathtub', 'hotel', 'motel', 'bedsheets', 'mattress',
+    'foot licking', 'undressing', 'uncensored', 'nsfw', 'nude', 'naked'])(
     '同时出现公共地点和 %s 时不恢复', cue => {
       const frame = compose(shot, { scene: ['archive room', cue] });
       expect(frame.characters[0].tag).toBe('boy, nude');
+    },
+  );
+  it.each(['standing sex', 'sex from behind', 'handjob'])(
+    '同时出现公共地点和 %s 时不恢复且补齐男角下身锚点', cue => {
+      const frame = compose(shot, { scene: ['archive room', cue] });
+      expect(frame.characters[0].tag).toBe('boy, nude, penis');
     },
   );
   it('从场景、角色动作和 NL 识别地点或明确行为，未命中地点不恢复', () => {
@@ -1091,7 +1097,7 @@ describe('W5-7 公共场景只在当前帧恢复常服', () => {
     expect(tag({ nl: 'At the BUS station.' })).toContain('green shirt');
     expect(tag({ actors: [actor('C01', 'inside classroom')] })).toContain('green shirt');
     expect(tag({ actors: [{ ref: 'C01', motion: [], nl: 'She waits at the cafe.' }] })).toContain('green shirt');
-    expect(tag({ scene: ['office'], actors: [actor('C01', 'target#sex')] })).toBe('boy, nude, source#sex');
+    expect(tag({ scene: ['office'], actors: [actor('C01', 'target#sex')] })).toBe('boy, nude, penis, source#sex');
     expect(tag({ scene: ['library'], actors: [{ ref: 'C01', motion: [], nl: 'In a hotel.' }] })).toBe('boy, nude');
     expect(tag({ scene: ['indoors'] })).toBe('boy, nude');
   });
@@ -1133,7 +1139,7 @@ describe('W5-7 公共场景只在当前帧恢复常服', () => {
     expect(arms('library')).toBe('boy, head out of frame, pov hands, green sleeves');
     expect(arms('library', empty)).toBe('boy, head out of frame, pov hands, long sleeves');
     expect(arms('bedroom')).toBe('boy, head out of frame, pov hands, bare arms');
-    expect(arms('archive room, standing sex')).toBe('boy, head out of frame, pov hands, bare arms');
+    expect(arms('archive room, standing sex')).toBe('boy, head out of frame, pov hands, bare arms, pov crotch, penis');
     expect(arms('library', { ...wardrobe, state: ['shirtless'] })).toBe('boy, head out of frame, pov hands, green sleeves');
     expect(arms('library', wardrobe, 'pov hands, shirtless')).toBe('boy, head out of frame, pov hands, shirtless');
   });
@@ -1755,5 +1761,104 @@ describe('Hair length and wardrobe visibility', () => {
     expect(run('black trousers')).toContain('bath towel');
     expect(run('black trousers')).not.toMatch(/shorts|trousers/);
     expect(run('wearing bath towel over blue shorts')).toContain('bath towel, blue shorts');
+  });
+
+  it('v3.5.8: preserves POV observer intimate lower-body tags instead of stripping male block to solo (F30_0 / F30_5)', () => {
+    const nudeGirl = { ...girl, wardrobe: mergeWardrobe(undefined, { mode: 'undress_all' }, 1) };
+    const nudeBoy = { ...boy, wardrobe: mergeWardrobe(undefined, { mode: 'undress_all' }, 1) };
+    const povOral = compose({ camera: 'pov', viewerId: 'C02', characters: [nudeBoy, nudeGirl], shotSize: 'upper body' }, {
+      scene: ['pov', 'from above', 'upper body', 'fellatio', 'bedroom'],
+      nl: 'Looking down on the bed, the girl pauses beside his erect penis.',
+      actors: [
+        actor('C02', 'head out of frame', 'pov crotch', 'erection', 'penis', 'lying on bed'),
+        actor('C01', 'on stomach', 'leaning forward', 'source#fellatio', 'looking up at viewer'),
+      ],
+    });
+    expect(povOral.tag).toContain('1boy');
+    expect(povOral.tag).toContain('pov crotch');
+    expect(povOral.tag).not.toContain('solo');
+    const maleOral = povOral.characters.find(c => c.name === boy.canonical)!;
+    expect(maleOral).toBeDefined();
+    expect(maleOral.tag).toContain('pov crotch');
+    expect(maleOral.tag).toContain('penis');
+
+    const povMissionary = compose({ camera: 'pov', viewerId: 'C02', characters: [nudeBoy, nudeGirl], shotSize: 'cowboy shot' }, {
+      scene: ['pov', 'from above', 'cowboy shot', 'vaginal', 'missionary', 'bedroom'],
+      actors: [
+        actor('C02', 'head out of frame', 'pov crotch', 'source#vaginal', 'thrusting hips', 'penis inserted'),
+        actor('C01', 'lying on back', 'spread legs', 'target#vaginal', 'looking up at viewer'),
+      ],
+    });
+    const maleMiss = povMissionary.characters.find(c => c.name === boy.canonical)!;
+    expect(maleMiss.tag).toContain('pov crotch');
+    expect(maleMiss.tag).toContain('penis');
+  });
+
+  it('v3.5.8: synthesizes POV male anchor when omitted and anchors third-person cowgirl / clothed handjob without over-stripping bulge frames', () => {
+    const nudeGirl = { ...girl, wardrobe: mergeWardrobe(undefined, { mode: 'undress_all' }, 1) };
+    const nudeBoy = { ...boy, wardrobe: mergeWardrobe(undefined, { mode: 'undress_all' }, 1) };
+
+    // F20_4: POV handjob where LLM forgot to put C02 into visible
+    const povMissingBoy = compose({ camera: 'pov', viewerId: 'C02', characters: [nudeGirl], shotSize: 'upper body' }, {
+      scene: ['pov', 'from above', 'upper body', 'study room'],
+      nl: 'Looking down, her hand wraps timidly around the wet erect penis in the foreground.',
+      actors: [actor('C01', 'sitting on floor', 'handjob', 'holding penis', 'looking at penis')],
+    });
+    expect(povMissingBoy.tag).toContain('1boy');
+    expect(povMissingBoy.tag).toContain('pov crotch');
+    expect(povMissingBoy.tag).not.toContain('solo');
+    expect(povMissingBoy.characters.some(c => /\bpenis\b/.test(c.tag) && /\bpov crotch\b/.test(c.tag))).toBe(true);
+
+    // F31_4: POV cowgirl where LLM only wrote pov hands
+    const povCowgirl = compose({ camera: 'pov', viewerId: 'C02', characters: [nudeGirl, nudeBoy], shotSize: 'cowboy shot' }, {
+      scene: ['pov', 'pov hands', 'from below', 'cowboy shot', 'bedroom'],
+      actors: [
+        actor('C01', 'nude', 'girl on top', 'cowgirl position', 'straddling', 'leaning forward'),
+        actor('C02', 'head out of frame', 'pov hands', 'raised hands'),
+      ],
+    });
+    expect(povCowgirl.tag).toContain('cowgirl position');
+    expect(povCowgirl.tag).toContain('pov crotch');
+    expect(povCowgirl.tag).toContain('penis');
+    const povCowgirlMale = povCowgirl.characters.find(c => c.name === boy.canonical)!;
+    expect(povCowgirlMale.tag).toContain('pov crotch');
+    expect(povCowgirlMale.tag).toContain('penis');
+    expect(povCowgirlMale.tag).toContain('lying on back');
+
+    // F11_5: Third-person cowgirl where male had head out of frame without nude/penis
+    const tpCowgirl = compose({ camera: 'third_person', characters: [nudeGirl, { ...boy, wardrobe: null }], shotSize: 'medium shot' }, {
+      scene: ['medium shot', 'cowgirl position', 'vaginal', 'sex', 'bedroom'],
+      actors: [
+        actor('C01', 'nude', 'straddling', 'girl on top', 'source#sex'),
+        actor('C02', 'head out of frame', 'lying on back', 'target#sex', "hands on another's hips"),
+      ],
+    });
+    expect(tpCowgirl.tag).toContain('penis');
+    const tpMale = tpCowgirl.characters.find(c => c.name === boy.canonical)!;
+    expect(tpMale.tag).toContain('nude');
+    expect(tpMale.tag).toContain('penis');
+    expect(tpMale.tag).toContain('faceless male');
+
+    // F27_5: Clothed shorts-open handjob keeps shorts pulled open and adds penis without forcing nude
+    const clothedHandjob = compose({ camera: 'third_person', characters: [girl, { ...boy, wardrobe: null }], shotSize: 'cowboy shot' }, {
+      scene: ['from side', 'cowboy shot', 'handjob', 'tennis court'],
+      actors: [
+        actor('C01', 'source#handjob', 'reaching into pants'),
+        actor('C02', 'profile', 'target#handjob', 'shorts pulled open'),
+      ],
+    });
+    const hjMale = clothedHandjob.characters.find(c => c.name === boy.canonical)!;
+    expect(hjMale.tag).toContain('shorts pulled open');
+    expect(hjMale.tag).toContain('penis');
+    expect(hjMale.tag).not.toContain('nude');
+
+    // F14_4: Clothed bulge frame must NOT inject exposed penis
+    const bulgeFrame = compose({ camera: 'pov', viewerId: 'C02', characters: [girl], shotSize: 'upper body' }, {
+      scene: ['pov', 'upper body', 'study room'],
+      nl: 'She stares down in shock at the prominent shorts bulge.',
+      actors: [actor('C01', 'sitting', 'wide eyes', 'looking down', 'shocked')],
+    });
+    expect(bulgeFrame.tag).toContain('solo');
+    expect(bulgeFrame.tag).not.toContain('penis');
   });
 });

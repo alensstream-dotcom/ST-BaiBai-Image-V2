@@ -64,6 +64,12 @@ describe('outerFilter 检测与自然脱敏', () => {
     expect(out).toContain('C06');
   });
 
+  it('v3.5.8 方案 A：外貌建议池安全胸型梯度词经 Tier 1/2 脱敏后保持原样，不再全退化为 medium breasts', () => {
+    const bustPool = 'modest breasts, slender chest, flat chest, medium breasts, large breasts, plump breasts, huge breasts';
+    expect(sanitizeTextForOuterFilter(bustPool, 1)).toBe(bustPool);
+    expect(sanitizeTextForOuterFilter(bustPool, 2)).toBe(bustPool);
+  });
+
   it('只脱敏 user 消息，system 消息（含破限核与协议字段）原封不动', () => {
     const msgs = sanitizeMessagesForOuterFilter(
       [

@@ -317,7 +317,7 @@ export interface V3FloorPipelineParams extends Omit<Stage1PromptOptions, 'memory
   singleSystemPrompt?: string;
   /** 可选自定义 V3 第二棒系统提示词（留空回落内置默认）。 */
   stage2SystemPrompt?: string;
-  /** 可选自定义导演范例库文本（留空使用内置 87 套默认库）。 */
+  /** 可选自定义导演范例库文本（留空使用内置 89 套默认库）。 */
   customDirectorExemplarsText?: string;
   /** 兼容旧调用方。V3 不使用 V2 的失败重试次数。 */
   retries?: number;

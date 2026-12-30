@@ -2090,3 +2090,97 @@ describe('Action and observer refinements', () => {
     })).toEqual({ stripPov: false, stripViewerGaze: false });
   });
 });
+
+describe('v3.5.8 交互前缀清洗、负权重保护与固定不对称方向硬纠偏', () => {
+  const pair = (boyTag: string, girlTag: string, base = '1girl, 1boy, indoors') => lintAndFixFrame(base, '', [
+    { name: '甲', tag: `boy${boyTag ? ', ' + boyTag : ''}`, nl: '' },
+    { name: '乙', tag: `girl${girlTag ? ', ' + girlTag : ''}`, nl: '' },
+  ], 'portrait');
+
+  it.each([
+    'exhausted', 'tired', 'sleepy', 'shy', 'nervous', 'flushed', 'blushing', 'crying', 'smiling',
+    'shocked', 'startled', 'angry', 'scared', 'happy', 'sad', 'dizzy', 'panting', 'trembling',
+    'sweating', 'asleep', 'sleeping', 'unconscious', 'collapsed', 'unaware', 'relaxed', 'calm', 'relieved',
+  ])('单人状态 %s 只保留在实际角色上，绝不经 syncPair 污染对手', state => {
+    expect(pair(`source#${state}`, `target#${state}`).characters.map(c => c.tag)).toEqual([`boy, ${state}`, 'girl']);
+    expect(pair('', `mutual#${state}`).characters.map(c => c.tag)).toEqual(['boy', `girl, ${state}`]);
+  });
+
+  it.each([
+    ['extending drink', 'receiving drink', 'receiving drink'],
+    ['offering coffee', 'accepting coffee', 'accepting coffee'],
+    ['handing mug', 'being handed a mug', ''],
+    ['passing the book', 'received the book', ''],
+    ['reaching under blanket', 'touched under blanket', ''],
+    ['reaching into a bag', '', ''],
+  ])('非原生双动词 %s / %s 不互抄，丢弃被动语态垃圾短语', (action, other, expected) => {
+    const frame = pair(`source#${action}`, other && `target#${other}`);
+    expect(frame.characters.map(c => c.tag)).toEqual([`boy, ${action}`, expected ? `girl, ${expected}` : 'girl']);
+    expect(lintAndFixFrame(frame.tag, frame.nl, frame.characters, frame.size)).toEqual(frame);
+  });
+
+  it('加权和下划线写法也清理前缀，互锁手指归为 mutual#', () => {
+    expect(pair('1.2::SOURCE#VERY_TIRED::, source#interlocked_fingers, -0.5::source#smiling::',
+      '1.1::target#blushing::, target#receiving_drink').characters.map(c => c.tag)).toEqual([
+      'boy, 1.2::VERY_TIRED::, mutual#interlocked fingers, -0.5::source#smiling::', 'girl, receiving_drink',
+    ]);
+    expect(pair('', 'target#interlocked fingers').characters.map(c => c.tag)).toEqual(['boy', 'girl, mutual#interlocked fingers']);
+  });
+
+  it('未识别自造动作与普通持物不镜像到另一角色，合法定向动作双向补齐', () => {
+    const actions = 'source#adjusting the lamp, source#holding a cup, source#pulling on blanket, source#kissing his own hand';
+    const frame = pair(actions, 'target#turning the page');
+    expect(frame.characters.map(c => c.tag)).toEqual([
+      'boy, source#adjusting the lamp, holding a cup, source#pulling on blanket, source#kissing his own hand',
+      'girl',
+    ]);
+
+    for (const action of [
+      'hug', 'kiss', 'headpat', 'slap', 'pinch', 'bite', 'pull', 'pulling wrist', 'wiping tears', 'grab', 'pat',
+      'carry', 'piggyback', 'princess carry', "hand on another's shoulder", 'massage',
+    ]) {
+      for (const res of [pair(`source#${action}`, ''), pair('', `target#${action}`)]) {
+        const [source, target] = res.characters.map(c => c.tag.split(', '));
+        expect(source, action).toContain(`source#${action}`);
+        expect(target, action).toContain(`target#${action}`);
+      }
+    }
+  });
+
+  it('异性双人固定不对称亲密动作方向硬纠偏（专治 F30_0 口交写反与阴道插入写反）', () => {
+    const fellatioFlipped = pair('head out of frame, pov crotch, penis', 'target#fellatio', '1girl, 1boy, pov, fellatio');
+    expect(fellatioFlipped.characters[0].tag).toContain('target#fellatio');
+    expect(fellatioFlipped.characters[1].tag).toContain('source#fellatio');
+
+    const handjobFlipped = pair('source#handjob', 'target#handjob', '1girl, 1boy, handjob');
+    expect(handjobFlipped.characters[0].tag).toContain('target#handjob');
+    expect(handjobFlipped.characters[1].tag).toContain('source#handjob');
+
+    const vaginalFlipped = pair('target#vaginal', 'source#vaginal', '1girl, 1boy, cowgirl position, vaginal');
+    expect(vaginalFlipped.characters[0].tag).toContain('source#vaginal');
+    expect(vaginalFlipped.characters[1].tag).toContain('target#vaginal');
+
+    const cunnilingusFlipped = pair('target#cunnilingus', 'source#cunnilingus', '1girl, 1boy, cunnilingus');
+    expect(cunnilingusFlipped.characters[0].tag).toContain('source#cunnilingus');
+    expect(cunnilingusFlipped.characters[1].tag).toContain('target#cunnilingus');
+  });
+
+  it('床单血迹只改写正向标签和正向文本，完整保护带逗号的负权重组', () => {
+    const frame = lintAndFixFrame(
+      'bedroom, -1::bloodstain on bedsheets::, 1.2::blood on sheet::, blood on bed',
+      'A bloodstain on the white sheet.',
+      [{ name: '甲', tag: 'girl, -.5::blood on sheet, bloodstain on bedsheets::, +1::blood on bed::',
+        nl: '-0.5::bloodstain on bedsheets::' }],
+      'portrait',
+    );
+    expect(frame.tag).toBe('bedroom, -1::bloodstain on bedsheets::, 1.2::tiny faint red spot::, tiny faint red spot');
+    expect(frame.nl).toBe('A tiny faint red spot.');
+    expect(frame.characters[0].tag).toBe('girl, -.5::blood on sheet, bloodstain on bedsheets::, +1::tiny faint red spot::');
+    expect(frame.characters[0].nl).toBe('-0.5::bloodstain on bedsheets::');
+  });
+
+  it('渲染角色标签时将上游安全小胸别名还原为 small breasts 并去重', () => {
+    const frame = pair('slender chest, modest breasts, tall athletic build', 'modest breasts, flat chest');
+    expect(frame.characters.map(c => c.tag)).toEqual(['boy, small breasts, tall athletic build', 'girl, flat chest']);
+  });
+});

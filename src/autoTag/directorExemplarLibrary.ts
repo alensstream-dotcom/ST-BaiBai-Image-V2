@@ -2,7 +2,7 @@ import type { Orientation } from '@/backends/size';
 import { stripImageTags } from '@/st/imageTagRegex';
 
 /**
- * 按剧情戏码动态匹配的「NovelAI V5 / V4.5 全维度单原型导演范例库」（87 套独立几何原型）。
+ * 按剧情戏码动态匹配的「NovelAI V5 / V4.5 全维度单原型导演范例库」（89 套独立几何原型）。
  *
  * 设计来源与实测背书：
  * - Miint-Sunny/nai5-prompting（四步导演构图思维：0.1s 峰值 → 围绕共同接触点/承托面排布肢体与物件 →
@@ -13,7 +13,7 @@ import { stripImageTags } from '@/st/imageTagRegex';
  *   ④ 地面/桌下物件透视平面准确 ⑤ 动作真实人类可摆 ⑥ 剧情字面精确一致
  *
  * 架构与防副作用护栏：
- * 1. 「87 套大底库 + 每楼仅精准注入 Top-K <= 3 张」：覆盖全维度几何原型，单次上下文零膨胀；
+ * 1. 「89 套大底库 + 每楼仅精准注入 Top-K <= 3 张」：覆盖全维度几何原型，单次上下文零膨胀；
  * 2. 一卡只示范 1 个独立人体几何/空间拓扑原型，杜绝“一卡打包 5 动作只示范 1 个”；
  * 3. 匹配引擎同时覆盖直白动词 + 文学/隐晦描写 + 同段/相邻段双词/三词语义共现；
  * 4. 仅扫当前目标楼纯正文（剥离 `<bbi_image>`），仅 NAI 4.5/V5 非漫画触发，并与二阶段核验器同源共享。
@@ -606,31 +606,31 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   // ===================== 七、全维度 NSFW 单原型精细卡（10 套） =====================
   {
     id: 'D37_nsfw_missionary',
-    title: 'NSFW 传教士 / 穿衣按腿深插（首选第一人称俯视 POV 零遮挡）',
+    title: 'NSFW 传教士 / 俯视按手腕深插 / 穿衣按腿深插（首选第一人称俯视 POV 零遮挡）',
     priority: 10,
-    anyMatchers: [/(?:传教士|正常位|分开双腿|压在身上|挺身进入|贯入|沉腰进入|抵入深处|穿着.{0,5}(?:泳衣|死库水|制服|裙子).{0,6}(?:进入|深插|贯入))/],
-    cooccurMatchers: [[/(?:仰躺|平躺|腿分开|腿环住腰|按住双腿|托起双腿)/, /(?:进入|顶入|律动|贯穿|抽插|交合|深插)/]],
+    anyMatchers: [/(?:传教士|正常位|分开双腿|压在身上|挺身进入|贯入|沉腰进入|抵入深处|按住.{0,4}手腕.{0,8}(?:进入|深插|抽插|交合)|穿着.{0,5}(?:泳衣|死库水|制服|裙子).{0,6}(?:进入|深插|贯入))/],
+    cooccurMatchers: [[/(?:仰躺|平躺|腿分开|腿环住腰|按住双腿|托起双腿|按住手腕|抓着枕头)/, /(?:进入|顶入|律动|贯穿|抽插|交合|深插)/]],
     size: 'portrait',
-    directorNote: '【视角权衡：首选真第一人称俯视 POV！】用 portrait, girl focus, pov, pov hands, from above, missionary 让男主躯干彻底出画、满屏零遮挡展现女主仰躺表情与双腿（严禁第三人称正上方拍男主大光背！）。穿衣/泳装不脱完直接按腿深插时，保留可见服装加 clothed sex, deep penetration, vaginal insertion, holding legs up（严禁加 dynamic angle！），前景男手分别从画面边缘按稳或托起她双腿展现深插张力！',
-    baseTag: '1girl, 1boy, hetero, girl focus, missionary, sex, vaginal, deep penetration, pov, pov hands, from above, indoors, dim bedroom, dark bedsheets, warm bedside lamp, night',
-    baseNl: 'First-person view looking directly down over her on a dimly lit bed at night: male hands enter from the lower edges gripping and lifting her parted legs wide open as she lies back flushed gazing up during deep missionary sex.',
+    directorNote: '【视角权衡：首选真第一人称俯视 POV！】① 常规传教士用 portrait, girl focus, pov, pov crotch, from above, missionary, sex, vaginal, penis（女块写 lying on back, spread legs, navel, grabbing pillow，男块必写 head out of frame, pov crotch, nude, penis 防男主下身蒸发，严禁第三人称正上方拍男主大光背！）；② **俯视按压双腕深插（NAI 4.5 冠军构图）**：加 pov hands，男块写 grabbing wrists down, pov crotch, nude, penis，前景双臂对称按住女主双腕并紧贴下方胯部插入；③ 穿衣/泳装不脱完直接按腿深插时保留可见服装加 clothed sex, deep penetration, holding legs up。',
+    baseTag: '1girl, 1boy, hetero, girl focus, missionary, sex, vaginal, deep penetration, pov, pov hands, pov crotch, penis, from above, indoors, dim bedroom, white pillow, bedsheets, warm bedside lamp, night',
+    baseNl: 'First-person view looking directly down over her on the bed at night: both male hands enter from the bottom gripping her wrists down beside her waist as she lies back flushed with parted thighs during deep missionary sex.',
     chars: [
-      '女: girl, <固定外貌与可见衣物或裸身>, sweat, blush, parted lips, lying on back, spread legs, legs up, looking up at viewer, target#sex',
-      '男手: boy, head out of frame, pov hands, pov crotch, hands holding her thighs and legs up, penis, source#sex',
+      '女: girl, <固定外貌与可见衣物或裸身>, sweat, blush, parted lips, lying on back, spread legs, navel, wrists held down, looking up at viewer, target#vaginal',
+      '男: boy, head out of frame, pov hands, pov crotch, grabbing wrists down, nude, penis, source#vaginal',
     ],
   },
   {
     id: 'D38_nsfw_cowgirl',
-    title: 'NSFW 女上位骑乘（仰视 POV）& 面对面坐姿相拥深吻（莲花位侧拍）',
+    title: 'NSFW 女上位骑乘（POV 正面仰视 & 第三人称侧面防丢男主）& 莲花位深吻',
     priority: 10,
     anyMatchers: [/(?:骑乘|女上位|跨坐在.{0,4}腰上|坐上去自己动|上下起伏|反骑乘|背对骑乘|莲花位|面对面坐.{0,6}(?:交合|抱|深吻))/],
     size: 'portrait',
-    directorNote: '① 普通正骑乘首选 portrait, girl focus, cowgirl position, pov, from below（男块极简 boy, head out of frame, pov crotch, penis, hands on another\'s hips）；② 反骑乘用 reverse cowgirl position, from behind, looking back；③ 若剧情写「面对面相拥坐姿交合同时拉丝深吻（莲花位）」，切第三人称侧面 portrait, from side, cowboy shot, sitting, lotus position, french kiss, saliva 同步完整交代相拥贴胸、结合部位与侧脸拉丝深吻！',
-    baseTag: '1girl, 1boy, hetero, girl focus, cowgirl position, sex, vaginal, straddling, pov, from below, indoors, hotel bedroom, warm bedside lamp, night',
-    baseNl: 'Looking up from below on the bed at night, the girl straddles on top in cowgirl position with both hands braced on his chest while gazing down with flushed cheeks.',
+    directorNote: '【骑乘位防“骑空气/丢男主下身”双黄金配方（严禁只写男手不写男下身！）】① **正面仰视 POV 骑乘**：portrait, 1girl, 1boy, hetero, girl focus, cowgirl position, sex, vaginal, pov, pov crotch, penis, from below — 女主 squatting/straddling, spread legs, leaning forward 或 leaning back（深顶可补 stomach bulge），男主块必写 boy, head out of frame, lying on back, pov crotch, nude, penis, hands on another\'s hips（让男主腹股沟与插入点稳稳托在底缘）；② **第三人称侧面/门口视角骑乘**：用 from side, cowgirl position, sex, vaginal, penis，男主底座必写 boy, faceless male, head out of frame, lying on back, nude, penis（未进入贴腹时写 penis on stomach），绝不能漏写 nude, penis 导致 NAI 吞掉躺着的男主！③ 反骑乘用 reverse cowgirl position, from behind, looking back；莲花位深吻切 from side, cowboy shot, sitting, lotus position, french kiss, saliva。',
+    baseTag: '1girl, 1boy, hetero, girl focus, cowgirl position, sex, vaginal, straddling, pov, pov crotch, penis, from below, indoors, hotel bedroom, warm bedside lamp, night',
+    baseNl: 'Looking up from a low first-person view on the bed at night, the nude girl straddles above in cowgirl position leaning forward with parted thighs over his lower body while gazing down flushed.',
     chars: [
-      '女: girl, <固定外貌与可见衣物>, straddling, girl on top, leaning forward, hands on another\'s chest, blush, sweat, parted lips, looking down at viewer, target#sex',
-      '男: boy, head out of frame, pov crotch, penis, lying on back, hands on another\'s hips, source#sex',
+      '女: girl, <固定外貌与可见衣物或裸身>, straddling, squatting, spread legs, girl on top, leaning forward, hands on another\'s chest, blush, sweat, parted lips, looking down at viewer, target#vaginal',
+      '男: boy, head out of frame, lying on back, pov crotch, nude, penis, hands on another\'s hips, source#vaginal',
     ],
   },
   {
@@ -1523,6 +1523,46 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
       '男方(最右边缘): boy, faceless male, head out of frame, standing at right edge, holding her raised leg high with both hands, source#sex',
     ],
   },
+  {
+    id: 'D88_nsfw_shibari_bondage_sex',
+    title: 'NSFW 红绳艺束缚高难四态（单腿悬吊侧后入 / 蛙式缚侧入与POV / 靠墙虾式缚 / 十字悬吊）',
+    priority: 10,
+    anyMatchers: [
+      /(?:红绳|麻绳|绳艺|龟甲缚|股绳|蛙式缚|虾式缚|十字悬吊|十字架绑|单腿悬吊|悬吊.{0,6}(?:后入|进入|交合))/,
+      /(?:绑住双腿|腿被绑起|双腕反绑|腿折起绑).{0,10}(?:红绳|绳子|后入|进入|悬吊|靠墙)/,
+    ],
+    cooccurMatchers: [
+      [/(?:红绳|绳艺|绳索|吊缚|悬吊)/, /(?:绑|捆|缚|胸缚|股绳)/, /(?:后入|进入|交合|靠墙|分开双腿)/],
+    ],
+    size: 'landscape',
+    directorNote: '【四大实图验证 NAI 4.5 绳艺束缚冠军配方】① **悬吊单腿高抬侧后入**：landscape, cowboy shot, from side — 女角 standing on one leg, arabesque (pose), leg behind head, arched back, arms behind back, suspension, shibari, bondage, breast bondage, crotch rope, bound legs, red rope；男角必写 boy, standing, sex, sex from behind, faceless male, nude, penis；② **蛙式缚侧入 / POV 俯视插入**：女角 lying on back, frogtie, legs folded, bound legs, spread legs, shibari, bondage, breast bondage, crotch rope, red rope, deep penetration；男角写 boy, standing, sex, sex from behind, faceless male, nude, penis（俯视加 pov）；③ **独处靠墙虾式缚**：portrait, cowboy shot, sitting, against wall, legs up, shrimp tie, contortion, frogtie, indian style, bound arms, bound torso, bound ankles, red rope；④ **十字悬吊**：landscape, full body, crucifixion, hanging, arms up, bound wrists, bound ankles, sitting split, wide spread legs, shibari, red rope, against wall。',
+    baseTag: '1girl, 1boy, hetero, girl focus, cowboy shot, from side, sex, sex from behind, shibari, bondage, red rope, suspension, indoors, dimly lit bedroom, warm ambient light',
+    baseNl: 'Seen from a side cowboy shot in a dimly lit room, the bound woman arches forward with one leg suspended high by red ropes while the standing faceless man behind her anchors the intimate pose.',
+    chars: [
+      '女(受缚悬吊): girl, <固定外貌与可见衣饰>, standing on one leg, arabesque (pose), leg behind head, arched back, leaning forward, arms behind back, suspension, shibari, bondage, breast bondage, crotch rope, bound legs, red rope, blush, sweat, parted lips, target#sex',
+      '男(右侧站立): boy, standing, sex, sex from behind, faceless male, head out of frame, nude, penis, source#sex',
+    ],
+  },
+  {
+    id: 'D89_nsfw_sixtynine_clean',
+    title: 'NSFW 69 式互口侧面分层构图（男下女上反向叠层防头腿错位扭曲）',
+    priority: 10,
+    anyMatchers: [
+      /(?:69式|六九式|69姿势|六九姿势|互相口交|相互口交|彼此口交|互舔私处|同时舔弄彼此)/i,
+      /(?:倒趴在他身上|反跨在他头上|头朝他胯下).{0,10}(?:舔|含|口交|吸吮)/,
+    ],
+    cooccurMatchers: [
+      [/(?:含住|舔弄|口交)/, /(?:同时|彼此|互相)/, /(?:埋在.{0,4}腿间|舔.{0,4}花穴|舔阴|阴蒂)/],
+    ],
+    size: 'landscape',
+    directorNote: 'NAI 4.5 画 69 式极易把双人头肩与四条腿拧成一团！破解秘诀：必须用 landscape, from side, medium shot, 69, mutual#69 明确上下反向叠层——男方仰躺在下层（lying on back, head on right, nude, penis），女方反向俯卧在上层（girl on top, head on left near groin, knees straddling his head），严禁用正面或俯拍堆叠！',
+    baseTag: '1girl, 1boy, hetero, girl focus, 69, fellatio, cunnilingus, medium shot, from side, indoors, bedroom, bed, rumpled white bedsheets, warm dim bedside lamp, night',
+    baseNl: 'Seen cleanly from a side medium view on the bed at night, the nude man lies on his back underneath with his head to the right while the nude woman kneels reversed on top facing left in a 69 position.',
+    chars: [
+      '女(上层反向): girl, <固定外貌>, nude, girl on top, reversed on top, head toward left, knees beside his head, blush, sweat, mutual#69',
+      '男(下层仰躺): boy, <简洁外观>, faceless male, nude, lying on back, head on right, penis, hands on another\'s thighs, mutual#69',
+    ],
+  },
 ];
 
 export interface DirectorExemplarScanOptions {
@@ -1534,7 +1574,7 @@ export interface DirectorExemplarScanOptions {
   lockedSize: Orientation | null;
   /** 每楼最多注入几张完整范例卡（默认 3，硬上限防撑爆上下文） */
   maxExemplars?: number;
-  /** 用户在「自定义提示词」中编辑的范例库文本；留空则使用内置 87 套默认库。 */
+  /** 用户在「自定义提示词」中编辑的范例库文本；留空则使用内置 89 套默认库。 */
   customLibraryText?: string;
 }
 
@@ -1578,7 +1618,7 @@ function parseMatcherToken(raw: string): RegExp[] {
     .map(part => new RegExp(escapeRegexLiteral(part), 'i'));
 }
 
-/** 将内置导演总则与全部 87 套范例卡序列化为易读可编辑的纯文本格式（供设置页「自定义提示词」编辑）。 */
+/** 将内置导演总则与全部 89 套范例卡序列化为易读可编辑的纯文本格式（供设置页「自定义提示词」编辑）。 */
 export function serializeDirectorExemplarsToText(
   exemplars: readonly DirectorExemplar[] = DIRECTOR_EXEMPLARS,
   preamble: readonly string[] = DEFAULT_DIRECTOR_PREAMBLE,

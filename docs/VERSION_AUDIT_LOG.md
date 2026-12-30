@@ -424,6 +424,35 @@
 
 ---
 
+### 【版本 v3.5.7 实测审计 → v3.5.8 修复闭环】
+
+- **版本提交**：`cf4e0b1`（`v3.5.7`）→ 本轮发布 `v3.5.8`
+- **实测环境快照**：`副 API = pg / pg-gemini-helium / v3 single` ｜ `生图模型 = nai-diffusion-4-5-full` ｜ `实测规模 = F11–F112 共 26 楼 / 144 图（12 张拼接图全量目审）`
+
+#### 1. 对 `v3.5.7` 修复项的实测复核
+| 上版修复项 | 验收结果 | 实测证据 |
+|---|---|---|
+| 防伪拆 `W2` 换头 | ✅ | 全 26 楼（跨度到 F112）恒定单世界 `W1`，0 次 `BODY: NULL` 换头，全员 `bodyRevisions = 1` |
+| 全男成图兜底闸门 | ✅ | `maleOnlyCount = 0 / 144` |
+| 双女 `upper body` 防叠裂 3 人 | ✅ | `F11_1 / F12_5 / F13_0 / F14_5 / F16_5 / F17_0` 全部干净双女零克隆 |
+| 原生发长强锚定 | ✅ | 盈盈锁骨短发、张丽黑短波波头、徐嫣语低马尾跨百楼稳定 |
+
+#### 2. 🟡 暴露出的三大核心顽疾与真实根因
+1. **亲密互动中男方下身凭空消失（`F11_5 / F20_4 / F24_2 / F29_5 / F30_0 / F30_3 / F30_5 / F31_4 / F27_5`）**：
+   - `composer.ts` `observerDetail` 白名单仅含手臂与手持道具，将 LLM 在 POV 镜头明确输出的下身词全数剃光，导致 `F30_0` 被裁空删成 `1girl, solo`、`F30_3/F30_5` 下身蒸发；第三人称骑乘 `F11_5` 缺少 `nude, penis, faceless male` 底座导致 NAI 直接吞掉男主。
+2. **多女角外观撞黑棕发/撞瞳且 5/5 全撞 `medium breasts`**：
+   - `appearancePool.ts` 将自然黑棕发与自然黑棕瞳排在彩发彩瞳前面，`caramel/honey brown` 躲过暗发配额且瞳色无配额；`BODY_BUILDS` 未将胸型独立；且 `outerFilter.ts` Tier 1 将发往上游建议池里的 `small breasts` 改写为 `medium breasts`，导致 8/10 候选项全为中杯。
+3. **主动/承受方向写反（`F14_0 / F30_0 / F33_0`）与 `syncPair()` 垃圾互抄（`F17_2 / F32_0 / F34_1`）+ 负权重血迹词被误替换（`F30_5`）**：
+   - `V3_SINGLE_SYSTEM` 因 4000 字紧箍咒未写明 `source#=施动方 / target#=承受方`；`protocol.ts` 缺少状态形容词与非原生双动词拦截及 `canMirrorAction()` 守卫，把 `source#exhausted` 与 `extending/receiving` 左右互抄；`cleanVisualText` 对负权重 `-1::bloodstain on bedsheets::` 误执行正向柔化替换。
+
+#### 3. 🛠️ `v3.5.8` 改动与验收（双大脑协作：`gpt-6.2-sol` 纯工程隔离 + 本地 NSFW/提示词/范例库）
+- **外观多样性与独立胸型方案 A**（`appearancePool.ts` + `composer.ts` + `protocol.ts`）：自然黑棕发/自然黑棕瞳统一 ≤2 人饱和隐藏且彩发/彩瞳恒排最前；特殊花纹瞳按 30%–40% 比例动态点缀（<35% 推 2、35–40% 推 1、≥40% 隐藏）；`BODY_BUILDS` 拆出独立 `BUST_SIZES`（上游用 `modest breasts / slender chest` 绕开 `outerFilter`，本地经 `expandSafeBustTags()` 无损还原 `small breasts`）并拆分独立 `bust` 合并维度。
+- **交互方向防写反与防垃圾互抄**（`protocol.ts`）：保护带逗号负权重组免受 `bloodOnBed` 误替换；状态词/非原生双动词降级剥前缀或丢弃；`canMirrorAction()` 守卫 `syncPair()`；异性双人固定不对称亲密动作方向硬纠偏（中性 `oral` 豁免）。
+- **亲密男方下身锚定与范例库扩容**（`composer.ts` + `prompts.ts` + `directorExemplarLibrary.ts`）：放行 `observerDetail` 下身词并新增 `ensureIntimateMaleAnchors()`（覆盖 POV 缺男块自愈、POV 骑乘/传教士/口手足补下身、第三人称骑乘/穿裤手交按需补实体与下身，豁免隔衣/隔裤隆起）；放宽 `V3_SINGLE_SYSTEM` 预算至 `<= 4500` 字把主动承受铁律、人设胸型与亲密下身锚点讲透；结合 8 张实测配方升级 `D37/D38` 并新增 `D88`（红绳艺四态）与 `D89`（69 式分层防扭曲），全库扩至 **89 套**。
+- **验收数据**：`npm run typecheck` 0 错；`npm test` **118/118 文件、3,553 通过 | 3 跳过**（净增 +70 条测试）；`npm run build` 同步 `3.5.8` 构建通过；26 楼真实导出回放（`scratch/v358_replay_26floors.ts`）逐帧验证 `F29_5 / F30_0 / F30_3 / F30_5 / F31_4 / F32_0 / F34_1 / F17_2` 与 5 女角建议池（含 Tier 2 脱敏）全部达标清零。
+
+---
+
 ## 五、新版本实测追加模板（下次实测直接复制使用）
 
 ```markdown

@@ -6,7 +6,7 @@ import {
 import { isBackViewEyeDetail, parseHorizontalSlot, shouldHideEyesInBackView } from '@/autoTag/frameGeometry';
 import { isColorTrait, tokenKey } from '@/autoTag/visibilityMask';
 import { scrubVisualNl, scrubVisualTags } from '@/autoTag/visualEffects';
-import { explicitHairLength, hairLength, inferTiedHairAnchor } from './appearancePool';
+import { expandSafeBustTags, explicitHairLength, hairLength, inferTiedHairAnchor } from './appearancePool';
 import { rewriteActorNames } from './actorNameRewriter';
 import { analyzeFrameIntent, isFramingTag as isShot, isOverheadFraming, selectedSentence } from './frameIntent';
 import { deriveRenderHair, frameHair, hasTiedHairChange, isLooseHairChange, isLooseHairTip, isSelfHairChange } from './hairProjection';
@@ -469,8 +469,9 @@ function outfitTags(
 
 const OBSERVER_ARM = /\b(?:pov hands?|pov arms?|hands?|arms?|forearms?|wrists?|fingers?|holding|grabbing|gripping|touching|reaching|stroking|patting|caressing|hugging|embracing|pulling|pushing|pinching|lifting|carrying|wiping|adjusting|offering|handing|passing|pressing|resting|bracing)\b/;
 const OBSERVER_TORSO = /\b(?:lower body|lower torso|torso|chest|shoulders?|waist|thighs?|lap|hips?|lying on back)\b/;
+const OBSERVER_INTIMATE_LOWER = /\b(?:pov crotch|pov penis|penis|erection|erect|crotch|groin|lower body|lower torso|thighs?|lap|hips?|lying on back|thrusting|inserted|poised at|pants down|shorts down|shorts pulled|trousers down|unzipped|open fly|nude|naked|faceless male)\b/;
 const OBSERVER_PART = /\b(?:thumb|palm|fist|legs?|feet|foot|collar|sleeves?|cuffs?|shirt|crotch|penis|placing|massaging|waving)\b/;
-const observerVisible = (key: string) => OBSERVER_ARM.test(key) || OBSERVER_TORSO.test(key) || OBSERVER_PART.test(key);
+const observerVisible = (key: string) => OBSERVER_ARM.test(key) || OBSERVER_TORSO.test(key) || OBSERVER_PART.test(key) || OBSERVER_INTIMATE_LOWER.test(key);
 const ARM_COVERAGE = /\b(?:bare arms?|bare forearms?|bare skin|nude|naked|shirtless|topless|sleeves?|cuffs?|gloves?)\b/;
 const SHORT_SLEEVE = /\b(?:sleeveless|tank top|camisole|spaghetti strap|halter|tube top|short[- ]sleeves?|t[- ]?shirt|tee|polo)\b/;
 const LONG_SLEEVE = /\b(?:sweatshirt|hoodie|sweater|jacket|coat|blazer|cardigan|tracksuit|long[- ]sleeves?|shirt|blouse|robe|uniform|suit|turtleneck|jersey)\b/;
@@ -488,7 +489,8 @@ function observerCoverageTags(person: FramePerson, visible: string[], nl: string
     && (!wardrobe.top.trim() || UPPER_BARE.test(tokenKey(wardrobe.top))));
   if (upperBare) {
     const tags = [];
-    if (undressed && OBSERVER_TORSO.test(text) && !keys.some(key => /^(?:nude|naked|bare skin)$/.test(key))) tags.push('nude');
+    if (undressed && (OBSERVER_TORSO.test(text) || OBSERVER_INTIMATE_LOWER.test(text))
+      && !keys.some(key => /^(?:nude|naked|bare skin)$/.test(key))) tags.push('nude');
     if (needsArms) tags.push('bare arms');
     return tags;
   }
@@ -505,6 +507,7 @@ const OBSERVER_POSE = /^(?:seated|sitting|standing|kneeling|crouching)(?: (?:on|
 const OBSERVER_GARMENT = /^(?:[\w-]+ )*(?:pants|jeans|shorts|trousers|skirt|slacks|leggings|panties|boxers|sweatshirt|hoodie|sweater|jacket|coat|blazer|cardigan|tracksuit|(?:t-?)?shirt|blouse|robe|uniform|suit|turtleneck|jersey|vest|dress|top)$/;
 
 const observerDetail = (key: string) => OBSERVER_ARM.test(key)
+  || OBSERVER_INTIMATE_LOWER.test(key)
   || /\b(?:thumbs?|palms?|fists?|sleeves?|cuffs?|gloves?|waving|pointing|writing|wielding|slapping|hands? on|pov prop|phone|camera|flashlight|cup|book)\b/.test(key);
 
 function observerMotion(person: ShotCharacterSnapshot, motion: string[], nl = '', explicit = false) {
@@ -798,7 +801,7 @@ function characterTags(
     lead: lead === 'other' ? '' : lead,
     hair: hair.filter(visible),
     eyes: !closed && !projection?.hideEyes && body ? split(body.eyes).map(safeEye).filter(visible) : [],
-    body: normalizeBodySkinTags(cleanBodyFragments(body?.body)).filter(visible),
+    body: expandSafeBustTags(normalizeBodySkinTags(cleanBodyFragments(body?.body))).filter(visible),
     extra: cleanBodyFragments(body?.extra).filter(visible),
     outfit: outfit.filter(visible),
     accessories: compiledOutfit.accessories,
@@ -984,6 +987,145 @@ function cleanInteraction(tag: string, removed: string[]) {
   return safe ? [safe] : [];
 }
 
+const MALE_CHAR_LEAD = /^(?:1?boy|mature male|old man|man)$/;
+const CLOTHED_OR_BULGE = /\b(?:clothed sex|dry humping|through clothes|over clothes|grinding|frottage|bulge|tenting|erection under clothes|(?:pants|shorts|trousers) bulge)\b/;
+const DIRECT_EXPOSED_MALE_ACT = /\b(?:vaginal|anal|deep penetration|fellatio|deepthroat|imminent oral|licking penis|holding penis|looking at penis|handjob|footjob|two-footed footjob|paizuri|thighjob|armpit sex|nursing handjob|cowgirl(?: position)?|reverse cowgirl|missionary|doggystyle|sex from behind|standing sex|mating press|suspended congress|spooning|69|pov crotch)\b/;
+const MALE_PENETRATION_OR_STRADDLE = /\b(?:cowgirl(?: position)?|reverse cowgirl|missionary|doggystyle|sex from behind|standing sex|mating press|suspended congress|spooning|vaginal|anal|69|deep penetration)\b/;
+const MALE_ORAL_MANUAL_DIRECT = /\b(?:fellatio|deepthroat|imminent oral|licking penis|holding penis|looking at penis|handjob|footjob|two-footed footjob|paizuri|thighjob|armpit sex|nursing handjob|penis|erection)\b/;
+const MALE_GARMENT_PRESENT = /\b(?:pants|shorts|trousers|jeans|uniform|suit|shirt|t-?shirt|jacket|coat|sweater|hoodie)\b/;
+
+function ensureIntimateMaleAnchors(options: {
+  baseTags: string[];
+  baseNl: string;
+  chars: ImageInsertion['characters'];
+  emitPov: boolean;
+  framing: string;
+  snapshot: ShotSnapshot;
+  identityFor?: ComposeOptions['identityFor'];
+}): { baseTags: string[]; chars: ImageInsertion['characters'] } {
+  const baseTags = [...options.baseTags];
+  const chars = options.chars.map(ch => ({ ...ch }));
+  const baseKeys = baseTags.map(tokenKey);
+  const charTagLists = chars.map(ch => split(ch.tag));
+  const charKeyLists = charTagLists.map(list => list.map(tokenKey));
+
+  const maleIndices = charKeyLists.flatMap((keys, idx) => (keys.some(k => MALE_CHAR_LEAD.test(k)) ? [idx] : []));
+  const hasFemale = charKeyLists.some(keys => keys.some(k => /^1?girl$/.test(k)));
+  const hasMaleInSnapshot = options.snapshot.characters.some(c => c.gender === 'boy');
+  const viewerIdentity = options.snapshot.viewerId ? options.identityFor?.(options.snapshot.viewerId) : undefined;
+  const isYuriOnly = !maleIndices.length && !hasMaleInSnapshot
+    && (baseKeys.includes('yuri') || baseKeys.some(k => /^[2-9]\d*girls$/.test(k)));
+  if (isYuriOnly || (!hasFemale && !maleIndices.length)) return { baseTags, chars };
+
+  const signal = [
+    ...baseKeys,
+    tokenKey(options.baseNl),
+    ...charKeyLists.flat(),
+    ...chars.map(ch => tokenKey(ch.nl ?? '')),
+  ].join(', ');
+
+  if (CLOTHED_OR_BULGE.test(signal) && !DIRECT_EXPOSED_MALE_ACT.test(signal)) {
+    return { baseTags, chars };
+  }
+
+  const hasPenetration = MALE_PENETRATION_OR_STRADDLE.test(signal);
+  const hasOralManual = MALE_ORAL_MANUAL_DIRECT.test(signal);
+  const isCowgirl = /\b(?:cowgirl(?: position)?|reverse cowgirl)\b/.test(signal)
+    || (/\b(?:straddling|girl on top)\b/.test(signal) && /\b(?:nude|naked|bottomless|sex|vaginal|cowgirl)\b/.test(signal));
+  const isExplicitSex = /\bsex\b/.test(signal) && !/\b(?:after sex|before sex|post[- ]sex)\b/.test(signal);
+  if (!hasPenetration && !hasOralManual && !isCowgirl && !isExplicitSex) {
+    return { baseTags, chars };
+  }
+
+  const pushUnique = (list: string[], tag: string) => {
+    const key = tokenKey(tag);
+    if (!list.some(item => tokenKey(item) === key)) list.push(tag);
+  };
+  const hasPenisTag = (keys: string[]) => keys.some(k => /\bpenis\b/.test(k));
+
+  if (options.emitPov) {
+    if (!maleIndices.length) {
+      const maleSnap = options.snapshot.characters.find(c => c.gender === 'boy');
+      const maleName = maleSnap?.canonical ?? viewerIdentity?.canonical ?? 'male';
+      const lead = maleSnap ? characterLead(maleSnap) : 'boy';
+      const maleTags = [lead, 'head out of frame', 'pov crotch', 'penis'];
+      if (isCowgirl) maleTags.push('lying on back', 'nude');
+      chars.push({ name: maleName, nl: '', tag: joinTags(maleTags) });
+      // 升级 Base 人数与 POV 下身锚点
+      const withoutSolo = baseTags.filter(t => tokenKey(t) !== 'solo');
+      baseTags.length = 0;
+      baseTags.push(...withoutSolo);
+      if (!baseTags.some(t => /^1boy$/.test(tokenKey(t)))) {
+        const girlIdx = baseTags.findIndex(t => /^\d+girls?$/.test(tokenKey(t)));
+        baseTags.splice(girlIdx >= 0 ? girlIdx + 1 : 0, 0, '1boy');
+      }
+      if (!baseTags.some(t => tokenKey(t) === 'hetero')) {
+        const boyIdx = baseTags.findIndex(t => /^1boy$/.test(tokenKey(t)));
+        baseTags.splice(boyIdx >= 0 ? boyIdx + 1 : 0, 0, 'hetero');
+      }
+      if (!baseTags.some(t => tokenKey(t) === 'girl focus')) {
+        const heteroIdx = baseTags.findIndex(t => tokenKey(t) === 'hetero');
+        baseTags.splice(heteroIdx >= 0 ? heteroIdx + 1 : 0, 0, 'girl focus');
+      }
+      pushUnique(baseTags, 'pov crotch');
+      if (isCowgirl) {
+        pushUnique(baseTags, 'cowgirl position');
+        pushUnique(baseTags, 'sex');
+        pushUnique(baseTags, 'penis');
+      } else if (hasPenetration || isExplicitSex) {
+        pushUnique(baseTags, 'penis');
+      }
+      return { baseTags, chars };
+    }
+
+    for (const idx of maleIndices) {
+      const mTags = [...charTagLists[idx]];
+      const mKeys = mTags.map(tokenKey);
+      if (!mKeys.includes('pov crotch')) mTags.push('pov crotch');
+      if (!hasPenisTag(mKeys)) mTags.push('penis');
+      if (isCowgirl) {
+        if (!mKeys.includes('lying on back')) mTags.push('lying on back');
+        if (!mKeys.some(k => MALE_GARMENT_PRESENT.test(k)) && !mKeys.some(k => /^(?:nude|naked)$/.test(k))) {
+          mTags.push('nude');
+        }
+      }
+      chars[idx].tag = joinTags(mTags);
+    }
+    pushUnique(baseTags, 'pov crotch');
+    if (isCowgirl) {
+      pushUnique(baseTags, 'cowgirl position');
+      pushUnique(baseTags, 'sex');
+      pushUnique(baseTags, 'penis');
+    } else if ((hasPenetration || isExplicitSex) && options.framing !== 'upper body') {
+      pushUnique(baseTags, 'penis');
+    }
+    return { baseTags, chars };
+  }
+
+  // 非 POV 第三人称亲密互动：确保男主实体和下身锚点完整，防骑乘/手交/传教士把男主下身画没
+  if (!maleIndices.length || !hasFemale) return { baseTags, chars };
+  for (const idx of maleIndices) {
+    const mTags = [...charTagLists[idx]];
+    const mKeys = mTags.map(tokenKey);
+    const hasGarment = mKeys.some(k => MALE_GARMENT_PRESENT.test(k));
+    if (!hasPenisTag(mKeys)) mTags.push('penis');
+    if ((hasPenetration || isCowgirl || isExplicitSex) && !hasGarment && !mKeys.some(k => /^(?:nude|naked)$/.test(k))) {
+      mTags.push('nude');
+    }
+    if (isCowgirl) {
+      if (!mKeys.includes('lying on back')) mTags.push('lying on back');
+      if (mKeys.includes('head out of frame') && !mKeys.includes('faceless male')) {
+        mTags.push('faceless male');
+      }
+    }
+    chars[idx].tag = joinTags(mTags);
+  }
+  if (isCowgirl || hasPenetration || isExplicitSex) {
+    pushUnique(baseTags, 'penis');
+  }
+  return { baseTags, chars };
+}
+
 export function composeFrameFromSnapshot(
   snapshot: ShotSnapshot, visual: SingleVisualShot,
   { nlOn, lockedSize, resolveRef, segmented, onDiagnostic, renderHairAnchors = false, identityFor }: ComposeOptions,
@@ -1151,14 +1293,21 @@ export function composeFrameFromSnapshot(
     return (emitPov || !POV.test(key)) && (!observerPolicy.stripViewerGaze || !VIEWER_GAZE_TAG_RE.test(key));
   });
   const sceneCheck = sanitizeSceneClothingConflicts(effectiveScene, lockedWardrobes, allVisibleCastLocked);
-  const baseTag = joinTags([
-    ...counts(girls, boys, cast.length), ...(emitPov ? ['pov'] : []), ...sceneCheck.tags,
-  ]);
   const gazeCleanedSceneNl = observerPolicy.stripViewerGaze ? stripViewerGazeNl(sceneNl) : sceneNl;
   const rawBaseNl = nlOn ? cleanVisualNl(gazeCleanedSceneNl, rewrite) : '';
   const baseNlCheck = sanitizeNlClothingConflicts(rawBaseNl, lockedWardrobes, allVisibleCastLocked && nlOn);
 
-  const fixed = lintAndFixFrame(baseTag, baseNlCheck.text, chars, lockedSize ?? snapshot.size, {
+  const ensured = ensureIntimateMaleAnchors({
+    baseTags: [...counts(girls, boys, cast.length), ...(emitPov ? ['pov'] : []), ...sceneCheck.tags],
+    baseNl: baseNlCheck.text,
+    chars,
+    emitPov,
+    framing: intent.framing,
+    snapshot,
+    identityFor,
+  });
+
+  const fixed = lintAndFixFrame(joinTags(ensured.baseTags), baseNlCheck.text, ensured.chars, lockedSize ?? snapshot.size, {
     viewerId, removedEffects, removedInvalidInteractions,
   });
   const finalIsPov = fixed.tag.split(',').some(t => /^pov$/i.test(tokenKey(t)));

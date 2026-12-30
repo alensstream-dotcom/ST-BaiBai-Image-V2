@@ -265,7 +265,7 @@ describe('W5-7 跨楼常服恢复', () => {
       ...params, floor: 65, storeBefore: V3StoryStore.fromSnapshot(saved, 65),
     });
     expect(plan.images.map(frame => frame.characters[0].tag)).toEqual([
-      'boy, charcoal gray turtleneck, black jeans', 'boy, nude',
+      'boy, charcoal gray turtleneck, black jeans', 'boy, nude, penis',
       'boy, head out of frame, pov hands, charcoal gray sleeves', 'boy, nude',
     ]);
     for (const frame of plan.images) expect(frame.tag).toMatch(/^1girl, 1boy,/);

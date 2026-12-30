@@ -24,13 +24,18 @@ export interface HairStyleTrait extends AppearanceTrait {
 export interface PupilStyleTrait extends AppearanceTrait {
   readonly visibility: 'low' | 'medium' | 'high';
   readonly tier: 'realistic' | 'anime';
+  readonly pattern: 'standard' | 'special';
+}
+
+export interface BustSizeTrait extends AppearanceTrait {
+  readonly bucket: 'small' | 'medium' | 'large';
 }
 
 export const HAIR_COLORS_MODERN: readonly HairColorTrait[] = [
   { tag: 'jet black hair', zh: '乌黑', hue: 'dark', keys: ['jet black', 'black'] },
   { tag: 'soft charcoal black hair', zh: '柔炭黑', hue: 'dark', keys: ['charcoal black', 'charcoal'] },
   { tag: 'espresso brown hair', zh: '浓咖啡棕', hue: 'dark', keys: ['espresso brown', 'espresso'] },
-  { tag: 'dark brown hair', zh: '深棕', hue: 'dark', keys: ['dark brown'] },
+  { tag: 'dark brown hair', zh: '深棕', hue: 'dark', keys: ['dark brown', 'brown hair'] },
   { tag: 'chestnut brown hair', zh: '栗棕', hue: 'dark', keys: ['chestnut brown', 'chestnut'] },
   { tag: 'caramel brown hair', zh: '焦糖棕', hue: 'warm', keys: ['caramel brown', 'caramel'] },
   { tag: 'honey brown hair', zh: '蜂蜜棕', hue: 'warm', keys: ['honey brown', 'honey'] },
@@ -106,7 +111,7 @@ export const BANGS_STYLES: readonly AppearanceTrait[] = [
 
 export const EYE_COLORS_MODERN: readonly AppearanceTrait[] = [
   { tag: 'deep black eyes', zh: '深黑', keys: ['deep black', 'black eyes'] },
-  { tag: 'dark brown eyes', zh: '深褐', keys: ['dark brown'] },
+  { tag: 'dark brown eyes', zh: '深褐', keys: ['dark brown', 'brown eyes'] },
   { tag: 'warm amber eyes', zh: '暖琥珀', keys: ['warm amber', 'amber'] },
   { tag: 'honey hazel eyes', zh: '蜜榛色', keys: ['honey hazel', 'hazel'] },
   { tag: 'light tea-brown eyes', zh: '浅茶褐', keys: ['tea-brown', 'tea brown', 'light brown'] },
@@ -124,7 +129,7 @@ export const EYE_COLORS_FANTASY: readonly AppearanceTrait[] = [
   { tag: 'golden yellow eyes', zh: '鎏金黄', keys: ['golden yellow', 'golden eyes', 'yellow eyes'] },
   { tag: 'rose pink eyes', zh: '玫瑰粉', keys: ['rose pink', 'pink eyes'] },
   { tag: 'turquoise cyan eyes', zh: '青绿蓝', keys: ['turquoise', 'cyan', 'aqua eyes'] },
-  { tag: 'heterochromia, amber left eye, violet right eye', zh: '左琥珀右紫异瞳', keys: ['heterochromia', 'amber left eye', 'violet right eye'] },
+  { tag: 'heterochromia, amber left eye, violet right eye', zh: '左琥珀右紫异瞳', keys: ['heterochromia', 'heterochromatic', 'amber left eye', 'violet right eye'] },
   { tag: 'heterochromia, blue left eye, golden right eye', zh: '左蓝右金异瞳', keys: ['heterochromia', 'blue left eye', 'golden right eye'] },
 ];
 
@@ -140,18 +145,18 @@ export const EYE_SHAPES: readonly AppearanceTrait[] = [
 ];
 
 export const PUPIL_STYLES: readonly PupilStyleTrait[] = [
-  { tag: 'glossy pupils', zh: '清透水润瞳', tier: 'realistic', visibility: 'low', keys: ['plain pupils', 'normal pupils', 'round pupils', 'plain highlights', 'natural highlights', 'simple highlights', 'eye highlights', 'clear pupils', 'clear glossy pupils', 'glossy pupils', 'natural eye highlights'] },
-  { tag: 'bright eye highlights', zh: '浓睫高光瞳', tier: 'realistic', visibility: 'low', keys: ['thick dark eyelashes', 'thick eyelashes', 'bright eye highlights'] },
-  { tag: 'ringed irises', zh: '明亮轮廓环瞳', tier: 'realistic', visibility: 'medium', keys: ['ringed irises', 'limbal rings'] },
-  { tag: 'crystalline irises, concentric rings', zh: '璀璨晶环宝石瞳', tier: 'anime', visibility: 'high', keys: ['crystalline irises', 'concentric rings', 'jewel-like eyes'] },
-  { tag: 'star-shaped pupils', zh: '星形瞳', tier: 'anime', visibility: 'high', keys: ['star-shaped pupils', 'star pupils'] },
-  { tag: 'heart-shaped pupils', zh: '爱心瞳', tier: 'anime', visibility: 'high', keys: ['heart-shaped pupils', 'heart pupils'] },
-  { tag: 'vertical slit pupils', zh: '猫科竖瞳', tier: 'anime', visibility: 'high', keys: ['slit pupils', 'vertical slit'] },
-  { tag: 'cross-shaped highlights', zh: '十字星高光瞳', tier: 'anime', visibility: 'medium', keys: ['cross-shaped highlights', 'cross highlights'] },
-  { tag: 'flower-shaped pupils', zh: '花朵瞳', tier: 'anime', visibility: 'high', keys: ['flower-shaped pupils', 'flower pupils', 'floral pupils'] },
-  { tag: 'diamond-shaped pupils', zh: '菱形瞳', tier: 'anime', visibility: 'high', keys: ['diamond-shaped pupils', 'diamond pupils'] },
-  { tag: 'gradient irises', zh: '多层渐变虹膜', tier: 'anime', visibility: 'medium', keys: ['gradient irises', 'layered irises', 'multicolored irises'] },
-  { tag: 'vertical oval pupils', zh: '发光竖椭圆瞳', tier: 'anime', visibility: 'high', keys: ['vertical oval pupils', 'oval pupils'] },
+  { tag: 'glossy pupils', zh: '清透水润瞳', tier: 'realistic', visibility: 'low', pattern: 'standard', keys: ['plain pupils', 'normal pupils', 'round pupils', 'plain highlights', 'natural highlights', 'simple highlights', 'eye highlights', 'clear pupils', 'clear glossy pupils', 'glossy pupils', 'natural eye highlights'] },
+  { tag: 'bright eye highlights', zh: '浓睫高光瞳', tier: 'realistic', visibility: 'low', pattern: 'standard', keys: ['thick dark eyelashes', 'thick eyelashes', 'bright eye highlights'] },
+  { tag: 'ringed irises', zh: '明亮轮廓环瞳', tier: 'realistic', visibility: 'medium', pattern: 'standard', keys: ['ringed irises', 'limbal rings'] },
+  { tag: 'crystalline irises, concentric rings', zh: '璀璨晶环宝石瞳', tier: 'anime', visibility: 'high', pattern: 'standard', keys: ['crystalline irises', 'concentric rings', 'jewel-like eyes'] },
+  { tag: 'star-shaped pupils', zh: '星形瞳', tier: 'anime', visibility: 'high', pattern: 'special', keys: ['star-shaped', 'star pupils'] },
+  { tag: 'heart-shaped pupils', zh: '爱心瞳', tier: 'anime', visibility: 'high', pattern: 'special', keys: ['heart-shaped', 'heart pupils'] },
+  { tag: 'vertical slit pupils', zh: '猫科竖瞳', tier: 'anime', visibility: 'high', pattern: 'special', keys: ['slit pupils', 'vertical slit'] },
+  { tag: 'cross-shaped highlights', zh: '十字星高光瞳', tier: 'anime', visibility: 'medium', pattern: 'special', keys: ['cross-shaped', 'cross highlights'] },
+  { tag: 'flower-shaped pupils', zh: '花朵瞳', tier: 'anime', visibility: 'high', pattern: 'special', keys: ['flower-shaped', 'flower pupils', 'floral pupils'] },
+  { tag: 'diamond-shaped pupils', zh: '菱形瞳', tier: 'anime', visibility: 'high', pattern: 'special', keys: ['diamond-shaped', 'diamond pupils'] },
+  { tag: 'gradient irises', zh: '多层渐变虹膜', tier: 'anime', visibility: 'medium', pattern: 'standard', keys: ['gradient irises', 'layered irises', 'multicolored irises'] },
+  { tag: 'vertical oval pupils', zh: '发光竖椭圆瞳', tier: 'anime', visibility: 'high', pattern: 'special', keys: ['vertical oval', 'oval pupils'] },
 ];
 
 export const SKIN_TONES: readonly SkinToneTrait[] = [
@@ -177,17 +182,41 @@ export const FACE_SHAPES: readonly AppearanceTrait[] = [
 ];
 
 export const BODY_BUILDS: readonly AppearanceTrait[] = [
-  { tag: 'petite slender build, small breasts', zh: '娇小纤细', keys: ['petite'] },
-  { tag: 'slim athletic build, medium breasts', zh: '运动紧致', keys: ['slim athletic', 'toned body'] },
-  { tag: 'tall slender figure, small breasts', zh: '高挑模特型', keys: ['tall slender', 'model-like'] },
-  { tag: 'medium build, medium breasts', zh: '匀称优雅', keys: ['medium build', 'graceful medium', 'balanced proportions'] },
-  { tag: 'hourglass figure, large breasts', zh: '沙漏曲线型', keys: ['hourglass'] },
-  { tag: 'soft curvaceous build, medium breasts', zh: '柔和丰润型', keys: ['soft curvaceous', 'rounded hips'] },
-  { tag: 'lithe figure, small breasts', zh: '轻盈舞者型', keys: ['lithe', 'dancer-like'] },
-  { tag: 'compact athletic build, medium breasts', zh: '小巧活力型', keys: ['compact athletic', 'compact build'] },
-  { tag: 'mature curvaceous figure, large breasts', zh: '成熟丰盈型', keys: ['mature curvaceous', 'mature figure'] },
-  { tag: 'tall athletic build, medium breasts', zh: '高挑健美型', keys: ['tall athletic', 'broad shoulders'] },
+  { tag: 'delicate slender build', zh: '娇小纤细', keys: ['petite'] },
+  { tag: 'slim athletic build', zh: '运动紧致', keys: ['slim athletic', 'toned body'] },
+  { tag: 'tall slender figure', zh: '高挑模特型', keys: ['tall slender', 'model-like'] },
+  { tag: 'graceful medium build', zh: '匀称优雅', keys: ['medium build', 'graceful medium', 'balanced proportions'] },
+  { tag: 'hourglass figure', zh: '沙漏曲线型', keys: ['hourglass'] },
+  { tag: 'soft curvaceous build', zh: '柔和丰润型', keys: ['soft curvaceous', 'rounded hips'] },
+  { tag: 'lithe dancer build', zh: '轻盈舞者型', keys: ['lithe', 'dancer-like'] },
+  { tag: 'compact athletic build', zh: '小巧活力型', keys: ['compact athletic', 'compact build'] },
+  { tag: 'mature curvaceous figure', zh: '成熟丰盈型', keys: ['mature curvaceous', 'mature figure'] },
+  { tag: 'tall athletic build', zh: '高挑健美型', keys: ['tall athletic', 'broad shoulders'] },
 ];
+
+export const BUST_SIZES: readonly BustSizeTrait[] = [
+  { tag: 'modest breasts', zh: '小巧', bucket: 'small', keys: ['small breasts', 'modest breasts'] },
+  { tag: 'slender chest', zh: '纤细', bucket: 'small', keys: ['slender chest', 'small chest'] },
+  { tag: 'flat chest', zh: '平胸', bucket: 'small', keys: ['flat chest'] },
+  { tag: 'medium breasts', zh: '匀称', bucket: 'medium', keys: ['medium breasts'] },
+  { tag: 'large breasts', zh: '丰满', bucket: 'large', keys: ['large breasts', 'busty'] },
+  { tag: 'plump breasts', zh: '圆润', bucket: 'large', keys: ['plump breasts', 'full breasts'] },
+  { tag: 'huge breasts', zh: '丰盈', bucket: 'large', keys: ['huge breasts', 'very large breasts'] },
+];
+
+const SAFE_SMALL_BUST = /^(?:modest breasts|slender chest)$/;
+
+/** 在本地拼图与角色渲染阶段，将上游避审的小胸安全词还原为标准 NAI 小胸标签。 */
+export function expandSafeBustTags(tags: readonly string[]): string[] {
+  const keys = tags.map(tokenKey);
+  let hasBust = keys.includes('small breasts') || BUST_SIZES.some(t => !SAFE_SMALL_BUST.test(t.tag) && keys.includes(t.tag));
+  return tags.flatMap((tag, i) => {
+    if (!SAFE_SMALL_BUST.test(keys[i])) return [tag];
+    if (hasBust) return [];
+    hasBust = true;
+    return [tag.replace(/(?:modest[\s_]+breasts|slender[\s_]+chest)/i, 'small breasts')];
+  });
+}
 
 export const HAIR_ACCESSORIES: readonly AppearanceTrait[] = [
   { tag: 'red silk ribbon hair clip', zh: '红丝带发夹', keys: ['silk ribbon', 'ribbon hair clip', 'red ribbon'] },
@@ -233,20 +262,22 @@ function clipCompact(text: string, max: number): string {
   return clean.slice(0, max - 1).trimEnd() + '…';
 }
 
-// 同一维度先匹配最长的完整词组，跨自然/幻想分组也只计一次。
-function classifyTraits<T extends AppearanceTrait>(pool: readonly T[], texts: readonly string[]) {
+// 每个片段匹配最长的完整词组，同一角色的同一个特征只计一次。
+function classifyTraits<T extends AppearanceTrait>(pool: readonly T[], texts: readonly (string | readonly string[])[]) {
   const keys = pool.flatMap(item => [item.tag, ...item.keys].map(key => ({
     item, key, pattern: new RegExp('\\b' + key.replace(/[- ]/g, '[- ]') + '\\b'),
   }))).sort((a, b) => b.key.length - a.key.length);
-  const matches = texts.map(text => keys.find(k => k.pattern.test(text))?.item);
-  const usage = occupancy(matches);
+  const match = (text: string) => keys.find(k => k.pattern.test(text))?.item;
+  const traitsByPerson = texts.map(text => typeof text === 'string' ? [match(text)] : [...new Set(text.map(match))]);
+  const matches = traitsByPerson.map(traits => traits.find(Boolean));
+  const usage = occupancy(traitsByPerson.flat());
   function pick(limit: number, offset: number, eligible: (item: T) => boolean = () => true): T[] {
     const options = pool.filter(eligible);
     return options.map((item, idx) => ({
       item, used: usage(item), order: (idx + offset) % options.length,
     })).sort((a, b) => a.used - b.used || a.order - b.order).slice(0, limit).map(s => s.item);
   }
-  return { matches, pick };
+  return { matches, pick, usage, traitsByPerson };
 }
 
 function occupancy<T>(values: readonly (T | undefined)[]) {
@@ -345,24 +376,32 @@ export function buildAppearanceDiversityGuide(input: AppearanceDiversityInput): 
 
   // 人物外貌多样性不受世界观/时代限制，全量平等开放自然与高辨识日漫发色、瞳色、瞳孔与肤色；仅服装与场景受时代约束。
   const quota = (ratio: number) => Math.max(1, Math.ceil((girlCount + 1) * ratio));
-  const colors = classifyTraits([...HAIR_COLORS_MODERN, ...HAIR_COLORS_FANTASY], hairTexts);
+  const colors = classifyTraits([...HAIR_COLORS_FANTASY, ...HAIR_COLORS_MODERN], hairTexts);
+  const eyes = classifyTraits([...EYE_COLORS_FANTASY, ...EYE_COLORS_MODERN], eyeTexts);
   const styles = classifyTraits(HAIR_STYLES, hairTexts);
-  const pupils = classifyTraits(PUPIL_STYLES, eyeTexts);
+  const pupilTexts = eyeTexts.map(text => text.split(/[,，;；]+/));
+  const standardPupils = classifyTraits(PUPIL_STYLES.filter(t => t.pattern === 'standard'), pupilTexts);
+  const specialPupils = classifyTraits(PUPIL_STYLES.filter(t => t.pattern === 'special'), pupilTexts);
   const skins = classifyTraits(SKIN_TONES, bodyTexts);
-  const hues = occupancy(colors.matches.map(t => t?.hue));
+  const busts = classifyTraits(BUST_SIZES, bodyTexts);
   const lengths = occupancy(hairTexts.map((text, i) => hairLength(text, styles.matches[i])));
   const silhouettes = occupancy(styles.matches.map(t => t?.silhouette));
   const tones = occupancy(skins.matches.map(t => t?.tone));
-  const visibility = occupancy(pupils.matches.map(t => t?.visibility));
-  const hideDark = hues('dark') >= quota(0.3);
+  const colorQuota = Math.min(2, quota(0.25));
+  const isNaturalHair = (t: HairColorTrait) => HAIR_COLORS_MODERN.includes(t);
+  const isNaturalEye = (t: AppearanceTrait) => EYE_COLORS_MODERN.includes(t);
+  const hideNaturalHair = colors.matches.filter(t => t && isNaturalHair(t)).length >= colorQuota;
+  const hideNaturalEyes = eyes.matches.filter(t => t && isNaturalEye(t)).length >= colorQuota;
   const hideLong = lengths('long') >= quota(0.4);
   const hideFair = tones('fair') >= quota(0.4);
-  const hidePlain = visibility('low') >= quota(0.2);
+  const hidePlain = standardPupils.traitsByPerson.filter(traits => traits.some(t => t?.visibility === 'low')).length >= quota(0.2);
+  const specialRatio = specialPupils.matches.filter(Boolean).length / Math.max(1, girlCount);
+  const specialLimit = specialRatio >= 0.4 ? 0 : specialRatio < 0.35 ? 2 : 1;
 
-  const visibleColor = (t: HairColorTrait) => !hideDark || t.hue !== 'dark';
+  const naturalHair = hideNaturalHair ? [] : colors.pick(2, offset, t => isNaturalHair(t) && !colors.usage(t));
   const hairColors = [
-    ...colors.pick(3, offset, t => visibleColor(t) && HAIR_COLORS_MODERN.includes(t)),
-    ...colors.pick(3, offset + 1, t => visibleColor(t) && HAIR_COLORS_FANTASY.includes(t)),
+    ...colors.pick(6 - naturalHair.length, offset + 1, t => !isNaturalHair(t)),
+    ...naturalHair,
   ];
 
   const allowedLength = (t: HairStyleTrait) => !hideLong || t.length !== 'long';
@@ -373,15 +412,15 @@ export function buildAppearanceDiversityGuide(input: AppearanceDiversityInput): 
       && (silhouettes(t.silhouette) < quota(0.3) || silhouettes(t.silhouette) === minSilhouetteCount)));
 
   const bangs = classifyTraits(BANGS_STYLES, hairTexts).pick(4, offset);
-  const eyes = classifyTraits([...EYE_COLORS_MODERN, ...EYE_COLORS_FANTASY], eyeTexts);
+  const naturalEyes = hideNaturalEyes ? [] : eyes.pick(1, offset, t => isNaturalEye(t) && !eyes.usage(t));
   const eyeColors = [
-    ...eyes.pick(2, offset, t => EYE_COLORS_MODERN.includes(t)),
-    ...eyes.pick(3, offset + 1, t => EYE_COLORS_FANTASY.includes(t)),
+    ...eyes.pick(5 - naturalEyes.length, offset + 1, t => !isNaturalEye(t)),
+    ...naturalEyes,
   ];
   const eyeShapes = classifyTraits(EYE_SHAPES, eyeTexts).pick(3, offset + 1);
   const pupilStyles = [
-    ...pupils.pick(1, offset, t => t.tier === 'realistic' && (!hidePlain || t.visibility !== 'low')),
-    ...pupils.pick(3, offset + 2, t => t.tier === 'anime'),
+    ...standardPupils.pick(4 - specialLimit, hidePlain ? 2 : offset, t => !hidePlain || t.visibility !== 'low'),
+    ...specialPupils.pick(specialLimit, offset + 2),
   ];
   const skinTones = [
     ...skins.pick(2, offset, t => t.tone === 'natural' || (!hideFair && t.tone === 'fair')),
@@ -389,6 +428,18 @@ export function buildAppearanceDiversityGuide(input: AppearanceDiversityInput): 
   ];
   const faceShapes = classifyTraits(FACE_SHAPES, bodyTexts).pick(3, offset);
   const bodyBuilds = classifyTraits(BODY_BUILDS, bodyTexts).pick(3, offset + 1);
+  const bustCounts = occupancy(busts.matches.map(t => t?.bucket));
+  const bustProfiles = [
+    { bucket: 'small', label: '纤细/运动/少女感' },
+    { bucket: 'medium', label: '匀称优雅' },
+    { bucket: 'large', label: '御姐/熟女/丰满' },
+  ] as const;
+  const bustQuota = Math.min(2, quota(0.3));
+  const minBustCount = Math.min(...bustProfiles.map(t => bustCounts(t.bucket)));
+  const bustSuggestions = bustProfiles
+    .filter(t => bustCounts(t.bucket) < bustQuota || bustCounts(t.bucket) === minBustCount)
+    .sort((a, b) => bustCounts(a.bucket) - bustCounts(b.bucket))
+    .map(({ bucket, label }) => `${label}→${busts.pick(3, 0, t => t.bucket === bucket).map(t => t.tag).join(' / ')}`);
   const hairAccs = classifyTraits(HAIR_ACCESSORIES, extraTexts).pick(4, offset);
   const faceExtras = classifyTraits(FACE_AND_JEWELRY_EXTRAS, extraTexts).pick(4, offset + 2);
 
@@ -406,9 +457,11 @@ export function buildAppearanceDiversityGuide(input: AppearanceDiversityInput): 
     }
   }
 
-  const hidden = [hideDark && '深色发', hideLong && '长发', hideFair && '白皙肤色', hidePlain && '普通瞳孔'].filter(Boolean);
+  const hidden = [hideNaturalHair && '自然黑/棕发', hideNaturalEyes && '自然黑/棕/琥珀瞳', hideLong && '长发',
+    hideFair && '白皙肤色', hidePlain && '低可见瞳孔', specialLimit === 0 && '特殊花纹瞳'].filter(Boolean);
   const note = hidden.length ? '已隐藏饱和项：' + hidden.join('、') + '；' : '';
   lines.push('【新女角 8 维未占用特征建议池（原文已写绝对优先；' + note + '外貌发色/瞳色/瞳孔/肤色不受世界观时代限制，可大胆多样化，仅服装与场景须遵循时代；新建档必填满 hair/eyes/body/extra 4 槽，全部必须用纯英文短 tag，严禁中文）】');
+  lines.push('发色与瞳色大胆岔开不拘时代，特殊花纹瞳留给约 30%~40% 角色点缀即可。');
   lines.push(`- 发色: ${hairColors.map(t => t.tag).join(' / ')}`);
   lines.push(`- 发型(短/中/长): ${hairStyles.map(t => t.tag).join(' / ')}`);
   lines.push(`- 刘海: ${bangs.map(t => t.tag).join(' / ')}`);
@@ -418,6 +471,7 @@ export function buildAppearanceDiversityGuide(input: AppearanceDiversityInput): 
   lines.push(`- 肤色: ${skinTones.map(t => t.tag).join(' / ')}`);
   lines.push(`- 脸型: ${faceShapes.map(t => t.tag).join(' / ')}`);
   lines.push(`- 体型: ${bodyBuilds.map(t => t.tag).join(' / ')}`);
+  lines.push(`- 胸型(按人设选配并全书错开，禁全员撞号): ${bustSuggestions.join('，')}`);
   lines.push(`- 常驻发饰: ${hairAccs.map(t => t.tag).join(' / ')}`);
   lines.push(`- 面饰/首饰: ${faceExtras.map(t => t.tag).join(' / ')}`);
 
@@ -435,10 +489,11 @@ const EYE_COLOR_RE = /\b(?:heterochrom(?:ia|atic)|black|brown|amber|hazel|chestn
 const EYE_SHAPE_RE = /\b(?:doe eyes|round eyes|almond|tsurime|fox eyes|upturned sharp eyes|upturned|expressive bright eyes|tareme|droopy|downturned|narrow eyes|half[- ]lidded|sleepy eyes|cat[- ]like eyes|cat eyes|slender eyes|elongated eyes|tapered outer|eyelids?)\b/i;
 const EYE_PUPIL_RE = /\b(?:pupils?|irises?|iris|eyelash(?:es)?|highlights?|limbal|ringed|concentric|jewel[- ]like|crystalline|star[- ]shaped|heart[- ]shaped|slit|cross[- ]shaped|flower[- ]shaped|diamond[- ]shaped|gradient)\b/i;
 
-const BODY_AGE_RE = /\b(?:young woman|adult woman|mature woman|late teens|early 20s|mid[- ]20s|20s|30s|youthful|mature|young man|adult man|middle[- ]aged|elderly)\b/i;
+const BODY_AGE_RE = /\b(?:young woman|adult woman|mature woman|late teens|early 20s|mid[- ]20s|20s|30s|youthful|mature man|young man|adult man|middle[- ]aged|elderly)\b|^mature$/i;
 const BODY_SKIN_RE = /\b(?:skin|complexion|tanned|tan|sun[- ]kissed|porcelain|ivory|bronze|fair|pale)\b/i;
 const BODY_FACE_RE = /\b(?:face|jawline|jaw|cheekbones?|cheeks?|chin|nose bridge|features)\b/i;
-const BODY_BUILD_RE = /\b(?:build|figure|stature|petite|slender|slim|athletic|toned|tall|short|curvy|curvaceous|hourglass|lithe|dancer|breasts?|busty|waist|hips?|legs?|shoulders?|proportions)\b/i;
+const BODY_BUILD_RE = /\b(?:build|figure|stature|petite|slender|slim|athletic|toned|tall|short|curvy|curvaceous|hourglass|lithe|dancer|waist|hips?|legs?|shoulders?|proportions)\b/i;
+const BODY_BUST_RE = /\b(?:(?:(?:(?:very[- ])?large|small|modest|medium|plump|full|huge)[- ])?breasts?|(?:slender|small|flat)[- ]chest|busty)\b/i;
 
 const EXTRA_GLASSES_RE = /\b(?:glasses|spectacles|eyewear|frames?|semi[- ]rimless|half[- ]rim)\b/i;
 const EXTRA_HAIR_ACC_RE = /\b(?:hairpin|hair clip|hairband|headband|ribbon|bow|scrunchie|hair stick|hair ornament|hair flower|beret|hair chain|claw clip|hair ties?)\b/i;
@@ -460,7 +515,8 @@ function classifyFragment(slot: 'hair' | 'eyes' | 'body' | 'extra', raw: string)
     if (BODY_AGE_RE.test(key)) dims.push('age');
     if (BODY_SKIN_RE.test(key)) dims.push('skin');
     if (BODY_FACE_RE.test(key)) dims.push('face');
-    if (BODY_BUILD_RE.test(key)) dims.push('build');
+    if (BODY_BUILD_RE.test(key.replace(BODY_BUST_RE, ''))) dims.push('build');
+    if (BODY_BUST_RE.test(key)) dims.push('bust');
   } else {
     if (EXTRA_GLASSES_RE.test(key)) dims.push('glasses');
     if (EXTRA_HAIR_ACC_RE.test(key)) dims.push('hairAcc');
@@ -498,7 +554,18 @@ export function mergeBodySlotPreservingDims(
     }
   }
 
-  for (const part of oldParts) {
+  // 旧档可能把骨架与胸型写成同一句。只在其中一个维度被覆盖时拆开连写片段。
+  const previous = slot === 'body' && nextDims.has('build') !== nextDims.has('bust')
+    ? oldParts.flatMap(part => {
+      const pair = part.match(/^(.+?)\s+(?:with|and)\s+(.+)$/i);
+      if (!pair) return [part];
+      const fragments = pair.slice(1);
+      const [first, second] = fragments.map(fragment => classifyFragment('body', fragment));
+      return (first.includes('build') && second.includes('bust') || first.includes('bust') && second.includes('build'))
+        ? fragments : [part];
+    })
+    : oldParts;
+  for (const part of previous) {
     const k = tokenKey(part);
     if (seenKeys.has(k)) continue;
     const dims = classifyFragment(slot, part);
