@@ -1,4 +1,5 @@
 import { tokenKey } from '@/autoTag/visibilityMask';
+import { BACK_VIEW_TAG_RE } from '@/autoTag/frameGeometry';
 import { groupWeightedTags } from './captionBudget';
 import type {
   ConditionSlot,
@@ -37,12 +38,10 @@ export function normalizeClothingColorPhrase(phrase: string): string {
   return out;
 }
 
-const BACK_VIEW_CUE = /\b(?:from behind|back view|rear view|seen from behind|facing away)\b/;
-const FRONT_VIEW_CUE = /\b(?:front view|facing viewer)\b/;
-
 export function isBackViewFrame(sceneTags: readonly string[], motionTags: readonly string[]): boolean {
-  const joined = [...sceneTags, ...motionTags].map(tokenKey).join(', ');
-  return BACK_VIEW_CUE.test(joined) && !FRONT_VIEW_CUE.test(joined);
+  const keys = [...sceneTags, ...motionTags].map(tokenKey);
+  return keys.some(key => BACK_VIEW_TAG_RE.test(key) || /^(?:from behind three-quarter view|three-quarter rear view)$/.test(key))
+    && !keys.some(key => /^(?:front view|facing viewer)$/.test(key));
 }
 
 const FRONT_ONLY_DETAIL = /\b(?:necktie|bow tie|ribbon tie|ribbon bow|neck ribbon|bolo tie|brooch|lapel pin|front buttons?|buttoned front|front zipper|cleavage)\b/;
@@ -82,8 +81,13 @@ export function isOuterClosedOverTop(
   if (wear?.outerClosure === 'open') return false;
   if (OUTER_SLEEVELESS.test(outerKey)) return false;
 
-  const cueText = visibilityCues.join(', ');
-  if (/\b(?:open (?:coat|jacket|blazer|cardigan|shirt|outerwear)|unbuttoned (?:coat|jacket|blazer)|unzipped (?:jacket|hoodie|coat)|taking off|removing (?:coat|jacket))\b/.test(cueText)) {
+  const ownCues = visibilityCues.map(tokenKey).filter(cue => !PARTNER_GARMENT_OWNER.test(cue));
+  if (ownCues.some(cue => {
+    if (/\b(?:open (?:coat|jacket|blazer|cardigan|shirt|outerwear)|unbuttoned (?:coat|jacket|blazer)|unzipped (?:jacket|hoodie|coat))\b/.test(cue)) return true;
+    if (!/\b(?:taking off|removing)\b/.test(cue)) return false;
+    const noun = outerGarmentCategory(cue);
+    return noun ? noun === outerGarmentCategory(outerKey) : /(?:^|#)taking off(?: (?:outerwear|outer layer))?$/.test(cue);
+  })) {
     return false;
   }
 
@@ -269,6 +273,7 @@ export interface CompileWardrobeFrameInput {
   visibilityCues: readonly string[];
   motionCues: readonly string[];
   castCount: number;
+  requiredSlots?: readonly ConditionSlot[];
 }
 
 export interface CompileWardrobeFrameResult {
@@ -282,6 +287,84 @@ export interface CompileWardrobeFrameResult {
 const LOWER_INNER_RE = /\b(?:panties|thong|g[- ]string|briefs|boxers|underwear)\b/i;
 const UPPER_INNER_RE = /\b(?:bra|bralette|bustier|camisole|pasties|lingerie)\b/i;
 const LOWER_DOWN_MOTION = /\b(?:(?:trousers|pants|jeans|shorts) down|(?:pulled|pulling|lowered|lowering) down (?:[\w-]+ )?(?:trousers|pants|jeans|shorts))\b/;
+const PARTNER_GARMENT_OWNER = /\b(?:another['’]s|(?:the |her |his )?(?:other (?:girl|boy|person)|partner|companion)['’]s|someone else['’]s)\b/;
+const OUTER_CATEGORY = /\b(?:(?:trench|wool|winter|rain|long) coat|overcoat|raincoat|coat|(?:leather|denim|track|bomber|suit|uniform) jacket|jacket|blazer|cardigan|hoodie|parka|windbreaker|cloak|cape|robe|vest)\b/;
+const UNOWNED_GARMENT_ACTION = /^((?:one |both )?hands? on|pulling|tugging|grabbing|touching|holding onto|helping (?:to )?(?:remove|take off)|taking off|removing) (?:the )?((?:[\w-]+ ){0,2}(?:coat|jacket|blazer|cardigan|hoodie|parka|windbreaker|cloak|cape|robe|vest))$/i;
+
+function outerGarmentCategory(value: string): string | undefined {
+  const match = value.match(OUTER_CATEGORY)?.[0];
+  return match?.endsWith('coat') ? 'coat' : match?.endsWith('jacket') ? 'jacket' : match;
+}
+
+function isRemovedRequiredSlot(slot: string, cues: readonly string[]) {
+  const item = slot === 'footwear' ? 'shoes?|boots?|sneakers?|heels?|sandals?|loafers?|slippers?'
+    : slot === 'legwear' ? 'socks?|stockings?|tights?|pantyhose|hosiery'
+      : slot === 'bottom' ? 'trousers|pants|jeans|shorts|skirts?' : slot === 'dress' ? 'dress' : '';
+  if (!item) return false;
+  const removal = new RegExp(`\\b(?:(?:removed|took off|no) (?:${item})|(?:${item}) (?:off|removed|discarded))\\b`);
+  return cues.map(tokenKey).some(key => !PARTNER_GARMENT_OWNER.test(key)
+    && (removal.test(key) || (slot === 'footwear' && /^(?:barefoot|bare feet)$/.test(key))));
+}
+
+interface GarmentOwnerActor {
+  id: string;
+  tags: readonly string[];
+  wardrobe: WardrobeRecord | null;
+  visibleClothing: readonly string[];
+  partial?: boolean;
+}
+
+export function resolveGarmentOwnership(scene: readonly string[], actors: readonly GarmentOwnerActor[]) {
+  const unchanged = actors.map(actor => ({ ...actor, tags: [...actor.tags] }));
+  const repaired: string[] = [];
+  const duplicate = new Set<string>();
+  const hasKnownCore = (w: WardrobeRecord | null) =>
+    !!w && [w.outer, w.dress, w.top, w.bottom].some(Boolean);
+  if (actors.length !== 2 || actors.some(actor => actor.partial)) {
+    return { scene: [...scene], actors: unchanged, repaired };
+  }
+  const result = unchanged.map((actor, index) => {
+    const partner = actors[1 - index];
+    if (!hasKnownCore(actor.wardrobe)) return actor;
+    const own = actor.wardrobe!;
+    const other = partner.wardrobe;
+    const ownOuter = [own.outer, own.dress, own.top].flatMap(value => value.split(',').map(tokenKey));
+    const held = actor.tags.map(tokenKey).filter(key => /\b(?:holding|carrying|own|in hand|handheld|draped over (?:arm|shoulder))\b/.test(key));
+    const tags = actor.tags.map(tag => {
+      const key = tokenKey(tag).replace(/^source#/, '');
+      const explicit = key.includes("another's ");
+      const action = key.replace("another's ", '').match(UNOWNED_GARMENT_ACTION);
+      const category = action && outerGarmentCategory(action[2]);
+      if (!category || ownOuter.some(item => outerGarmentCategory(item) === category)
+        || held.some(item => outerGarmentCategory(item) === category)) return tag;
+      const partnerTags = partner.tags.map(tokenKey);
+      const partnerStates = (other?.state ?? []).map(tokenKey);
+      const partnerTakingOff = partnerTags.some(item => /\b(?:taking off|removing)\b/.test(item)
+        && !PARTNER_GARMENT_OWNER.test(item) && outerGarmentCategory(item) === category);
+      const partnerDetached = [...partnerStates, ...partnerTags].some(item =>
+        /\b(?:removed|discarded|holding|carrying)\b/.test(item)
+        && !PARTNER_GARMENT_OWNER.test(item) && outerGarmentCategory(item) === category);
+      const partnerHasViaWardrobe = hasKnownCore(other)
+        && !(other!.wear?.outerPlacement && other!.wear.outerPlacement !== 'worn')
+        && other!.outer.split(',').some(item => outerGarmentCategory(item) === category)
+        && partner.visibleClothing.some(item => outerGarmentCategory(item) === category);
+      const partnerHasViaMotion = !hasKnownCore(other) && (partnerTakingOff
+        || partnerTags.some(item => !PARTNER_GARMENT_OWNER.test(item) && outerGarmentCategory(item) === category));
+      if (partnerDetached || (!partnerHasViaWardrobe && !partnerHasViaMotion)) return tag;
+      if (hasKnownCore(other) && !partnerTakingOff && [...partnerStates, ...partnerTags].some(item =>
+        /\boff\b/.test(item) && !PARTNER_GARMENT_OWNER.test(item) && outerGarmentCategory(item) === category)) return tag;
+      duplicate.add(category);
+      duplicate.add(action[2]);
+      if (explicit) return tag;
+      const updated = `${action[1]} another's ${action[2]}`;
+      if (!repaired.includes(actor.id)) repaired.push(actor.id);
+      const weight = tag.match(/^([+-]?(?:\d+\.?\d*|\.\d+)::).+::$/);
+      return weight ? weight[1] + updated + '::' : updated;
+    });
+    return { ...actor, tags };
+  });
+  return { scene: scene.filter(tag => !duplicate.has(tokenKey(tag))), actors: result, repaired };
+}
 
 function filterUpperFrameInnerwear(items: readonly string[]): string[] {
   const out: string[] = [];
@@ -318,6 +401,7 @@ export function compileWardrobeForFrame(input: CompileWardrobeFrameInput): Compi
     visibilityCues,
     motionCues,
     castCount,
+    requiredSlots = [],
   } = input;
 
   const isClose = CLOSE_FRAMING.test(framing);
@@ -341,6 +425,11 @@ export function compileWardrobeForFrame(input: CompileWardrobeFrameInput): Compi
     const rawItems = (garmentItemsBySlot[slot] ?? []).map(s => s.trim()).filter(Boolean);
     if (!rawItems.length) continue;
 
+    const essential = requiredSlots.some(required => required === slot);
+    if (essential && isRemovedRequiredSlot(slot, visibilityCues)) {
+      visibility.push({ slot, level: 'HIDDEN', reason: 'removed_in_frame' });
+      continue;
+    }
     if (isUndressed && !['legwear', 'footwear', 'accessory'].includes(slot)) {
       visibility.push({ slot, level: 'HIDDEN', reason: 'undressed' });
       continue;
@@ -469,14 +558,14 @@ export function compileWardrobeForFrame(input: CompileWardrobeFrameInput): Compi
     }
 
     if (slot === 'legwear') {
-      lowPriorityTags.push(...rawItems);
+      (essential ? highPriorityTags : lowPriorityTags).push(...rawItems);
       visibility.push({ slot, level: 'FULL', compiled: rawItems.join(', ') });
       conditionTags.push(...compileSlotConditionTags('legwear', rawItems.join(', '), wardrobe.slotConditions?.legwear));
       continue;
     }
 
     if (slot === 'footwear') {
-      lowPriorityTags.push(...rawItems);
+      (essential ? highPriorityTags : lowPriorityTags).push(...rawItems);
       visibility.push({ slot, level: 'FULL', compiled: rawItems.join(', ') });
       conditionTags.push(...compileSlotConditionTags('footwear', rawItems.join(', '), wardrobe.slotConditions?.footwear));
       continue;

@@ -25,6 +25,7 @@ import {
   parseNaiv4vibe,
   parseResolution,
   resolvePreciseRefCaption,
+  resolveNaiCoords,
   sanitizeNaiWeightSyntax,
   skipCfgAboveSigma,
   stripExtraCharactersFromUc,
@@ -41,6 +42,67 @@ import type {
   NaiVibeData,
 } from '@/state/settings';
 import { strToU8, zipSync } from 'fflate';
+
+const coordinatePair = (left: string, right: string) => [
+  { name: 'A', tag: 'girl, ' + left, nl: '' },
+  { name: 'B', tag: 'girl, ' + right, nl: '' },
+];
+
+describe('NAI 4.5 双人构图坐标', () => {
+  it('横屏独立对话可分开，杯子和书仍是独立持物', () => {
+    expect(resolveNaiCoords('2girls, full body', 'They speak side by side.',
+      coordinatePair('standing, holding cup', 'standing, holding book'), 'landscape'))
+      .toMatchObject({ mode: 'pair', useCoords: true, xs: [0.32, 0.68] });
+  });
+
+  it('竖屏需明确的互补位置或独立构图，并拒绝上身裁切与不明站位', () => {
+    expect(resolveNaiCoords('2girls, full body', '', coordinatePair('1.2::on_left::', 'at right'), 'portrait').xs).toEqual([0.36, 0.64]);
+    expect(resolveNaiCoords('2girls, walking side by side', '', coordinatePair('walking', 'walking'), 'portrait').useCoords).toBe(true);
+    expect(resolveNaiCoords('2girls, upper body, side by side', '', coordinatePair('standing', 'standing'), 'portrait').useCoords).toBe(false);
+    expect(resolveNaiCoords('2girls, full body', '', coordinatePair('standing', 'standing'), 'portrait').useCoords).toBe(false);
+  });
+
+  it('拒绝接触、局部观察者、低距离裁切及前后分层', () => {
+    const cast = coordinatePair('standing on the left', 'standing on the right');
+    for (const cue of ['holding hands', 'hugging', 'grabbing wrist', 'supporting', 'helping undress',
+      'pov', 'pov hands', 'portrait', 'close-up', 'face focus', 'through a window', 'door crack', 'security camera',
+      'foreground, background']) {
+      expect(resolveNaiCoords('2girls, side by side, ' + cue, '', cast, 'landscape').useCoords, cue).toBe(false);
+    }
+    expect(resolveNaiCoords('2girls, side by side', '', coordinatePair('standing', 'head out of frame'), 'landscape').useCoords).toBe(false);
+  });
+
+  it('横屏持械防冲突，双侧和人数有效时保持武器坐标', () => {
+    const resolve = (base: string, a: string, b: string) => resolveNaiCoords(base, '', coordinatePair(a, b), 'landscape');
+    expect(resolve('2girls', 'on left, holding sword', 'on right')).toMatchObject({ mode: 'weapon', xs: [0.28, 0.72] });
+    for (const locations of [['on right', 'on left'], ['on left', 'on left'], ['on left, on right', '']]) {
+      expect(resolve('2girls', 'holding sword, ' + locations[0], locations[1]).useCoords).toBe(false);
+    }
+    for (const counts of ['solo', '3girls', '1girl, 1boy', '1person', '2girls, 1boy']) {
+      expect(resolve(counts, 'on left, holding sword', 'on right').useCoords).toBe(false);
+    }
+  });
+
+  it('请求中同步两套标题的 centers 和双处 use_coords，保留输入顺序', () => {
+    const chars = coordinatePair('on left, standing', 'on right, standing');
+    const before = structuredClone(chars);
+    const params = buildNaiParameters(nai(), { prompt: '2girls, full body', nl: '', characters: chars, size: 'portrait' });
+    const expected = [[{ x: 0.36, y: 0.5 }], [{ x: 0.64, y: 0.5 }]];
+    const positive = params.v4_prompt as { use_coords: boolean; caption: { char_captions: { centers: unknown }[] } };
+    const negative = params.v4_negative_prompt as { caption: { char_captions: { centers: unknown }[] } };
+    expect(positive.caption.char_captions.map(ch => ch.centers)).toEqual(expected);
+    expect(negative.caption.char_captions.map(ch => ch.centers)).toEqual(expected);
+    expect([params.use_coords, positive.use_coords]).toEqual([true, true]);
+    expect(chars).toEqual(before);
+  });
+
+  it('V5 普通双人继续居中，三人保留原来的横向展开', () => {
+    const cast = coordinatePair('on left', 'on right');
+    expect(resolveNaiCoords('2girls, side by side', '', cast, 'landscape', 'nai-diffusion-5-full').xs).toEqual([0.5, 0.5]);
+    const three = [cast[0], { name: 'C', tag: 'girl, center', nl: '' }, cast[1]];
+    expect(resolveNaiCoords('3girls', '', three, 'portrait').xs).toEqual([0.2, 0.5, 0.8]);
+  });
+});
 
 /** 一次请求的已解析配置(effectiveNai 的产物);后端只认它,不碰 settings。 */
 function nai(overrides: Partial<NaiRunConfig> = {}): NaiRunConfig {

@@ -268,6 +268,15 @@ export interface WardrobeFrameDiagnostic {
   removedHairConflicts?: string[];
   baseNlWords?: number;
   framing: string;
+  originalFraming?: string;
+  finalFraming?: string;
+  inferredHairLengths?: Record<string, 'short' | 'medium' | 'long'>;
+  hiddenEyeActors?: string[];
+  removedInvalidInteractions?: string[];
+  assignedPositions?: string[];
+  repairedGarmentOwners?: string[];
+  repairedTravelActors?: string[];
+  rewrittenNameCount?: number;
   backView: boolean;
   removedSceneConflicts: string[];
   removedBaseNlConflicts: string[];

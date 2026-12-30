@@ -2,6 +2,12 @@ import { unzipSync } from 'fflate';
 import { randomUuid } from '@/randomUuid';
 
 import type { ImageCharacterPrompt } from '@/autoTag/protocol';
+import { isPartialObserverBlock, isRemoteObserverFraming, observerView } from '@/autoTag/protocol';
+import {
+  hasDepthSeparation, INDEPENDENT_PAIR_RE, PAIR_CLOSE_FRAMING_RE, PAIR_CONTACT_RE, PAIR_TIGHT_GEOMETRY_RE,
+  parseHorizontalSlot, REMOTE_COMPOSITION_RE,
+} from '@/autoTag/frameGeometry';
+import { tokenKey } from '@/autoTag/visibilityMask';
 import type { ComfyImageResult } from '@/backends/comfyui';
 import {
   parseRetryAfter,
@@ -544,20 +550,15 @@ const RANGED_WEAPON_SCENE_RE =
   /\b(sword fighting|crossed swords|(?:holding|gripping|pointing)\s+(?:single\s+|one\s+|a\s+|drawn\s+)?(?:[\w-]+\s+){0,2}(?:sword|katana|jian|blade|gun|handgun|pistol|revolver|rifle|knife|dagger))\b/i;
 const GROUP_CONTACT_RE =
   /\b(?:grappling|wrestling|hugging|supporting|carrying under (?:an? |the )?arm|covering (?:\w+['’]s |the )?mouth|holding|grabbing|restraining|clinging|leaning on|arm around|headlock|dragging|lifting|head out of frame)\b/i;
-const HORIZONTAL_POSITION_RE =
-  /^(?:(?:standing|sitting|seated|kneeling|crouching) )?(?:(?:on|at|in) (?:the )?)?(?:(?:foreground|midground|background)[ -])?(left|cent(?:er|re)|right)(?:most)?(?:$|[- ](?:side|foreground|midground|background)\b)/i;
-
-function hasHorizontalCoordConflict(characters: ImageCharacterPrompt[]): boolean {
+function hasHorizontalCoordConflict(characters: readonly ImageCharacterPrompt[]): boolean {
   let previous = -1;
   const used = new Set<number>();
   return characters.some(({ tag }, index) => {
-    const positions = new Set(tag.split(',').flatMap(part => {
-      const cue = part.trim().replaceAll('_', ' ').match(HORIZONTAL_POSITION_RE)?.[1].toLowerCase();
-      return cue ? [cue === 'left' ? 0 : cue === 'right' ? 2 : 1] : [];
-    }));
-    const [position] = positions;
-    if (position === undefined) return false;
-    const conflict = positions.size > 1 || position < previous ||
+    const parsed = parseHorizontalSlot(tag.split(','));
+    if (parsed.conflict) return true;
+    if (parsed.slot === null) return false;
+    const position = parsed.slot + 1;
+    const conflict = position < previous ||
       (characters.length === 3 && position !== index) ||
       (position !== 1 && used.has(position)) ||
       (index === 0 && position !== 0) ||
@@ -568,23 +569,78 @@ function hasHorizontalCoordConflict(characters: ImageCharacterPrompt[]): boolean
   });
 }
 
-function shouldSpreadGroupCoords(
+export function shouldSpreadGroupCoords(
   basePrompt: string,
-  characters: ImageCharacterPrompt[],
+  characters: readonly ImageCharacterPrompt[],
   orientation: Orientation,
+  model?: string,
 ): boolean {
+  return resolveNaiCoords(basePrompt, '', characters, orientation, model ?? '').useCoords;
+}
+
+function contradictsPairCount(baseKeys: readonly string[], castKeys: readonly string[][]) {
+  if (baseKeys.some(key => /^(?:solo|multiple (?:girls|boys|people))$/.test(key))) return true;
+  const counts = baseKeys.flatMap(key => {
+    const match = key.match(/^(\d+)\s*(girls?|boys?|people|persons?)$/);
+    return match ? [{ count: Number(match[1]), subject: match[2].replace(/s$/, '') }] : [];
+  });
+  const girls = castKeys.filter(tags => tags.some(key => /^(?:1?girl|woman)$/.test(key))).length;
+  const boys = castKeys.filter(tags => tags.some(key => /^(?:1?boy|(?:old )?man|mature male)$/.test(key))).length;
+  return counts.some(({ count, subject }) => count > 2 || count === 0
+    || (subject === 'people' || subject === 'person' ? count !== 2
+      : girls + boys === 2 && count !== (subject === 'girl' ? girls : boys)))
+    || counts.filter(({ subject }) => subject === 'girl' || subject === 'boy')
+      .reduce((sum, { count }) => sum + count, 0) > 2;
+}
+
+export function resolveNaiCoords(
+  base: string, baseNl: string, characters: readonly ImageCharacterPrompt[], orientation: Orientation,
+  model = 'nai-diffusion-4-5-full',
+) {
+  const centered = (reason: string) => ({
+    mode: 'centered' as const, useCoords: false, xs: characters.map(() => 0.5), reason,
+  });
+  const spread = (mode: 'group' | 'weapon' | 'pair', xs: number[], reason: string) => ({
+    mode, useCoords: true, xs, reason,
+  });
   if (characters.length >= 3) {
-    const combined = [basePrompt, ...characters.map(c => c.tag)].join(', ').replace(/[_-]/g, ' ');
-    if (CLOSE_CONTACT_RE.test(combined) || GROUP_CONTACT_RE.test(combined)) return false;
-    if (/\bforeground\b/i.test(combined) && /\bbackground\b/i.test(combined)) return false;
-    return !hasHorizontalCoordConflict(characters);
+    const combined = [base, ...characters.map(c => c.tag)].join(', ').replace(/[_-]/g, ' ');
+    if (CLOSE_CONTACT_RE.test(combined) || GROUP_CONTACT_RE.test(combined)) return centered('group-contact');
+    if (/\bforeground\b/i.test(combined) && /\bbackground\b/i.test(combined)) return centered('depth');
+    if (hasHorizontalCoordConflict(characters)) return centered('position-conflict');
+    return spread('group', characters.map((_, index) => groupCenterX(index, characters.length)), 'independent-group');
   }
-  if (characters.length === 2 && orientation === 'landscape') {
-    const combined = [basePrompt, ...characters.map(c => c.tag)].join(', ');
-    if (CLOSE_CONTACT_RE.test(combined)) return false;
-    return RANGED_WEAPON_SCENE_RE.test(combined);
+  if (characters.length !== 2) return centered('cast-size');
+  const baseKeys = base.split(',').map(tokenKey);
+  const castKeys = characters.map(ch => ch.tag.split(',').map(tokenKey));
+  const tags = [...baseKeys, ...castKeys.flat()];
+  const combined = [...tags, baseNl, ...characters.map(ch => ch.nl)].map(tokenKey).join(', ');
+  const weapon = orientation === 'landscape' && RANGED_WEAPON_SCENE_RE.test(combined);
+  const complementary = castKeys.map(tags => parseHorizontalSlot(tags).slot).join(',') === '-1,1';
+  if (!isNai45(model)) {
+    const legacy = [base, ...characters.map(c => c.tag)].join(', ');
+    if (!isNai5(model) && hasHorizontalCoordConflict(characters)) return centered('position-conflict');
+    return orientation === 'landscape' && !CLOSE_CONTACT_RE.test(legacy) && RANGED_WEAPON_SCENE_RE.test(legacy)
+      ? spread('weapon', [0.28, 0.72], 'ranged-weapon') : centered('model');
   }
-  return false;
+  if (hasHorizontalCoordConflict(characters)) return centered('position-conflict');
+  if (castKeys.some(isPartialObserverBlock) || observerView(baseNl) || PAIR_TIGHT_GEOMETRY_RE.test(combined)
+    || CLOSE_CONTACT_RE.test(combined) || PAIR_CONTACT_RE.test(combined)) return centered('contact-or-partial-view');
+  if (hasDepthSeparation(tags, [baseNl, ...characters.map(ch => ch.nl)].join(', '))
+    || REMOTE_COMPOSITION_RE.test(combined) || isRemoteObserverFraming(combined)) return centered('depth');
+  if (PAIR_CLOSE_FRAMING_RE.test(combined)) return centered('close-framing');
+  if (contradictsPairCount(baseKeys, castKeys)) return centered('cast-count-conflict');
+  if (weapon) return spread('weapon', [0.28, 0.72], 'ranged-weapon');
+  const independent = INDEPENDENT_PAIR_RE.test(combined);
+  if (orientation === 'landscape' && (complementary || independent
+    || castKeys.every(keys => keys.some(key => /^(?:standing|walking|sitting|seated|talking|speaking)\b/.test(key)))
+    || baseKeys.some(key => /^(?:standing|walking|talking|conversation|having a conversation)$/.test(key)))) {
+    return spread('pair', [0.32, 0.68], 'independent-landscape-pair');
+  }
+  if (orientation === 'portrait' && (complementary || independent) && !/\b(?:upper body|lower body|cropped)\b/.test(combined)) {
+    return spread('pair', [0.36, 0.64], 'independent-portrait-pair');
+  }
+  return centered('insufficient-separation');
 }
 
 /** Estimates the positive captions sent to NAI. Risks are advisory and do not change the request. */
@@ -611,17 +667,10 @@ export function analyzeNaiFrameBudget(nai: NaiRunConfig, values: NaiGenerateValu
   };
 }
 
-function groupCenters(index: number, total: number): [{ x: number; y: number }] {
-  if (total === 2) {
-    const xs = [0.28, 0.72];
-    return [{ x: xs[index] ?? 0.5, y: 0.5 }];
-  }
-  if (total === 3) {
-    const xs = [0.2, 0.5, 0.8];
-    return [{ x: xs[index] ?? 0.5, y: 0.5 }];
-  }
+function groupCenterX(index: number, total: number): number {
+  if (total === 3) return [0.2, 0.5, 0.8][index];
   const step = 0.7 / Math.max(1, total - 1);
-  return [{ x: Number((0.15 + step * index).toFixed(2)), y: 0.5 }];
+  return Number((0.15 + step * index).toFixed(2));
 }
 
 /**
@@ -693,17 +742,17 @@ export function buildNaiParameters(nai: NaiRunConfig, values: NaiGenerateValues)
     // NAI4/4.5/V5: v4 caption structure; Vibe uses a model-specific cached encoding.
     params.reference_image_multiple_cached = [];
     const rawChars = naiSupportsCharacterPrompts(nai.model) ? (values.characters ?? []) : [];
-    const spreadCoords = shouldSpreadGroupCoords(values.prompt, rawChars, orientation);
+    const coords = resolveNaiCoords(values.prompt, values.nl ?? '', rawChars, orientation, nai.model);
     const omitVerboseNl = (isNai45(nai.model) || isNai5(nai.model)) && rawChars.length >= 2;
     const charCaptions = rawChars.map((character, idx) => ({
       char_caption: characterCaption(character, { omitVerboseNl }),
-      centers: spreadCoords ? groupCenters(idx, rawChars.length) : [{ x: 0.5, y: 0.5 }],
+      centers: [{ x: coords.xs[idx], y: 0.5 }],
     }));
-    params.use_coords = spreadCoords;
+    params.use_coords = coords.useCoords;
     params.characterPrompts = [];
     params.v4_prompt = {
       caption: { base_caption: prompt, char_captions: charCaptions },
-      use_coords: spreadCoords,
+      use_coords: coords.useCoords,
       use_order: true,
     };
     params.v4_negative_prompt = {

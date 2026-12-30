@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import {
   contactKey,
+  hasPairInteractionCue,
   injectImageTags,
   isSingleHand,
   lintAndFixFrame,
+  normalizeFrameInteractions,
   parseComicPlan,
   parseImagePlan as parseImagePlanWithRange,
 } from '@/autoTag/protocol';
@@ -14,6 +16,63 @@ const segments = [
   { id: 'P1', sourceLine: 0, text: '第一幕结束' },
   { id: 'P2', sourceLine: 2, text: '第二幕结束' },
 ];
+
+describe('配对前严格清洗交互', () => {
+  const cast = (first: string, second = '') => [
+    { name: '甲', tag: ['girl', first].filter(Boolean).join(', '), nl: '' },
+    { name: '乙', tag: ['girl', second].filter(Boolean).join(', '), nl: '' },
+  ];
+  const fix = (first: string, second?: string) => lintAndFixFrame('2girls', '', cast(first, second), 'portrait');
+
+  it('丢弃裸代词、内部 ID 和镜头标签，即使带权重也不触发配对', () => {
+    const invalid = ['source#another', 'target#another', 'source#C02', 'source#her', 'target#him',
+      'target#girl focus', 'target#close-up', '1.2::source#another::'];
+    const diagnostic: string[] = [];
+    const result = lintAndFixFrame('2girls', '', cast(invalid.join(', ')), 'portrait', { removedInvalidInteractions: diagnostic });
+    expect(result.characters.map(ch => ch.tag)).toEqual(['girl', 'girl']);
+    expect(diagnostic).toEqual(invalid);
+    expect(invalid.some(hasPairInteractionCue)).toBe(false);
+  });
+
+  it('归一化别名后按原生动作配对', () => {
+    const result = fix("source#hairpat, source#holding another's hand, source#grabbing another's breast");
+    expect(result.characters.map(ch => ch.tag)).toEqual([
+      'girl, source#headpat, source#holding hands, source#breast grab',
+      'girl, target#headpat, target#holding hands, target#breast grab',
+    ]);
+  });
+
+  it('非原生短句仅保留主动动作，从被动方移除并保留主动加权语法', () => {
+    const actions = ["one hand on another's breast", "hand on another's chin", "hands on another's waist"];
+    const result = fix(['1.2::source#helping_undress::', ...actions.map(s => 'source#' + s)].join(', '),
+      ['target#helping undress', ...actions.map(s => 'target#' + s)].join(', '));
+    expect(result.characters[0].tag).toBe(['girl', '1.2::helping undress::', ...actions].join(', '));
+    expect(result.characters[1].tag).toBe('girl');
+  });
+
+  it('明确双向 mutual 优先；明确 source/target 成对时去掉单边 mutual', () => {
+    expect(fix('mutual#kiss, source#kiss', 'mutual#kiss, target#kiss').characters.map(ch => ch.tag))
+      .toEqual(['girl, mutual#kiss', 'girl, mutual#kiss']);
+    expect(fix('mutual#kiss, source#kiss', 'target#kiss').characters.map(ch => ch.tag))
+      .toEqual(['girl, source#kiss', 'girl, target#kiss']);
+  });
+
+  it('去权键配对、去重并保留既有权重，完整 lint 幂等', () => {
+    const first = fix('source#holding hands, 1.3::source#holding_hands::', '1.1::target#hands_held::');
+    expect(first.characters.map(ch => ch.tag)).toEqual(['girl, 1.3::source#holding_hands::', 'girl, 1.1::target#hands_held::']);
+    expect(lintAndFixFrame(first.tag, first.nl, first.characters, first.size)).toEqual(first);
+    expect(fix('1.3::source#holding_hands::').characters[1].tag).toBe('girl, target#holding_hands');
+  });
+
+  it('纯清洗不写入原角色数据，背影兜底也独立保留搭档眼部', () => {
+    const original = Object.freeze([{ tags: Object.freeze(['target#her', '1.2::source#hairpat::']) }]);
+    const normalized = normalizeFrameInteractions(original);
+    expect(normalized[0].tags).toEqual(['1.2::source#headpat::']);
+    expect(original[0].tags).toEqual(['target#her', '1.2::source#hairpat::']);
+    const frame = fix('back turned, gold eyes, round pupils, eye contact, glasses', 'front view, brown eyes');
+    expect(frame.characters.map(ch => ch.tag)).toEqual(['girl, back turned, glasses', 'girl, front view, brown eyes']);
+  });
+});
 
 /** 大部分协议测试关注内容解析,沿用允许 0 张的默认范围;数量下限另列专门用例。 */
 function parseImagePlan(

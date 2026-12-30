@@ -4,6 +4,7 @@ import {
   isKinshipClonePhrase, isTransientMark, readV3FloorState, readV3StoreBeforeFloor, V3StoryStore,
 } from './storyStore';
 import type { IdentityUpdateInput, Stage1EventInput, Stage1ShotInput, WorldRecord } from './types';
+import { buildV3SegmentedStory } from './segmenter';
 
 const town = { id: 'W4', name: '银松城异世界', era: 'medieval_fantasy' };
 const academy = { id: 'W5', name: '海港学院', era: town.era };
@@ -25,6 +26,25 @@ function setup(person = hero) {
   });
   return store;
 }
+
+it('双棒 payload 可读旧发型和本句景别，持久外貌和 ShotSnapshot 不写回', () => {
+  const store = new V3StoryStore();
+  const { shotSnapshots: [frame] } = store.applyStage1Delta(1, {
+    world: town,
+    identityUpdates: [{ ...hero, body: look('black hair, crown braid') }],
+    events: [{ id: 'E1', actors: ['C77'] }],
+    shots: [{ ...shot('s', 'E1'), pos: 'P1.1', shotSize: 'portrait' }],
+  });
+  const snapshotBefore = structuredClone(frame);
+  const storeBefore = store.toSnapshot();
+  const segmented = buildV3SegmentedStory([{ id: 'P1', text: '她检查脚踝。', sourceLine: 0 }]);
+  const payload = buildStage2Payload(frame, segmented);
+  expect(payload.shotSize).toBe('full body');
+  expect(payload.characters[0].fixedLook).toContain('black hair, crown braid, long hair');
+  expect(buildStage2Payload(frame, segmented)).toEqual(payload);
+  expect(frame).toEqual(snapshotBefore);
+  expect(store.toSnapshot()).toEqual(storeBefore);
+});
 
 describe('世界与人物归并', () => {
   it('F07 田曦薇和田曦绾共享田学姐，镜头、外貌与持久 ID 始终独立', () => {

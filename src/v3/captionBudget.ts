@@ -13,6 +13,7 @@ export interface CharacterCaptionInput {
   state?: readonly string[];
   motion: readonly string[];
   clothingTrimmed?: readonly string[];
+  requiredOutfit?: readonly string[];
 }
 
 const wordCount = (tag: string) => tokenKey(tag).replace(/^(?:source|target|mutual)#/, '')
@@ -114,9 +115,11 @@ export function budgetCharacterCaption(input: CharacterCaptionInput) {
       ...state.slice().reverse(), ...core.slice().reverse(), ...extra.slice(0, 1)] : []),
   ];
   // 旧快照可能在 extra/body 中复述主衣或动作；即使去重保留的是前项也不得裁掉该事实。
-  const required = new Set((input.supportingMale
+  const required = new Set([...(input.supportingMale
     ? [...primaryMotion, ...primary.slice(0, 1), ...motion.filter(t => position.test(tokenKey(t)))]
-    : [...input.motion, ...input.outfit.filter(tag => !accessoryKeys.has(tokenKey(tag)))]).map(tokenKey));
+    : [...input.motion, ...input.outfit.filter(tag => !accessoryKeys.has(tokenKey(tag)))]),
+    ...(input.requiredOutfit ?? []),
+  ].map(tokenKey));
   const removed = new Set<string>();
   const compact = (tag: string) => forward && body.includes(tag) ? compactBody(tag) : tag;
   let total = words(tags.map(compact));

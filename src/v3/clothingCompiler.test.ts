@@ -4,10 +4,70 @@ import {
   compileWardrobeForFrame,
   isBackViewFrame,
   isConflictingMotionGarment,
+  isOuterClosedOverTop,
+  resolveGarmentOwnership,
   sanitizeNlClothingConflicts,
   sanitizeSceneClothingConflicts,
 } from './clothingCompiler';
 import { isPureInnerwear, isPureLegwear, mergeWardrobe } from './storyStore';
+
+describe('必见衣物和唯一归属', () => {
+  it('必见鞋袜进入核心队列，普通画幅裁剪、脱下的鞋与预算仍然有效', () => {
+    const wardrobe = mergeWardrobe(undefined, {
+      top: 'white collared linen shirt with fitted cuffs and fine silver buttons',
+      bottom: 'navy blue pleated ankle length cotton skirt with embroidered floral details',
+      legwear: 'white ribbed socks', footwear: 'black leather lace up shoes', accessory: 'wide silk ribbon',
+    }, 1);
+    const input = {
+      wardrobe, garmentItemsBySlot: { top: [wardrobe.top], bottom: [wardrobe.bottom], footwear: [wardrobe.footwear],
+        legwear: [wardrobe.legwear], accessory: [wardrobe.accessory] },
+      framing: 'full body', footFocus: false, backView: false, isUndressed: false, lowerBare: false,
+      visibilityCues: [], motionCues: [], castCount: 3,
+    };
+    expect(compileWardrobeForFrame(input).tags).not.toContain(wardrobe.footwear);
+    const requiredSlots = ['footwear', 'legwear'] as const;
+    const visible = compileWardrobeForFrame({ ...input, requiredSlots });
+    expect(visible.tags).toEqual(expect.arrayContaining([wardrobe.legwear, wardrobe.footwear]));
+    expect(visible.budgetTrimmed).toContain(wardrobe.accessory);
+    expect(compileWardrobeForFrame({ ...input, requiredSlots, framing: 'upper body' }).tags).not.toContain(wardrobe.footwear);
+    expect(compileWardrobeForFrame({ ...input, requiredSlots, visibilityCues: ['shoes removed'] }).tags).not.toContain(wardrobe.footwear);
+  });
+
+  it('搭档外套操作不会打开本人的闭合外套', () => {
+    const wear = { outerClosure: 'closed' } as const;
+    for (const cue of ["taking off another's coat", "removing the partner's coat", "helping remove another's coat"]) {
+      expect(isOuterClosedOverTop('closed navy coat', wear, [cue])).toBe(true);
+    }
+    expect(isOuterClosedOverTop('closed navy coat', wear, ['taking off coat'])).toBe(false);
+    expect(isOuterClosedOverTop('closed navy jacket', wear, ['taking off coat'])).toBe(true);
+  });
+
+  it('明确唯一搭档外套才改接触归属，保留环境道具并保持幂等', () => {
+    const scene = Object.freeze(['coat', 'coat rack', 'coat hanging on chair', 'discarded jacket', 'folded coat on table', 'clothing store']);
+    const a = { id: 'A', wardrobe: mergeWardrobe(undefined, { top: 'white shirt' }, 1),
+      tags: Object.freeze(['hands on coat', 'helping remove coat']), visibleClothing: ['white shirt'] };
+    const b = { id: 'B', wardrobe: mergeWardrobe(undefined, { outer: 'navy coat' }, 1), tags: [], visibleClothing: ['navy coat'] };
+    const resolved = resolveGarmentOwnership(scene, [a, b]);
+    expect(resolved.scene).toEqual(scene.slice(1));
+    expect(resolved.actors[0].tags).toEqual(["hands on another's coat", "helping remove another's coat"]);
+    expect(resolved.repaired).toEqual(['A']);
+    expect(resolveGarmentOwnership(resolved.scene, resolved.actors)).toMatchObject({ scene: resolved.scene, actors: resolved.actors, repaired: [] });
+    expect(a.tags).toEqual(['hands on coat', 'helping remove coat']);
+  });
+
+  it('不猜测双方同穿、衣橱未知、外套未穿或自持衣物', () => {
+    const a = { id: 'A', wardrobe: mergeWardrobe(undefined, { top: 'white shirt' }, 1), tags: ['pulling jacket'], visibleClothing: [] };
+    const b = { id: 'B', wardrobe: mergeWardrobe(undefined, { outer: 'navy jacket' }, 1), tags: [], visibleClothing: ['navy jacket'] };
+    const cases = [
+      [{ ...a, wardrobe: b.wardrobe }, b], [{ ...a, wardrobe: null }, b],
+      [{ ...a, tags: ['carrying jacket', 'pulling jacket'] }, b], [a, { ...b, visibleClothing: [] }],
+      [a, { ...b, partial: true }], [a, { ...b, wardrobe: { ...b.wardrobe, wear: { outerPlacement: 'waist' as const } } }],
+    ];
+    for (const cast of cases) {
+      expect(resolveGarmentOwnership(['jacket'], cast)).toMatchObject({ scene: ['jacket'], actors: cast, repaired: [] });
+    }
+  });
+});
 
 describe('clothingCompiler 分层遮挡、穿戴态与全通道冲突清洗', () => {
   it('外套闭合时将内搭降级为 PARTIAL 露领口，无领内搭则 HIDDEN', () => {
@@ -309,5 +369,30 @@ describe('clothingCompiler 分层遮挡、穿戴态与全通道冲突清洗', ()
     };
     expect(isConflictingMotionGarment('helping remove jacket', locked, isPureInnerwear, isPureLegwear)).toBe(false);
     expect(isConflictingMotionGarment('ironing pants', locked, isPureInnerwear, isPureLegwear)).toBe(false);
+
+    // v3.5.5: 搭档为轻量男配（wardrobe=null）且动作含 taking off coat 时，同样把女方 hands on coat 归属到对方并清 Base 裸 coat
+    const lightPartner = resolveGarmentOwnership(
+      ['1girl', '1boy', 'entryway', 'coat'],
+      [
+        {
+          id: 'C08',
+          tags: ['standing', 'hands on coat', 'soft beige knit loungewear top'],
+          wardrobe: {
+            outer: '', dress: '', top: 'soft beige knit loungewear top', bottom: 'casual pants',
+            legwear: '', footwear: '', innerwear: '', accessory: '', state: [], updatedAt: 1,
+          },
+          visibleClothing: ['soft beige knit loungewear top'],
+        },
+        {
+          id: 'C10',
+          tags: ['standing', 'back turned', 'taking off coat'],
+          wardrobe: null,
+          visibleClothing: [],
+        },
+      ],
+    );
+    expect(lightPartner.repaired).toEqual(['C08']);
+    expect(lightPartner.actors[0].tags).toContain("hands on another's coat");
+    expect(lightPartner.scene).not.toContain('coat');
   });
 });

@@ -4,6 +4,7 @@ import type { TargetSegment } from '@/autoTag/clean';
 import { witnessesEnabled, nextEnabled, isColorTrait, tokenKey } from '@/autoTag/visibilityMask';
 import { storyBeats, isOtherWorld } from '@/autoTag/wardrobeScene';
 import { scrubVisualNl, scrubVisualTags } from './visualEffects';
+import { hasFrameMirror, isBackViewEyeDetail, shouldHideEyesInBackView, stripBackViewEyeNl } from './frameGeometry';
 import { FORBIDDEN_SUBTAG, serializeImageTag } from '@/st/imageTagRegex';
 import {
   CHAR_TAG_FIELDS,
@@ -380,10 +381,98 @@ export function contactKey(tag: string) {
   return role + '#' + (first || last) + ' ' + object.join(' ');
 }
 
+const INTERACTION_WEIGHT = /^([+-]?(?:\d+\.?\d*|\.\d+)::)(.+)::$/s;
+const INTERACTION_ROLE = /^(source|target|mutual)\s*#\s*(.*)$/i;
+const INVALID_INTERACTION = /^(?:(?:(?:the )?other|another)(?: (?:person|girl|boy|woman|man))?|each other|someone|somebody|anyone|nobody|he|she|they|it|him|her|them|his|hers|their|you|your|me|us|self|partner|girl|boy|[cwse]\d+|undressing|looking at another|(?:[\w-]+ )*focus|(?:extreme )?close[ -]?up|portrait|(?:upper|lower|full) body|(?:in|on|at) (?:the )?(?:left|right|center)|(?:front|back|side) view)$/;
+const NON_NATIVE_ACTION = /^(?:(?:helping (?:to )?)?(?:undress(?:ing)?|(?:remove|take off|taking off|removing) (?:\w+['’]s )?.+)|(?:(?:one|both|left|right) )?hands? on (?:another['’]s|her|his|their) .+|(?:holding|carrying|wielding) (?:[\w-]+ )*(?:cup|book|umbrella|sword|dagger|phone|bag)|(?:pulling|tugging|grabbing|touching|hands? on) (?:the )?(?:coat|jacket|blazer|cardigan)|(?:looking|facing|standing|walking|smiling)(?: .+)?)$/;
+const ACTION_ALIASES: Record<string, string> = {
+  hairpat: 'headpat',
+  "holding another's hand": 'holding hands',
+  "holding another's hands": 'holding hands',
+  "grabbing another's breast": 'breast grab',
+  "grabbing another's breasts": 'breast grab',
+  'nipple suck': 'breast sucking',
+  'sucking nipple': 'breast sucking',
+  'sucking nipples': 'breast sucking',
+};
+
+export function normalizeInteractionTag(tag: string): string | undefined {
+  const raw = tag.trim();
+  const weight = raw.match(INTERACTION_WEIGHT);
+  const inner = weight?.[2] ?? raw;
+  const plainKey = tokenKey(inner).replaceAll('’', "'");
+  if (/^(?:nipple suck|sucking nipples?)$/.test(plainKey)) {
+    return weight ? weight[1] + 'breast sucking::' : 'breast sucking';
+  }
+  const match = inner.match(INTERACTION_ROLE);
+  if (!match) return raw;
+  const role = match[1].toLowerCase();
+  const body = tokenKey(match[2]).replaceAll('’', "'");
+  if (!/^[a-z][a-z0-9 '-]*$/.test(body) || INVALID_INTERACTION.test(body) || /\b[cwse]\d+\b/.test(body)) return;
+  const alias = Object.hasOwn(ACTION_ALIASES, body) ? ACTION_ALIASES[body] : undefined;
+  const wrap = (value: string) => weight ? weight[1] + value + '::' : value;
+  if (alias) return wrap(role + '#' + alias);
+  if (body === "hand on another's shoulder") return raw;
+  const words = body.split(' ').length;
+  if (NON_NATIVE_ACTION.test(body) || words > 5 || (role === 'mutual' && words >= 4)) {
+    return role === 'target' ? undefined : wrap(body);
+  }
+  return /\s#|#\s/.test(match[0]) ? wrap(role + '#' + match[2].trim()) : raw;
+}
+
+function interactionFamily(tag: string) {
+  const match = tokenKey(tag).match(INTERACTION_ROLE);
+  if (!match) return;
+  const key = contactKey('source#' + match[2]);
+  return key?.slice(7).replace(/^(?:kissing|french kiss|deep kiss)$/, 'kiss').replace(/^hugging$/, 'hug');
+}
+
+export function normalizeFrameInteractions<T extends { tags: readonly string[] }>(
+  characters: readonly T[], removed: string[] = [],
+): Array<Omit<T, 'tags'> & { tags: string[] }> {
+  const result = characters.map(ch => ({
+    ...ch, tags: ch.tags.flatMap(tag => {
+      const normalized = normalizeInteractionTag(tag);
+      if (!normalized && !removed.includes(tag)) removed.push(tag);
+      return normalized ? [normalized] : [];
+    }),
+  }));
+  if (result.length !== 2) return result;
+  const keys = result.map(ch => {
+    const roles = { source: new Set<string>(), target: new Set<string>(), mutual: new Set<string>() };
+    for (const tag of ch.tags) {
+      const role = tokenKey(tag).match(/^(source|target|mutual)#/)?.[1] as keyof typeof roles | undefined;
+      const family = interactionFamily(tag);
+      if (role && family) roles[role].add(family);
+    }
+    return roles;
+  });
+  return result.map(ch => {
+    const seenMutual = new Set<string>();
+    const [a, b] = keys;
+    const tags = ch.tags.filter(tag => {
+      const family = interactionFamily(tag);
+      if (!family) return true;
+      const mutual = tokenKey(tag).startsWith('mutual#');
+      const bothMutual = a.mutual.has(family) && b.mutual.has(family);
+      if (!mutual) return !bothMutual;
+      const paired = (a.source.has(family) && b.target.has(family)) || (b.source.has(family) && a.target.has(family));
+      if ((!bothMutual && paired) || seenMutual.has(family)) return false;
+      seenMutual.add(family);
+      return true;
+    });
+    return { ...ch, tags };
+  });
+}
+
 function pruneRedundantActions(chars: { tags: string[] }[]) {
   let prunedHug = false;
   for (const [i, ch] of chars.entries()) {
     const seen = new Set<string>();
+    const weighted = new Map(ch.tags.flatMap(tag => {
+      const key = contactKey(tag);
+      return key && INTERACTION_WEIGHT.test(tag) ? [[key, tag] as const] : [];
+    }).reverse());
     // 两侧的被动词可能先于主动词出现。只在同一方向、同一部位有主动词时去掉倒写的咬痕动作。
     const bites = new Set(ch.tags.filter(tag => /^(?:source|target)#bit(?:e|es|ing)? /.test(tokenKey(tag))).map(contactKey));
     ch.tags = ch.tags.filter(tag => {
@@ -391,6 +480,7 @@ function pruneRedundantActions(chars: { tags: string[] }[]) {
       if (!key) return true;
       if (/^(?:source|target)#bitten on /.test(tokenKey(tag))
         && (bites.has(key) || bites.has(key.replace(/\bforearm$/, 'arm')))) return false;
+      if (weighted.has(key) && weighted.get(key) !== tag) return false;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
@@ -470,11 +560,12 @@ function pruneUnpairedOrMalformedActions(baseTags: string[], chars: { tags: stri
   // 1. 超过 5 词的整句描述、自反单人自慰词、或 solo 单人帧：剥除伪造的 source#/target#/mutual# 前缀
   for (const ch of chars) {
     ch.tags = ch.tags.map(tag => {
-      const m = tag.match(/^(source|target|mutual)#(.+)$/i);
+      const weight = tag.match(INTERACTION_WEIGHT);
+      const m = (weight?.[2] ?? tag).match(INTERACTION_ROLE);
       if (!m) return tag;
       const body = m[2].trim().replace(/_/g, ' ');
       const wordCount = body.split(/\s+/).filter(Boolean).length;
-      if (wordCount > 5 || soloSelfAction.test(body) || isSoloSingle) return body;
+      if (wordCount > 5 || soloSelfAction.test(body) || isSoloSingle) return weight ? weight[1] + body + '::' : body;
       return tag;
     });
   }
@@ -503,10 +594,6 @@ function pruneUnpairedOrMalformedActions(baseTags: string[], chars: { tags: stri
     ch.tags = ch.tags.flatMap(tag => {
       const k = key(tag);
       if (k.startsWith('target#') && orphanTargets.has(stemOf(tag))) return [];
-      if (k.startsWith('mutual#')) {
-        const body = tag.slice(7).trim();
-        if (body.split(/\s+/).filter(Boolean).length >= 4) return [body];
-      }
       return [tag];
     });
   }
@@ -534,7 +621,10 @@ const DIRECT_VIEWER_GAZE = /\b(?:(?:(?:is|are|was|were) )?(?:look(?:s|ed|ing)?|g
 export const VIEWER_GAZE_TAG_RE = new RegExp(`^(?:${DIRECT_VIEWER_GAZE.source}|eye contact)$`, 'i');
 
 export const isRemoteObserverFraming = (scene: string) => REMOTE_VOYEUR_FRAMING_RE.test(tokenKey(scene));
-export const hasPairInteractionCue = (value: string) => PAIR_INTERACTION_RE.test(tokenKey(value));
+export const hasPairInteractionCue = (value: string) => {
+  const tag = normalizeInteractionTag(value);
+  return !!tag && PAIR_INTERACTION_RE.test(tokenKey(tag));
+};
 
 const VIEWER_DIRECTED_RE = /\b(?:look(?:s|ed|ing)?|wav(?:e|es|ed|ing)|smil(?:e|es|ed|ing)|talk(?:s|ed|ing)?|fac(?:e|es|ed|ing)) (?:straight |directly |up |down )*(?:at|to|toward) (?:the )?viewer\b/i;
 
@@ -734,7 +824,9 @@ export function lintAndFixFrame(
   rawBaseNl: string,
   rawCharacters: ImageCharacterPrompt[],
   rawSize: Orientation,
-  { viewerId, removedEffects = [] }: { viewerId?: string; removedEffects?: string[] } = {},
+  { viewerId, removedEffects = [], removedInvalidInteractions = [] }: {
+    viewerId?: string; removedEffects?: string[]; removedInvalidInteractions?: string[];
+  } = {},
 ): { tag: string; nl: string; characters: ImageCharacterPrompt[]; size: Orientation } {
   // 先检查整帧，角色块里的武器或伤势也能保护 Base 的战损细节，反之亦然。
   const inCombat = [rawBaseTag, rawBaseNl, ...rawCharacters.flatMap(ch => [ch.tag, ch.nl])]
@@ -747,8 +839,12 @@ export function lintAndFixFrame(
     }
     return inCombat ? value : value.replace(bloodOnBed, 'tiny faint red spot');
   };
-  const splitTags = (s: string) => s.split(',').map(t =>
-    cleanVisualText(t.trim()).replace(/^(source|target)#hairpat$/i, '$1#headpat')).filter(Boolean);
+  const splitTags = (s: string) => s.split(',').flatMap(t => {
+    const cleaned = cleanVisualText(t.trim());
+    const tag = normalizeInteractionTag(cleaned);
+    if (cleaned && !tag && !removedInvalidInteractions.includes(cleaned)) removedInvalidInteractions.push(cleaned);
+    return tag ? [tag] : [];
+  });
   const dedup = (arr: string[]) => {
     const seen = new Set<string>();
     const out: string[] = [];
@@ -1011,17 +1107,14 @@ export function lintAndFixFrame(
     baseTags.splice(insertAt, 0, 'hetero');
   }
 
-  // 6. 2 人帧单边 source#/target# 自动补配对（先过滤掉镜头词/非互动词如 target#pussy focus）
-  const invalidActionTargetRe = /^(?:source|target)#(?:pussy focus|crotch focus|foot focus|girl focus|undressing|looking at another|close-up)$/i;
-  for (const ch of chars) {
-    ch.tags = ch.tags.filter(t => !invalidActionTargetRe.test(t));
-  }
+  // 清洗上下文重写过的标签，再让有效的主动与被动动作配对。
+  normalizeFrameInteractions(chars, removedInvalidInteractions).forEach((ch, index) => { chars[index].tags = ch.tags; });
   if (chars.length === 2) {
     const [a, b] = chars;
     const syncPair = (from: typeof a, to: typeof b) => {
       const existing = new Set(to.tags.map(contactKey));
       for (const t of from.tags) {
-        const match = t.match(/^(source|target)#(.+)$/i);
+        const match = (t.match(INTERACTION_WEIGHT)?.[2] ?? t).match(/^(source|target)#(.+)$/i);
         if (!match) continue;
         const want = (match[1].toLowerCase() === 'source' ? 'target#' : 'source#') + match[2].trim();
         const key = contactKey(want);
@@ -1032,6 +1125,7 @@ export function lintAndFixFrame(
     };
     syncPair(a, b);
     syncPair(b, a);
+    normalizeFrameInteractions(chars).forEach((ch, index) => { chars[index].tags = ch.tags; });
   }
   // 配对完成后再去重，否则另一方的孤立标签会把已删动作补回来。
   const prunedHug = pruneRedundantActions(chars);
@@ -1199,7 +1293,7 @@ export function lintAndFixFrame(
     }
   }
 
-  const hasMirror = baseTags.some(t => /^mirror$/i.test(t));
+  const hasMirror = hasFrameMirror(baseTags);
   if (!hasMirror) {
     for (const ch of chars) {
       ch.tags = ch.tags.filter(t => !/^looking at reflection$/i.test(t));
@@ -1258,6 +1352,11 @@ export function lintAndFixFrame(
   const solo = !hasMulti && chars.length <= 1;
   const soloClosed = solo && baseTags.some(closed);
   const soloCovered = solo && baseTags.some(bothEyesCovered);
+  const keepBackView = (tag: string) => !isBackViewEyeDetail(tokenKey(tag)) && !VIEWER_GAZE_TAG_RE.test(tokenKey(tag));
+  if (solo && chars[0] && shouldHideEyesInBackView(baseTags, chars[0].tags, chars[0].nl)) {
+    baseTags = baseTags.filter(keepBackView);
+    baseNl = stripBackViewEyeNl(stripViewerGazeNl(baseNl));
+  }
   if (solo && (soloClosed || soloCovered || chars[0]?.tags.some(t => closed(t) || bothEyesCovered(t)))) {
     baseTags = baseTags.filter(keepWithoutIris);
   }
@@ -1277,6 +1376,10 @@ export function lintAndFixFrame(
     if (hasClosedEyes || soloCovered || cTags.some(bothEyesCovered)) {
       cTags = cTags.filter(t => keepWithoutIris(t) && !(hasClosedEyes && /^ahegao$/i.test(t)));
     }
+    const turningToPovPat = stillPov && cTags.some(t => /^target#(?:hand on another's shoulder|shoulder pat)$/.test(tokenKey(t)))
+      && cTags.some(t => VIEWER_GAZE_TAG_RE.test(tokenKey(t)));
+    const hiddenEyes = !turningToPovPat && shouldHideEyesInBackView(baseTags, cTags, ch.nl);
+    if (hiddenEyes) cTags = cTags.filter(keepBackView);
     if (stillPov && isMale && isPartialObserverBlock(cTags)) {
       cTags = cTags.filter(t => !povMaleLeakRe.test(t));
       if (!cTags.some(t => tokenKey(t) === 'head out of frame')) {
@@ -1317,6 +1420,7 @@ export function lintAndFixFrame(
     let cleanedNl = ch.nl
       ? ch.nl.replace(/\b(messy|oily|greasy)\s+hands\b/gi, 'raised hands')
       : ch.nl;
+    if (hiddenEyes && cleanedNl) cleanedNl = stripBackViewEyeNl(stripViewerGazeNl(cleanedNl));
     if (!stillPov && cleanedNl) {
       cleanedNl = cleanedNl.replace(/\breaching(?:\s+symmetrically)?\s+from\s+(?:the\s+)?(?:bottom|lower)\s+left\s+and\s+(?:bottom|lower)\s+right\b/gi, 'reaching forward symmetrically');
     }

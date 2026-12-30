@@ -14,7 +14,9 @@ import {
   PUPIL_STYLES,
   SKIN_TONES,
   buildAppearanceDiversityGuide,
+  explicitHairLength,
   hairLength,
+  inferTiedHairAnchor,
   mergeBodySlotPreservingDims,
 } from './appearancePool';
 import { V3StoryStore, cleanBodyFragments } from './storyStore';
@@ -25,6 +27,51 @@ it.each([
   ['chin-length bob', 'short'], ['waist-length', 'long'], ['long curly hair', 'long'],
   ['windblown hair', undefined],
 ] as const)('三档发长 %s', (hair, length) => expect(hairLength(hair)).toBe(length));
+
+describe('扎发渲染发长锚点', () => {
+  it('五条模板追加对应长度，维持现有长度桶和轮廓', () => {
+    const templates = [
+      ['neat low hair bun, sleek updo', 'medium', 'bun'], ['messy high bun, loose hair strands', 'medium', 'bun'],
+      ['double buns, symmetrical hair buns', 'medium', 'bun'], ['single side bun, asymmetrical updo', 'medium', 'bun'],
+      ['crown braid, braided updo', 'long', 'braid'],
+    ];
+    for (const [style, length, silhouette] of templates) {
+      expect(HAIR_STYLES.find(item => item.tag.startsWith(style))).toMatchObject({ tag: style + ', ' + length + ' hair', length, silhouette });
+    }
+  });
+
+  it('识别明确整体长度及混合发型', () => {
+    for (const [tag, length] of [
+      ['very short hair', 'short'], ['short hair', 'short'], ['very long hair', 'long'], ['extra long hair', 'long'],
+      ['1.2::shoulder_length dark hair::', 'medium'], ['chin-length hair', 'short'], ['collarbone-length hair', 'medium'],
+      ['waist-length hair', 'long'], ['hip-length hair', 'long'], ['bob cut', 'short'], ['pixie cut', 'short'],
+      ['水母头', 'long'], ['jellyfish cut, short outer hair, long inner hair', 'long'],
+    ] as const) expect(explicitHairLength(tag)).toBe(length);
+  });
+
+  it('局部刘海、鬓发和发丝不充当整体长度', () => {
+    for (const part of ['long side bangs', 'short choppy bangs', 'medium parted bangs', 'long sidelocks', 'very long hair strands', 'medium brown hair']) {
+      expect(explicitHairLength(part)).toBeUndefined();
+      expect(inferTiedHairAnchor([part, 'side ponytail'])?.tag).toBe('medium hair');
+    }
+  });
+
+  it('扎发匹配优先采用完整词组', () => {
+    for (const [tag, length] of [
+      ['braided updo', 'long'], ['crown braid', 'long'], ['half updo', 'long'], ['half-up hair', 'long'],
+      ['side ponytail', 'medium'], ['low twintails', 'medium'], ['high ponytail', 'long'], ['loose low ponytail', 'long'],
+      ['bubble ponytail', 'long'], ['high twintails', 'long'], ['single braid', 'long'], ['twin braids', 'long'],
+      ['side braid', 'long'], ['hair bun', 'medium'], ['low bun', 'medium'], ['double buns', 'medium'], ['asymmetrical updo', 'medium'],
+    ] as const) expect(inferTiedHairAnchor([tag])).toEqual({ length, tag: length + ' hair', inferred: true });
+  });
+
+  it('任何显式长度优先，套叠发型和纯发饰不推断', () => {
+    for (const tags of [
+      ['high ponytail', 'very long hair'], ['bun', 'short hair'], ['jellyfish cut', 'braided updo'],
+      ['long inner hair', 'short outer hair', 'ponytail'], ['hairpin', 'ribbon', 'scrunchie', 'ponytail ribbon'],
+    ]) expect(inferTiedHairAnchor(tags)).toBeUndefined();
+  });
+});
 
 describe('日漫 8 维女性外貌特征库与动态防撞脸池', () => {
   it('涵盖全部 8 大维度且无临时辅具或脏词污染', () => {

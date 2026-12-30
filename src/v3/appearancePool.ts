@@ -67,13 +67,13 @@ export const HAIR_STYLES: readonly HairStyleTrait[] = [
   { tag: 'side ponytail, medium hair', zh: '单侧马尾', length: 'medium', silhouette: 'ponytail', keys: ['side ponytail', 'side tail'] },
   { tag: 'high twintails, long hair', zh: '高双马尾', length: 'long', silhouette: 'twintails', keys: ['twintails', 'twin tails', 'high twintails', 'high twin tails'] },
   { tag: 'low twintails, medium hair', zh: '低双马尾', length: 'medium', silhouette: 'twintails', keys: ['low twintails', 'low twin tails'] },
-  { tag: 'neat low hair bun, sleek updo', zh: '端庄低盘发', length: 'medium', silhouette: 'bun', keys: ['bun', 'buns', 'low hair bun', 'low bun', 'sleek updo'] },
-  { tag: 'messy high bun, loose hair strands', zh: '蓬松高丸子头', length: 'medium', silhouette: 'bun', keys: ['messy bun', 'high bun', 'top bun'] },
-  { tag: 'double buns, symmetrical hair buns', zh: '对称双丸子头', length: 'medium', silhouette: 'bun', keys: ['double buns', 'twin buns', 'double hair bun'] },
-  { tag: 'single side bun, asymmetrical updo', zh: '单侧发髻', length: 'medium', silhouette: 'bun', keys: ['side bun', 'side hair bun', 'asymmetrical updo'] },
+  { tag: 'neat low hair bun, sleek updo, medium hair', zh: '端庄低盘发', length: 'medium', silhouette: 'bun', keys: ['bun', 'buns', 'low hair bun', 'low bun', 'sleek updo'] },
+  { tag: 'messy high bun, loose hair strands, medium hair', zh: '蓬松高丸子头', length: 'medium', silhouette: 'bun', keys: ['messy bun', 'high bun', 'top bun'] },
+  { tag: 'double buns, symmetrical hair buns, medium hair', zh: '对称双丸子头', length: 'medium', silhouette: 'bun', keys: ['double buns', 'twin buns', 'double hair bun'] },
+  { tag: 'single side bun, asymmetrical updo, medium hair', zh: '单侧发髻', length: 'medium', silhouette: 'bun', keys: ['side bun', 'side hair bun', 'asymmetrical updo'] },
   { tag: 'single thick braid, long hair', zh: '粗单麻花辫', length: 'long', silhouette: 'braid', keys: ['braid', 'single braid', 'thick braid', 'side braid'] },
   { tag: 'twin braids, long hair', zh: '双麻花辫', length: 'long', silhouette: 'braid', keys: ['twin braids', 'double braids', 'braided twintails'] },
-  { tag: 'crown braid, braided updo', zh: '环冠编发', length: 'long', silhouette: 'braid', keys: ['crown braid', 'halo braid', 'braided updo'] },
+  { tag: 'crown braid, braided updo, long hair', zh: '环冠编发', length: 'long', silhouette: 'braid', keys: ['crown braid', 'halo braid', 'braided updo'] },
   { tag: 'half updo, long flowing hair', zh: '半扎披发', length: 'long', silhouette: 'half-up', keys: ['half updo', 'half-up hair', 'half up'] },
   { tag: 'sleek short bob cut, straight hair', zh: '利落直短鲍伯', length: 'short', silhouette: 'bob', keys: ['bob', 'short bob', 'sleek bob', 'straight bob'] },
   { tag: 'wavy bob cut, shoulder-length hair', zh: '及肩波浪鲍伯', length: 'medium', silhouette: 'bob', keys: ['wavy bob', 'shoulder-length wavy', 'shoulder-length bob'] },
@@ -257,14 +257,54 @@ function occupancy<T>(values: readonly (T | undefined)[]) {
   return (value: T) => counts.get(value) ?? 0;
 }
 
-// 明写的长度优先于发型模板的典型长度，避免把 long bangs 当成长发。
-export function hairLength(raw: string, style?: HairStyleTrait): HairStyleTrait['length'] | undefined {
+export type HairLength = HairStyleTrait['length'];
+
+const LENGTH_PARTS: ReadonlyArray<[HairLength, RegExp]> = [
+  ['long', /\b(?:long|(?:waist|hip|floor|back|thigh)[- ]length)\b/],
+  ['medium', /\b(?:medium(?![- ](?:brown|blonde?|black|blue|red|copper|green|auburn|gray|grey|purple|pink|dark|light)\b)|(?:shoulder|collarbone)[- ]length)\b/],
+  ['short', /\b(?:short|(?:chin|ear)[- ]length)\b/],
+];
+const MIXED_HAIR = /\b(?:jellyfish[- ](?:cut|haircut)|two[- ]tiered hair)\b|水母头/;
+
+export function explicitHairLength(raw: string): HairLength | undefined {
+  const chunks = tokenKey(raw).split(',').map(part => tokenKey(part)
+    .replace(/\bhair (?:tied|gathered|pulled|styled|bound|pinned|worn|in)\b.*$/, 'hair'));
+  const overall = chunks.filter(part => /\b(?:hair|bob cut|pixie cut)$/.test(part)
+    && !/\b(?:inner|outer|side|front|back|facial|body|arm|leg|pubic|baby) hair$/.test(part));
+  return LENGTH_PARTS.find(([, re]) => overall.some(part => re.test(part)))?.[0]
+    ?? (chunks.some(part => MIXED_HAIR.test(part)) ? 'long' : undefined)
+    ?? (chunks.some(part => /\b(?:pixie|bob)[- ]cut$/.test(part)) ? 'short' : undefined);
+}
+
+const TIED_LENGTHS = ([
+  ['long', ['braided updo', 'crown braid', 'half updo', 'half-up hair', 'high ponytail', 'low ponytail',
+    'loose low ponytail', 'bubble ponytail', 'ponytail', 'twintails', 'high twintails', 'single braid',
+    'single thick braid', 'twin braids', 'side braid']],
+  ['medium', ['side ponytail', 'low twintails', 'hair bun', 'high bun', 'low bun', 'double buns',
+    'single side bun', 'updo', 'asymmetrical updo']],
+] as const).flatMap(([length, phrases]) => phrases.map(phrase => ({
+  length, phrase, re: new RegExp(`\\b${phrase.replace(/[- ]/g, '[- ]')}s?\\b`),
+}))).sort((a, b) => b.phrase.length - a.phrase.length);
+
+export function inferTiedHairAnchor(pieces: readonly string[]): { length: HairLength; tag: `${HairLength} hair`; inferred: boolean } | undefined {
+  if (pieces.some(piece => explicitHairLength(piece) || MIXED_HAIR.test(tokenKey(piece)))) return;
+  const parts = pieces.flatMap(piece => tokenKey(piece).split(','));
+  const layers = parts.filter(piece => /\b(?:inner|outer) hair$/.test(piece));
+  if (LENGTH_PARTS.filter(([, re]) => layers.some(piece => re.test(piece))).length > 1) return;
+  const text = parts
+    .filter(piece => !/\b(?:another['’]s|hair pulling)\b/.test(piece)
+      && (!/\b(?:hairpins?|ribbons?|scrunchies?)\b/.test(piece)
+        || /\b(?:ponytail|twintails|buns?|braids?|updo)\b/.test(piece) && /\b(?:with|and)\b/.test(piece)));
+  const match = TIED_LENGTHS.find(({ re }) => text.some(piece => re.test(piece)));
+  if (match) return { length: match.length, tag: `${match.length} hair`, inferred: true };
+}
+
+// 保留外貌池与已有调用方对旧式独立长度词和模板长度的识别。
+export function hairLength(raw: string, style?: HairStyleTrait): HairLength | undefined {
   const text = tokenKey(raw);
-  if (/\b(?:(?:waist|hip|floor|back|thigh)[- ]length|long(?! (?:bangs|sidelocks|fringe)\b))\b/.test(text)) return 'long';
-  if (/\b(?:medium|(?:shoulder|collarbone)[- ]length)\b/.test(text)) return 'medium';
-  if (/\b(?:short(?! (?:bangs|fringe)\b)|(?:chin|ear)[- ]length|pixie cut|bob cut)\b/.test(text)) return 'short';
-  if (/\b(?:hime[- ]cut|twin drills)\b/.test(text)) return 'long';
-  return style?.length;
+  const legacy = text.split(',').filter(part => !/\b(?:bangs|fringe|sidelocks|sideburns|strands|locks|tips|ends)\b/.test(part)).join(',');
+  return explicitHairLength(raw) ?? LENGTH_PARTS.find(([, re]) => re.test(legacy))?.[0]
+    ?? (/\b(?:hime[- ]cut|twin drills)\b/.test(text) ? 'long' : style?.length);
 }
 
 export interface AppearanceDiversityInput {

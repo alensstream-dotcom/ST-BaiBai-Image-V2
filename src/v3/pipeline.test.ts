@@ -94,6 +94,84 @@ function visual(shotId: string, tag = 'rain') {
   };
 }
 
+describe('v3.5.5 两种生产入口', () => {
+  function pairedPlan() {
+    return {
+      world: { id: 'W1', name: '码头', era: 'modern' },
+      identityUpdates: [
+        { id: 'C01', canonical: '许言雨', aliases: ['Alice Chen'], gender: 'girl', body: { hair: 'black hair, low twintails', eyes: 'gold eyes', source: 'explicit' } },
+        { id: 'C02', canonical: '林清', aliases: ['Lynn'], gender: 'girl', body: { hair: 'brown hair, crown braid', eyes: 'blue eyes', source: 'explicit' } },
+      ],
+      events: [{ id: 'e', actors: ['C01', 'C02'], wardrobePatch: {
+        C01: { top: 'white blouse', footwear: 'red boots' }, C02: { top: 'green shirt' },
+      } }],
+      shots: [{ id: 's', eventId: 'e', visible: ['C01', 'C02'], pos: 'P1.1', shotSize: 'full body', camera: 'third_person' }],
+    };
+  }
+
+  it('单棒用锁定 ID 绑定别名、分配左右并报告渲染发长，当前档案不写回', async () => {
+    const { params, callLlm } = fixture({ ...pairedPlan(), visual: [{
+      shotId: 's', scene: ['standing side by side'], nl: 'Alice Chen stands beside Lynn.',
+      actors: [{ ref: 'C02', motion: ['standing'], nl: 'Lynn waves.' }, { ref: 'C01', motion: ['standing'] }],
+    }] });
+    const result = await runV3SingleCallPipeline(params);
+    expect(callLlm).toHaveBeenCalledTimes(1);
+    expect(result.plan.images[0].nl).toBe('The girl on the left stands beside the girl on the right.');
+    expect(result.plan.images[0].characters.map(ch => ch.name)).toEqual(['许言雨', '林清']);
+    expect(result.plan.images[0].characters[0].tag).toContain('low twintails, medium hair');
+    expect(result.plan.images[0].characters[1].nl).toBe('The girl on the right waves.');
+    expect(result.nextStore.bodies.get('C01@W1')?.hair).toBe('black hair, low twintails');
+    expect(result.wardrobeDiagnostics[0]).toMatchObject({
+      assignedPositions: ['C01', 'C02'], inferredHairLengths: { C01: 'medium', C02: 'long' }, rewrittenNameCount: 3,
+    });
+  });
+
+  it('双棒继承精确句足部意图和档案发长，随即编译必见鞋袜，NL 开关关闭', async () => {
+    const plan = pairedPlan();
+    plan.shots[0] = { ...plan.shots[0], visible: ['C01'], shotSize: 'close-up' };
+    const { params, callLlm } = fixture(plan, { images: [{
+      shotId: 's', tag: '1girl, close-up', nl: 'Alice Chen ties a lace.',
+      characters: [{ name: '许言雨', tag: 'girl, low twintails, tying shoelaces', nl: 'Alice Chen kneels.' }],
+    }] });
+    params.segments[0].text = '许言雨弯腰系鞋带。随后抬起头。';
+    const result = await runV3FloorPipeline({ ...params, nlOn: false, lockedSize: 'landscape' });
+    expect(callLlm).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(buildStage2Messages).mock.calls.at(-1)?.[0].snapshots[0]).toMatchObject({
+      shotSize: 'full body', characters: [{ fixedLook: expect.stringContaining('low twintails, medium hair') }],
+    });
+    const frame = result.plan.images[0];
+    expect(frame).toMatchObject({ tag: '1girl, full body', nl: '', size: 'landscape' });
+    expect(frame.characters[0]).toMatchObject({ name: '许言雨', nl: '', tag: expect.stringContaining('red boots') });
+    expect(frame.characters[0].tag).toContain('low twintails, medium hair');
+    expect(result.wardrobeDiagnostics[0]).toMatchObject({ originalFraming: 'close-up', finalFraming: 'full body', framing: 'full body' });
+  });
+
+  it('双棒同行背影也清理孤立背景、复述眼色和无效交互，角色名字保持绑定', async () => {
+    const { params, callLlm } = fixture(pairedPlan(), { images: [{
+      shotId: 's', tag: '2girls, full body, from behind, walking together', nl: 'Lynn follows beside Xu Yanyu.',
+      characters: [
+        { name: '林清', tag: 'girl, walking, background, detailed background, blue eyes, on right', nl: 'Lynn has blue eyes.' },
+        { name: '许言雨', tag: 'girl, walking, gold eyes, looking at viewer, on left, target#her', nl: '' },
+      ],
+    }] });
+    const result = await runV3FloorPipeline(params);
+    expect(callLlm).toHaveBeenCalledTimes(2);
+    const frame = result.plan.images[0];
+    expect(frame.characters.map(ch => ch.name)).toEqual(['许言雨', '林清']);
+    for (const ch of frame.characters) {
+      expect(ch.tag).toContain('from behind');
+      expect(ch.tag).not.toMatch(/eyes|looking at viewer|target#her/);
+    }
+    expect(frame.characters[1].tag.split(', ')).not.toContain('background');
+    expect(frame.characters[1].tag).toContain('detailed background');
+    expect(frame.nl).toBe('The girl on the right follows beside the girl on the left.');
+    expect(result.wardrobeDiagnostics[0]).toMatchObject({
+      hiddenEyeActors: expect.arrayContaining(['C01', 'C02']), repairedTravelActors: expect.arrayContaining(['C01', 'C02']),
+      removedInvalidInteractions: ['target#her'],
+    });
+  });
+});
+
 describe('单次输出解析和截断恢复', () => {
   it('完整回复校验上半场和每镜字段，去除首尾空白', () => {
     const data = { ...stage1(1), visual: [visual(' s0 ', ' rain ')] };

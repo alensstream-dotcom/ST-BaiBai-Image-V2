@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { isSilentZeroFilterError, isSuspectedSilentZeroRefusal } from '@/api/outerFilter';
 import { lintAndFixFrame } from '@/autoTag/protocol';
-import { composeFrameFromSnapshot } from './composer';
+import { composeFrameFromSnapshot, projectTranslatedCast } from './composer';
 import { runV3SingleCallPipeline, type V3FloorPipelineParams } from './pipeline';
 import { buildV3SegmentedStory } from './segmenter';
 import { V3StoryStore } from './storyStore';
@@ -33,6 +33,82 @@ function composeOne(
     ),
   };
 }
+
+describe('v3.5.5 逐镜投影抽象回归', () => {
+  function v355Shot(patch: Partial<ShotSnapshot> = {}) {
+    const store = new V3StoryStore();
+    const { shotSnapshots: [shot], resolveRef } = store.applyStage1Delta(1, {
+      world: { id: 'W1', era: 'modern' },
+      identityUpdates: [
+        { id: 'C01', canonical: '许言雨', gender: 'girl', body: { hair: 'black hair, high ponytail', eyes: 'amber eyes', source: 'explicit' } },
+        { id: 'C02', canonical: '林清', gender: 'girl', body: { hair: 'brown hair, side ponytail', eyes: 'green eyes', source: 'explicit' } },
+      ],
+      events: [{ id: 'e', actors: ['C01', 'C02'], wardrobePatch: {
+        C01: { top: 'white blouse', bottom: 'blue skirt', footwear: 'white sneakers' },
+        C02: { outer: 'navy jacket', top: 'yellow shirt', bottom: 'gray trousers' },
+      } }],
+      shots: [{ id: 's', eventId: 'e', pos: 'P1.2', visible: ['C01', 'C02'], shotSize: 'upper body' }],
+    });
+    return { shot: { ...shot, ...patch }, resolveRef };
+  }
+
+  it('[R01] 旧马尾与操作对方头发在两个入口都不会互相覆盖', () => {
+    const { shot, resolveRef } = v355Shot();
+    const movement = "touching another's braid";
+    const single = composeFrameFromSnapshot(shot, {
+      shotId: shot.shotId, scene: ['station'], actors: [{ ref: 'C01', motion: [movement] }],
+    }, { nlOn: false, lockedSize: null, resolveRef, segmented: baseSegmented, renderHairAnchors: true });
+    const dual = projectTranslatedCast(shot, '2girls, upper body, station', [
+      { name: '许言雨', tag: 'girl, black hair, high ponytail, ' + movement, nl: '' },
+      { name: '林清', tag: 'girl, side ponytail', nl: '' },
+    ], resolveRef);
+    for (const cast of [single.characters, dual.characters]) {
+      expect(cast[0].tag).toContain('black hair, high ponytail, long hair');
+      expect(cast[0].tag).toContain(movement);
+    }
+    expect(shot.characters[0].body?.hair).toBe('black hair, high ponytail');
+  });
+
+  it('[R02] 共同行走用明确的正面偏角清理单边背影和孤立远景', () => {
+    const { shot, resolveRef } = v355Shot({ shotSize: 'full body' });
+    const result = projectTranslatedCast(shot, '2girls, full body, three-quarter view, walking together', [
+      { name: '许言雨', tag: 'girl, walking, amber eyes', nl: '' },
+      { name: '林清', tag: 'girl, walking, from behind, background, green eyes, background buildings', nl: '' },
+    ], resolveRef);
+    expect(result.characters[1].tag).toContain('green eyes');
+    expect(result.characters[1].tag).toContain('background buildings');
+    expect(result.characters[1].tag.split(', ')).not.toContain('background');
+    expect(result.characters[1].tag).not.toContain('from behind');
+  });
+
+  it('[R03] 动作指向搭档的夹克时保留环境物件和主动归属', () => {
+    const { shot, resolveRef } = v355Shot();
+    const result = projectTranslatedCast(shot, '2girls, upper body, jacket, jacket hanging on chair', [
+      { name: '许言雨', tag: 'girl, white blouse, pulling jacket', nl: '' },
+      { name: '林清', tag: 'girl, navy jacket', nl: '' },
+    ], resolveRef);
+    expect(result.base).toBe('2girls, upper body, jacket hanging on chair');
+    expect(result.characters[0].tag).toContain("pulling another's jacket");
+    expect(result.repairs).toMatchObject({ repairedGarmentOwners: ['C01'] });
+    expect(projectTranslatedCast(shot, result.base, result.characters, resolveRef)).toMatchObject({
+      base: result.base, characters: result.characters,
+    });
+  });
+
+  it('[R04] 前一句的系鞋带不会让本镜上身扩大，选中鞋带句才扩大', () => {
+    const { shot, resolveRef } = v355Shot();
+    const story = buildV3SegmentedStory([{ id: 'P1', sourceLine: 0, text: '许言雨弯腰系鞋带。两人闲聊。' }]);
+    const visual = { shotId: shot.shotId, scene: ['hallway'], actors: [] };
+    const options = { nlOn: false, lockedSize: null, resolveRef, segmented: story };
+    const unrelated = composeFrameFromSnapshot(shot, visual, options);
+    expect(unrelated.tag).toContain('upper body');
+    expect(unrelated.characters[0].tag).not.toContain('white sneakers');
+    const selected = composeFrameFromSnapshot({ ...shot, pos: 'P1.1' }, visual, options);
+    expect(selected.tag).toContain('full body');
+    expect(selected.characters[0].tag).toContain('white sneakers');
+    expect(selected.characters[0].tag).toContain('bending forward');
+  });
+});
 
 describe('历史真坑回归博物馆', () => {
   it('[v3.2.0-R01] 脱空主衣但保留袜饰时仍注入 nude，不会误补常服', () => {

@@ -1,10 +1,12 @@
 import { tokenKey } from '@/autoTag/visibilityMask';
 import type { STMessage } from '@/st/context';
 import { buildAppearanceDiversityGuide, mergeBodySlotPreservingDims } from './appearancePool';
+import { collectVisualRequirements, isFramingTag, reconcileFraming, selectedSentence } from './frameIntent';
+import { deriveRenderHair } from './hairProjection';
 import type {
   BodyPatchInput, BodyRecord, ConditionSlot, IdentityRecord, IdentityUpdateInput, OutfitPreset,
   SceneRecord, ShotSnapshot, SlotConditionMap, Stage1EventInput, Stage1Output, Stage2ShotPayload,
-  V3FloorStateExtra, V3StoryStoreSnapshot, WardrobeFrameDiagnostic, WardrobePatchInput, WardrobeRecord,
+  V3FloorStateExtra, V3SegmentedStory, V3StoryStoreSnapshot, WardrobeFrameDiagnostic, WardrobePatchInput, WardrobeRecord,
   WardrobeSource, WardrobeWearState, WorldRecord,
 } from './types';
 import {
@@ -1110,19 +1112,30 @@ function returningWorld(
   return best;
 }
 
-export function buildStage2Payload(snapshot: ShotSnapshot): Stage2ShotPayload;
-export function buildStage2Payload(snapshot: readonly ShotSnapshot[]): Stage2ShotPayload[];
-export function buildStage2Payload(snapshot: ShotSnapshot | readonly ShotSnapshot[]): Stage2ShotPayload | Stage2ShotPayload[] {
-  if (!('shotId' in snapshot)) return snapshot.map(shot => buildStage2Payload(shot));
+export function buildStage2Payload(snapshot: ShotSnapshot, segmented?: V3SegmentedStory): Stage2ShotPayload;
+export function buildStage2Payload(snapshot: readonly ShotSnapshot[], segmented?: V3SegmentedStory): Stage2ShotPayload[];
+export function buildStage2Payload(
+  snapshot: ShotSnapshot | readonly ShotSnapshot[], segmented?: V3SegmentedStory,
+): Stage2ShotPayload | Stage2ShotPayload[] {
+  if (!('shotId' in snapshot)) return snapshot.map(shot => buildStage2Payload(shot, segmented));
   const { shotId, pos, worldEra, location, lighting, camera, shotSize, size, action, evidence, characters } = snapshot;
+  const sizeTags = splitVisualTags(shotSize);
+  const requested = sizeTags.map(tokenKey).find(isFramingTag) ?? '';
+  const footFocus = sizeTags.some(tag => tokenKey(tag) === 'foot focus');
+  const requirements = collectVisualRequirements(selectedSentence(pos, segmented), action, []);
+  const framing = reconcileFraming(requested, requirements, { pov: camera === 'pov', footFocus });
+  const renderedSize = framing.framing !== requested || framing.footFocus !== footFocus
+    ? [framing.framing, ...sizeTags.filter(tag => !isFramingTag(tokenKey(tag)) && tokenKey(tag) !== 'foot focus'),
+      ...(framing.footFocus ? ['foot focus'] : [])].filter(Boolean).join(', ') : shotSize;
   return {
-    shotId, pos, worldEra, location, lighting, camera, shotSize, size, action, evidence,
+    shotId, pos, worldEra, location, lighting, camera, shotSize: renderedSize, size, action, evidence,
     ...(snapshot.viewerId && { viewer: characters.find(c => c.id === snapshot.viewerId)?.canonical ?? 'off-screen' }),
     characters: characters.map(({ canonical, gender, body, wardrobe, eyewearOff }) => {
       const visible = (value: string) => eyewearOff ? splitVisualTags(value).filter(tag => !hasEyewear(tag)).join(', ') : value;
+      const projectedBody = body && { ...body, hair: deriveRenderHair(body.hair, wardrobe?.state ?? []).tags.join(', ') };
       return {
         canonical, gender,
-        fixedLook: visible(describe(body, LOOK)),
+        fixedLook: visible(describe(projectedBody, LOOK)),
         currentOutfit: visible(describe(wardrobe, SLOTS)),
         currentState: (wardrobe?.state ?? []).filter(tag => !eyewearOff || !hasEyewear(tag)),
       };

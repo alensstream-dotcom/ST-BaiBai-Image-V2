@@ -364,6 +364,34 @@
 
 ---
 
+### 【版本 v3.5.5】41 楼 223 帧实测审计与逐镜视觉投影/多人构图一致性升级（三模型双大脑闭环）
+
+- **实测环境快照**：`副 API = 新渠道 / gemini-4-hydrogen（单次分工）` ｜ `生图模型 = NAI V4.5 Full` ｜ `测试规模 = 41 楼 / 223 帧实图（v3.5.4 跑完，逐张抽检 21 张典型实图）`
+- **协作分工**：思考档 `gpt-6.3-astra`（`xhigh` 只读评审）独立产出架构方案与单测冲突清单 → 干活档 `gpt-6.2-sol`（`xhigh` 隔离 worktree `v355-core-impl`）落地四大纯工程模块与 52 组定向单测 → 主导逐行审查 diff 并补齐 6 处实战边界（含轻量男配脱衣归属、远距公开场同行修复、普通双女对话补左右、`from behind + three-quarter view` 背影蔽眼、局部部位可见性与零涨预算提示词微调）。
+
+#### 1. 🟢 `v3.5.4` 稳住的防线
+- 中文脏外貌记录：`0 / 223` ✅；女角缺头发词帧：`0 / 223` ✅；纯男帧：`0 / 223` ✅；动态残影：`0 / 223` ✅；占位升格（`女高中生 → 王韵盈`、`妈妈 → 徐嫣语`）100% 零断链 ✅。
+
+#### 2. 🔴 实测暴露的 4 大根因 + 3 个同源暗坑
+1. **单角色发型漂移（高马尾变短发/双马尾）**：6 名主女角中 4 名扎发缺发长锚点（`high ponytail`/`loose low ponytail`/`single side bun`/`asymmetrical updo` 均无 `long/medium hair`），正面近景极易被 NAI 4.5 画成短发甚至双马尾；同源坑：`hairLength()` 误把 `long side bangs` 判为整体发长，`frameHair()` 碰到 `holding another's twintails` 误删本人高马尾。
+2. **多人互动串染（动作/头发/衣物混用）**：105 帧双人场景（含 16/16 双女同框）缺 `on left/on right` 且 `nai.ts` 2 人仅横屏持械开 `use_coords`；14 处非法交互前缀（`source#another`/`source#helping undress`/长句 `source#...`）在 `syncPair()` 之前未拦反而自动复制给对面；11 帧 `Base.nl` 泄露拼音人名；`F33_4` 无物主 `hands on coat` + Base 裸 `coat` 导致帮人脱外套变成自己穿脱外套。
+3. **剧情必见部位/状态被景别裁切或漏显**：`composer.ts` 先定 `upper body` 并立刻裁下装，导致腰臀/脚部/下身核心动作（`F31_5`/`F32_1`/`F36_0`/`F38_5` 等）被裁出画；弯腰/解领显露仅写笼统 `open collar` 缺显式状态词。
+4. **多人牵手散步朝向相反 & 纯背影扭头 180°**：`F3_2` 单边 `from behind` 致牵手反方向走；`F1_3`/`F2_0` 纯背影仍输出全套 `body.eyes` 致强行扭头盯镜头；`F1_0` 并肩男伴误贴 `background` 退化玻璃门虚影。
+
+#### 3. 🛠️ `v3.5.5` 改动与 223 帧全量量化回放验收
+- **核心模块**：新增 `src/autoTag/frameGeometry.ts`、`src/v3/hairProjection.ts`、`src/v3/frameIntent.ts`、`src/v3/actorNameRewriter.ts`；升级 `appearancePool.ts`、`protocol.ts`、`clothingCompiler.ts`、`composer.ts`、`pipeline.ts`、`storyStore.ts`、`captionBudget.ts`、`nai.ts`、`prompts.ts`、`types.ts`（单棒/双棒共享核心投影，`V3_SINGLE_SYSTEM = 3997 <= 4000` 字、`V3_STAGE1_SYSTEM = 4196 <= 4200` 字，纯英文提醒与 JSON 示例一字未动）。
+- **41 楼 / 223 帧真实回放量化对比**：
+  - 扎发缺发长锚点：`221 → 0`；
+  - 非法 `source#/target#` 交互前缀：`14 → 0`；
+  - `Base.nl` 拼音人名泄露：`11 → 0`（`F33_4` 精准转为 `the woman ... the man`）；
+  - 纯背影眼部标签泄露：`3 → 0`（`F1_3`/`F2_0` 清零）；
+  - 同行牵手单边背影撕裂：`1 → 0`（`F3_2` 清零，`F1_0` 并肩伴侣 `background` 清零）；
+  - 强证据下身动作配 `upper body` 裁剪冲突：`3 → 0`（`F31_5`/`F38_5` 自动放宽 `cowboy shot`）；
+  - 双女同框左右空间锚定：`1/18 → 11/18`，NAI 4.5 非接触独立双人帧开启保守坐标：`0 → 14`（`F12_5`/`F40_3` 均开启 `0.32/0.68`，紧密互动/牵手/POV 严格保持关闭）；
+  - `F33_4` 跨角色外套归属：`hands on coat` → `hands on another's coat`，Base 裸 `coat` 清除。
+
+---
+
 ## 五、新版本实测追加模板（下次实测直接复制使用）
 
 ```markdown

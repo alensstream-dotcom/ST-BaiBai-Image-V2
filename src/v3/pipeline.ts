@@ -8,15 +8,17 @@ import {
 } from '@/api/outerFilter';
 import type { TargetSegment } from '@/autoTag/clean';
 import { scanDirectorExemplars } from '@/autoTag/directorExemplarLibrary';
-import { lintAndFixFrame, type CharChange, type ImageInsertion, type ImagePlan } from '@/autoTag/protocol';
+import { lintAndFixFrame, normalizeInteractionTag, type CharChange, type ImageInsertion, type ImagePlan } from '@/autoTag/protocol';
 import { normalizeOrientation, type Orientation } from '@/backends/size';
 import { FORBIDDEN_SUBTAG } from '@/st/imageTagRegex';
-import { cleanVisualNl, composeFrameFromSnapshot, projectTranslatedCast } from './composer';
+import { cleanVisualNl, composeFrameFromSnapshot, finalizeTranslatedCast, projectTranslatedCast } from './composer';
 import { scrubVisualNl, scrubVisualTags } from '@/autoTag/visualEffects';
 import { allowMaleOnly, evaluateShotPolicy } from './shotPolicy';
 import { buildSingleCallMessages, buildStage1Messages, buildStage2Messages } from './prompts';
 import { buildV3SegmentedStory, normalizeV3Anchor, resolveAnchor } from './segmenter';
-import { buildStage2Payload, CONDITION_SLOTS, groupShots, SLOTS, splitVisualTags, type V3StoryStore } from './storyStore';
+import {
+  buildStage2Payload, CONDITION_SLOTS, groupShots, isVisualFragment, SLOTS, splitVisualTags, visualFragments, type V3StoryStore,
+} from './storyStore';
 import type {
   BodyPatchInput, IdentityUpdateInput, ShotSnapshot, SingleCallOutput, SingleVisualShot,
   SlotConditionMap, Stage1EventInput, Stage1Output, Stage1PromptOptions,
@@ -485,6 +487,7 @@ export async function runV3SingleCallPipeline(params: V3FloorPipelineParams) {
     else {
       result.plan.images.push(composeFrameFromSnapshot(shot, visual, {
         nlOn, lockedSize, resolveRef, segmented,
+        renderHairAnchors: true, identityFor: id => result.nextStore.identities.get(id),
         onDiagnostic: diag => result.wardrobeDiagnostics.push(diag),
       }));
     }
@@ -516,7 +519,7 @@ export async function runV3FloorPipeline(params: V3FloorPipelineParams) {
   const found = new Map<string, Stage2ImageOutput>();
   const translate = async (batch: ShotSnapshot[], isRetryMissing: boolean) => {
     const messages = buildStage2Messages({
-      snapshots: buildStage2Payload(batch), usePreset, jailbreakPrompt,
+      snapshots: buildStage2Payload(batch, segmented), usePreset, jailbreakPrompt,
       ...(stage2SystemPrompt?.trim() ? { stage2SystemPrompt } : {}),
       directorExemplarsText: exemplars.text,
       nlOn, lockedSize, isRetryMissing,
@@ -551,22 +554,37 @@ export async function runV3FloorPipeline(params: V3FloorPipelineParams) {
       continue;
     }
     const removedEffects: string[] = [];
+    const removedInvalidInteractions: string[] = [];
     const viewerId = shot.camera === 'pov' ? shot.viewerId : undefined;
-    const positive = (value: string, scene = false) => splitVisualTags(scrubVisualTags(value, removedEffects, scene)).join(', ');
+    const positive = (value: string, scene = false) => visualFragments(scrubVisualTags(value, removedEffects, scene)).flatMap(tag => {
+      const normalized = normalizeInteractionTag(tag);
+      if (normalized === undefined && !removedInvalidInteractions.includes(tag)) removedInvalidInteractions.push(tag);
+      return normalized && isVisualFragment(normalized) ? [normalized] : [];
+    }).join(', ');
     const nl = (value = '') => nlOn ? cleanVisualNl(scrubVisualNl(value, removedEffects)) : '';
     const chars = (image.characters ?? []).map(c => ({ ...c, tag: positive(c.tag), nl: nl(c.nl) }));
-    const projected = projectTranslatedCast(shot, positive(image.tag, true), chars, resolveRef);
+    const baseNl = nl(image.nl);
+    const projected = projectTranslatedCast(shot, positive(image.tag, true), chars, resolveRef, segmented, baseNl);
+    removedInvalidInteractions.push(...projected.removedInvalidInteractions.filter(tag => !removedInvalidInteractions.includes(tag)));
     const size = lockedSize ?? image.size ?? shot.size;
-    const fixed = lintAndFixFrame(projected.base, nl(image.nl), projected.characters, size, { viewerId, removedEffects });
+    const fixed = lintAndFixFrame(projected.base, baseNl, projected.characters, size, {
+      viewerId, removedEffects, removedInvalidInteractions,
+    });
+    const final = finalizeTranslatedCast(fixed, shot, resolveRef, id => result.nextStore.identities.get(id), projected.framing);
     const { paragraphId, sourceLine } = resolveAnchor(shot.pos || image.position, segmented);
-    if (removedEffects.length || viewerId) result.wardrobeDiagnostics.push({
-      shotId: shot.shotId, sourceLine, framing: shot.shotSize, backView: /\bfrom behind\b/i.test(fixed.tag),
+    const { repairs } = projected;
+    if (removedEffects.length || viewerId || removedInvalidInteractions.length || final.count || Object.keys(repairs).length) result.wardrobeDiagnostics.push({
+      shotId: shot.shotId, sourceLine, framing: final.framing, backView: /\bfrom behind\b/i.test(fixed.tag),
       removedSceneConflicts: [], removedBaseNlConflicts: [], actors: [],
+      ...repairs,
+      ...(repairs.finalFraming && { finalFraming: final.framing }),
+      ...(removedInvalidInteractions.length && { removedInvalidInteractions }),
+      ...(final.count && { rewrittenNameCount: final.count }),
       ...(viewerId && { viewerId }), ...(removedEffects.length && { removedEffects }),
-      ...(fixed.nl && { baseNlWords: fixed.nl.split(/\s+/).length }),
+      ...(final.nl && { baseNlWords: final.nl.split(/\s+/).length }),
     });
     const insertion: ImageInsertion = {
-      ...fixed, size: lockedSize ?? fixed.size, position: paragraphId, sourceLine,
+      ...fixed, nl: final.nl, characters: final.characters, size: lockedSize ?? fixed.size, position: paragraphId, sourceLine,
       negative: splitVisualTags(image.negative ?? '').join(', '),
     };
     plan.images.push(insertion);

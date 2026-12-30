@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { composeFrameFromSnapshot, promoteActionAnchors } from './composer';
+import { composeFrameFromSnapshot, deriveRenderHair, isSelfHairChange, promoteActionAnchors } from './composer';
 import { buildV3SegmentedStory } from './segmenter';
 import { mergeWardrobe } from './storyStore';
 import type { ShotCharacterSnapshot, ShotSnapshot, SingleVisualShot } from './types';
@@ -33,6 +33,68 @@ function compose(shot: Partial<ShotSnapshot> = {}, visual: Partial<SingleVisualS
   return composeFrameFromSnapshot({ ...snapshot, ...shot },
     { shotId: 's', scene: ['rain'], actors: [], ...visual }, { ...options, ...opts });
 }
+
+describe('v3.5.5 单棒逐镜投影', () => {
+  it('旧扎发长度只进入头发原子块，渲染输入保持原样', () => {
+    const person = { ...girl, body: Object.freeze({ ...girl.body!, hair: 'jet black hair, neat low hair bun, sleek updo' }) };
+    const visual = { actors: [actor('C01', 'holding cup')] };
+    const frame = compose({ characters: [person] }, visual, { renderHairAnchors: true });
+    expect(frame.characters[0].tag).toContain('jet black hair, neat low hair bun, sleek updo, medium hair, gold eyes');
+    expect(person.body.hair).toBe('jet black hair, neat low hair bun, sleek updo');
+    expect(deriveRenderHair('high ponytail, very long hair', ['short choppy bangs']).tags).toEqual(['high ponytail', 'very long hair']);
+  });
+
+  it('操作他人发型、风吹和发饰不清除本人马尾，真正散发保留长度', () => {
+    const touches = ["holding another's hair", "grabbing another's twintails", 'pulling her ponytail',
+      "touching another's braid", 'source#hair pulling', 'windblown hair', 'flowing hair', 'hairpin'];
+    const person = { ...girl, body: { ...girl.body!, hair: 'black hair, high ponytail' } };
+    for (const change of touches) {
+      expect(isSelfHairChange(change)).toBe(false);
+      expect(compose({ characters: [person] }, { actors: [actor('C01', change)] }, { renderHairAnchors: true })
+        .characters[0].tag).toContain('black hair, high ponytail, long hair');
+    }
+    expect(deriveRenderHair(person.body.hair, ['hair down']).tags).toEqual(['black hair', 'long hair']);
+    expect(isSelfHairChange('hair down')).toBe(true);
+  });
+
+  it('精确足部证据早于衣物裁剪并同步最终景别和锁定画幅', () => {
+    const segmented = buildV3SegmentedStory([{ id: 'P3', sourceLine: 9, text: '她弯腰系上鞋带。她随后站直。' }]);
+    const diagnostics: unknown[] = [];
+    const opts = { segmented, lockedSize: 'landscape' as const, onDiagnostic: (value: unknown) => diagnostics.push(value) };
+    const first = compose({ pos: 'P3.1' }, {}, opts);
+    expect(first.tag).toContain('full body');
+    expect(first.size).toBe('landscape');
+    expect(first.characters[0].tag).toContain('red boots');
+    expect(first.characters[0].tag).toContain('bending forward');
+    expect(compose({ pos: 'P3.2' }, {}, opts).characters[0].tag).not.toContain('red boots');
+    expect(diagnostics[0]).toMatchObject({ framing: 'full body', originalFraming: 'upper body', finalFraming: 'full body' });
+  });
+
+  it('单人背影清掉固定和复述眼部，搭档及眼镜继续可见', () => {
+    const frame = compose({ characters: [girl, boy] }, { actors: [
+      { ref: 'C01', motion: ['back turned', 'round pupils', 'looking at viewer', 'hazel eyes'], nl: 'She has gold eyes.' },
+      actor('C02', 'front view'),
+    ] });
+    expect(frame.characters[0].tag).toContain('glasses');
+    expect(frame.characters[0].tag).not.toMatch(/gold eyes|hazel eyes|pupils|looking at viewer/);
+    expect(frame.characters[0].nl).toBe('');
+    expect(frame.characters[1].tag).toContain('brown eyes');
+  });
+
+  it('衣物投影验证远侧归属，镜内名字与动作仍跟随角色绑定', () => {
+    const first = { ...girl, canonical: '许言雨', wardrobe: boy.wardrobe };
+    const second = { ...girl, id: 'C08', canonical: '林清' };
+    const frame = compose({ characters: [first, second], shotSize: 'full body' }, {
+      scene: ['coat', 'coat rack'], nl: 'Xu-Yanyu reaches toward Lin Qing.',
+      actors: [actor('C08', 'on left'), actor('C01', 'on right', 'hands on coat')],
+    });
+    expect(frame.tag.split(', ')).not.toContain('coat');
+    expect(frame.tag).toContain('coat rack');
+    expect(frame.nl).toBe('The girl on the right reaches toward the girl on the left.');
+    expect(frame.characters.map(ch => ch.name)).toEqual(['林清', '许言雨']);
+    expect(frame.characters[1].tag).toContain("hands on another's coat");
+  });
+});
 
 describe('本地组装 Base、锚点及画幅', () => {
   it.each([
