@@ -451,6 +451,21 @@
 - **亲密男方下身锚定与范例库扩容**（`composer.ts` + `prompts.ts` + `directorExemplarLibrary.ts`）：放行 `observerDetail` 下身词并新增 `ensureIntimateMaleAnchors()`（覆盖 POV 缺男块自愈、POV 骑乘/传教士/口手足补下身、第三人称骑乘/穿裤手交按需补实体与下身，豁免隔衣/隔裤隆起）；放宽 `V3_SINGLE_SYSTEM` 预算至 `<= 4500` 字把主动承受铁律、人设胸型与亲密下身锚点讲透；结合 8 张实测配方升级 `D37/D38` 并新增 `D88`（红绳艺四态）与 `D89`（69 式分层防扭曲），全库扩至 **89 套**。
 - **验收数据**：`npm run typecheck` 0 错；`npm test` **118/118 文件、3,553 通过 | 3 跳过**（净增 +70 条测试）；`npm run build` 同步 `3.5.8` 构建通过；26 楼真实导出回放（`scratch/v358_replay_26floors.ts`）逐帧验证 `F29_5 / F30_0 / F30_3 / F30_5 / F31_4 / F32_0 / F34_1 / F17_2` 与 5 女角建议池（含 Tier 2 脱敏）全部达标清零。
 
+#### 4. 🏆 50 楼 298 图正式实测验收（确立为「历史黄金基线版本」· Git Tag `golden-v3.5.8` / `065413f`）
+- **实测环境与样本**：`副 API = pg / pg-gemini-helium（V3 单次分工）` ｜ `生图 = NAI V4.5 Full` ｜ `书目 = 《被性爱征服的爱情》F11–F60 共 50 楼 / 298 张完整实图`（用户评价：**迄今所有版本中效果最好的一次；后续任意版本若综合质量退化低于此基线，直接以 `golden-v3.5.8` / `065413f` 为锚点回退**）。
+- **黄金基线量化指标（后续版本严禁倒退）**：
+  - **世界与身份稳定性**：全程 50 楼仅 1 个 `W1`（`worldSplit = 0`）；6 名女角无故换头/变发 **0 次**（仅 F28 盈盈双马尾、F46 徐嫣语长发 2 次 100% 依原文从 `inferred` 升格 `explicit` 且零丢维度）；无未合并占位名、无缺 `body` 女角。
+  - **多女角视觉区分度**：6 女角发色（黑 / 铂金 / 玫红 / 炭黑 / 薰衣草紫 / 薄荷绿，自然色严控 ≤2 人）、瞳色（黑 / 翠绿 / 冰蓝 / 宝蓝 / 青绿 / 橄榄棕）、花纹瞳（33% 适度点缀）、人设胸型（`modest→small` ×1、`medium` ×3、`large` ×2）全部拉开零撞脸。
+  - **衣橱稳定性**：盈盈 5 套（日常/睡衣/网球/蓝裙/泳衣）、徐嫣语 6 套（日常/蕾丝睡裙/半透睡裙/晚礼服/优雅藏蓝裙/比基尼）跨 50 楼精准复用切换，`nudeAndClothedConflict = 0`。
+  - **构图、交互与洁净度**：`maleOnly = 0`、`motionFx = 0`、`chineseInTags = 0`、`internalIdLeak = 0`、`pinyinInNl = 0`、`bloodstainPositive = 0`、`animalEyeHallucination = 0`、`closedEyesWithIrisOrGaze = 0`、`hairConflictInFrame = 0`、`weirdInteractionPrefix = 0`、`asymmetricReversed = 0`、`orphanSourceTarget = 0`、`unpairedMutual = 0`；POV 占比 `57.0%`（170/298）；58 张核心体位（口交 13 / 骑乘 9 / 手交 13 / 自慰 10 / 舔阴 6 / 传教士 3 / 后入 1 / 反骑 1 / 69 式 1 / 站立悬空 1）男方下身与体位底座几乎全绿（实图目审 `F11_5 / F12_2 / F18_4 / F20_4 / F22_0 / F24_4 / F27_5 / F28_0 / F30_5 / F31_4 / F38_5 / F39_0 / F50_0` 均为高分样本）。
+- **本轮实图目审（22 张关键真图）揪出的 6 项仅存剩余瑕疵（待下版精修）**：
+  1. **亲密体位边界漏网**：① `F39_5` 骑乘叠加 `holding penis` 诱发男方双器官，且 `surveillance camera` 画出实体监控器；② `F38_5` 坐姿反骑被 `ensureIntimateMaleAnchors` 误补矛盾 `lying on back`；③ `F32_5` 第三人称 `solo` 跨坐撸管漏建男块导致 NAI 凭 NL 自画完整男脸与多手。
+  2. **穿完整短裤却画插入/流液 + 非标准下划线词**：`F56_1`（站立悬空）与 `F56_2`（事后流液）在 `dark navy athletic shorts` 完整穿着状态下写了非标准 `panties_off`，导致隔裤裆缝流液；需将 `panties_off -> no panties` 并在下身穿透/流液时把裤装/短裤自动转为 `shorts/pants pulled down` 或 `bottomless`。
+  3. **`upper body` 漏裁 `state` 槽下身残留 + 水下近景切飞手交**：`F18_2..5 / F19_0 / F19_4` 在 `upper body` 裁掉 `bottom` 后残留 `unbuttoned skirt / panties wet`；`F52_4` 泳池水下 `medium close-up` 把下身切出画框致女主双手空抓镜头。
+  4. **3 人构图串台与跨空间穿墙**：`F49_2`（POV 男手 + 2 女并排）因 `pov` 一刀切禁用坐标导致两女左右反置+情绪互换+串衣领；`F26_2` 双女同写 `source#hug` 抱男致手臂缠绕多手；`F56_5` 隔落地窗室内外 3 人致窗外角色穿墙入室+吃双马尾；`F58_4` 卧房 3 人监控致床上男角蒸发+监控 UI 伪字。
+  5. **复合发长词偶发掉锚**：徐嫣语 `long straight hair` 未拆补独立原生 `long hair`，致 `F51_5` 坐姿大巴帧偶发退化为齐肩短发（`hairProjection.ts` 补拆原生 `long hair / short hair` 即可根治）。
+  6. **非亲密第三人称男角露脸边界 & 站立悬空男背挡画幅**：`F49_5` 游乐园合影男主未带 `faceless male` 致大脸抢幅；`F56_1` 站立悬空男方裸背挡正中 60%。
+
 ---
 
 ### 【版本 v3.5.9】彻底移除旧 `<nvwa_standalone_core>` 破限词 + 内置新一代协议级抗拦截传输引擎
