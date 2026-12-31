@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   clearOuterFilterMemory,
+  createContentFilterError,
   detectContentFilter,
   detectRecommendedOuterFilterTier,
   detectSafetyRefusal,
   getRememberedOuterFilterTier,
+  isSilentSparseFilterError,
   isSuspectedSilentZeroRefusal,
+  isSuspectedSparseSoftRefusal,
   rememberOuterFilterTier,
   sanitizeMessagesForOuterFilter,
   sanitizeTextForOuterFilter,
@@ -125,5 +128,34 @@ describe('outerFilter 检测与自然脱敏', () => {
     expect(getRememberedOuterFilterTier('chatB|pg')).toBe(0);
     rememberOuterFilterTier('chatA|pg', 2);
     expect(getRememberedOuterFilterTier('chatA|pg')).toBe(2);
+  });
+
+  it('v3.6.1 SILENT_SPARSE 5 重门禁：仅对长楼多段亲密高光或全英文退化仅出 1 镜触发，绝不误伤短楼/单槽/纯男/多镜', () => {
+    const richStory = ('她靠在床边，他揉捏着她的乳房，两人脱光缠绵，抽插直到高潮射精。'.repeat(85));
+    const plainLongStory = '两人在客厅聊天喝茶，讨论着明天的旅行计划和行程安排。'.repeat(115);
+
+    expect(isSilentSparseFilterError(createContentFilterError('sparse', '', 'SILENT_SPARSE'))).toBe(true);
+    expect(isSilentSparseFilterError(createContentFilterError('zero', '', 'SILENT_ZERO'))).toBe(false);
+
+    // 命中：整楼 + ≥2600字 + ≥16段 + maxShots≥4 + 仅1镜 + 丰富亲密描写
+    expect(isSuspectedSparseSoftRefusal({
+      storyText: richStory, paragraphCount: 20, maxShots: 6, shotsCount: 1, taskMode: 'whole',
+    })).toBe(true);
+    // 命中：长楼普通剧情但场记全英文敷衍退化且仅 1 镜
+    expect(isSuspectedSparseSoftRefusal({
+      storyText: plainLongStory, paragraphCount: 20, maxShots: 6, shotsCount: 1, allEnglishFallback: true,
+    })).toBe(true);
+
+    // 不误伤：普通长楼正常中文精简 1 镜
+    expect(isSuspectedSparseSoftRefusal({
+      storyText: plainLongStory, paragraphCount: 20, maxShots: 6, shotsCount: 1, allEnglishFallback: false,
+    })).toBe(false);
+    // 不误伤：已出 ≥2 镜 / 上限 <4 / 短楼 / 段落少 / 选段或单槽 / 纯男豁免
+    expect(isSuspectedSparseSoftRefusal({ storyText: richStory, paragraphCount: 20, maxShots: 6, shotsCount: 2 })).toBe(false);
+    expect(isSuspectedSparseSoftRefusal({ storyText: richStory, paragraphCount: 20, maxShots: 3, shotsCount: 1 })).toBe(false);
+    expect(isSuspectedSparseSoftRefusal({ storyText: richStory.slice(0, 1800), paragraphCount: 20, maxShots: 6, shotsCount: 1 })).toBe(false);
+    expect(isSuspectedSparseSoftRefusal({ storyText: richStory, paragraphCount: 10, maxShots: 6, shotsCount: 1 })).toBe(false);
+    expect(isSuspectedSparseSoftRefusal({ storyText: richStory, paragraphCount: 20, maxShots: 6, shotsCount: 1, taskMode: 'focus' })).toBe(false);
+    expect(isSuspectedSparseSoftRefusal({ storyText: richStory, paragraphCount: 20, maxShots: 6, shotsCount: 1, hasFemaleCandidate: false })).toBe(false);
   });
 });

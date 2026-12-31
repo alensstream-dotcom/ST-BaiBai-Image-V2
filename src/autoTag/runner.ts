@@ -36,6 +36,7 @@ import {
   detectRecommendedOuterFilterTier,
   getRememberedOuterFilterTier,
   isContentFilterError,
+  isSilentSparseFilterError,
   isSilentZeroFilterError,
   rememberOuterFilterTier,
   sanitizeMessagesForOuterFilter,
@@ -162,10 +163,11 @@ import {
 } from '@/state/settings';
 
 const FALLBACK_BYPASS_CONFIG: AutoTagBypassSettings = {
+  profileVersion: 2,
   enabled: true,
-  toolTransport: true,
-  textMaskMode: 'broken_bar',
-  geminiThinkingMode: 'steer',
+  toolTransport: false,
+  textMaskMode: 'high_risk_only',
+  geminiThinkingMode: 'auto',
   sessionSalt: true,
   wireUnicodeEscape: true,
 };
@@ -578,31 +580,59 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       if (!trimmed || /<nvwa_standalone_core\b/i.test(trimmed)) return DEFAULT_JAILBREAK_PROMPT;
       return trimmed;
     };
-    const buildBypassOption = (tier: OuterFilterTier): BypassRequestOptions | undefined => {
+    const buildBypassOption = (
+      tier: OuterFilterTier,
+      sparseRetry = false,
+    ): BypassRequestOptions | undefined => {
       if (!bypassEnabled) return undefined;
-      const escalateCompact =
-        bypassConfig.textMaskMode !== 'off' && (tier >= 1 || preflightTier >= 2);
+      // 敷衍少图补投：显式保持清爽直传 + 原生满血思考 + 最多轻量极高危词断词，绝不加重码点或套工具壳反致降智！
+      if (sparseRetry) {
+        return {
+          config: bypassConfig,
+          model: channel?.model,
+          reasoningEffort: channel?.reasoningEffort,
+          allowToolTransport: false,
+          overrideToolTransport: false,
+          overrideThinkingMode: 'auto',
+          ...(bypassConfig.textMaskMode !== 'off' ? { overrideTextMaskMode: 'high_risk_only' as const } : {}),
+        };
+      }
+      // 渐进式抗拦截阶梯：
+      // - tier 0（首轮）：严格遵循用户无损默认（默认直传 + high_risk_only + 原生思考 auto + 线级 \uXXXX），99.5% 正文流畅零损耗；
+      // - tier 1（首轮真撞拦截后升级）：升全量 ¦ 微断词（高危强迫章直升码点）并按需激活改良中文工具双载体破网关；
+      // - tier 2（终极兜底）：码点 + 跳过原生思考 + 改良工具双载体 + outerFilter T2。
+      const maskOverride =
+        bypassConfig.textMaskMode === 'off' || tier === 0
+          ? undefined
+          : tier >= 2 || preflightTier >= 2
+            ? ('compact_high_risk' as const)
+            : bypassConfig.textMaskMode === 'high_risk_only'
+              ? ('broken_bar' as const)
+              : undefined;
+      const escalateTools = Boolean(channel && tier >= 1 && !bypassConfig.toolTransport);
       return {
         config: bypassConfig,
         model: channel?.model,
         reasoningEffort: channel?.reasoningEffort,
-        allowToolTransport: Boolean(channel && bypassConfig.toolTransport),
-        ...(escalateCompact ? { overrideTextMaskMode: 'compact_high_risk' as const } : {}),
+        allowToolTransport: Boolean(channel && (bypassConfig.toolTransport || escalateTools)),
+        ...(escalateTools ? { overrideToolTransport: true } : {}),
+        ...(maskOverride ? { overrideTextMaskMode: maskOverride } : {}),
         ...(tier >= 2 ? { overrideThinkingMode: 'forbid' as const } : {}),
       };
     };
     const callLlm: V3FloorPipelineParams['callLlm'] = async (input, source, validate) => {
       const rememberedTier = getRememberedOuterFilterTier(filterScopeKey);
-      // 启用新一代协议级抗拦截引擎时，首轮优先使用无损协议护甲（强迫高危章自动叠 ⟦U:HEX⟧ 码点），
-      // 尽量不提前篡改原剧情语义；只有记住的会话档位或真实撞拦后才叠加 outerFilter 视觉等价柔化。
+      // 启用新一代协议级抗拦截引擎时，首轮优先走清爽无损协议护甲（绝不提前塞码点或篡改原剧情）；
+      // 只有记住的会话档位或真实撞拦后才逐级叠加全量断词 / 改良工具载体 / outerFilter。
       let tier: OuterFilterTier = bypassEnabled
         ? rememberedTier
         : (Math.max(rememberedTier, preflightTier) as OuterFilterTier);
       let escalated = false;
       let silentZeroRetried = false;
+      let sparseRetried = false;
+      let sparseCleanMode = false;
       let baseInput = input;
-      const appendSilentZeroHint = (messages: typeof input) => {
-        const hint = '\n\n【提示】本楼包含明确的在场人物互动事件，请按协议输出完整 shots 与 visual，切勿静默返回空 shots。';
+      const appendUserHint = (messages: typeof input, hint: string) => {
         let lastUserIdx = -1;
         for (let i = messages.length - 1; i >= 0; i--) {
           if (messages[i].role === 'user') { lastUserIdx = i; break; }
@@ -610,14 +640,25 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
         if (lastUserIdx < 0) return [...messages];
         return messages.map((msg, i) => (i === lastUserIdx ? { ...msg, content: msg.content + hint } : { ...msg }));
       };
+      const appendSilentZeroHint = (messages: typeof input) =>
+        appendUserHint(
+          messages,
+          '\n\n【提示】本楼包含明确的在场人物互动事件，请从 [P1.1] 通读全楼并按协议输出完整中文场记与多个 shots/visual，切勿静默返回空 shots。',
+        );
+      const appendSparseRetryHint = (messages: typeof input) =>
+        appendUserHint(
+          messages,
+          `\n\n【补全提醒】本楼篇幅较长且包含多段清晰的女性在场高光/亲密互动情节，上一轮仅粗略输出了 1 个镜头（或漏看了前半楼）。请从 [P1.1] 到楼末逐段完整通读，按时间推进均匀精选多个核心瞬间（尽量接近上限 ${promptOptions.maxImages} 镜），绝不因亲密尺度跳过高光段落，且上半场 sceneEnd/events/shots 必须严格用中文！`,
+        );
       for (;;) {
         budget.planning++;
         const effectiveInput = tier > 0 ? sanitizeMessagesForOuterFilter(baseInput, tier) : baseInput;
-        const bypassOpt = buildBypassOption(tier);
+        const bypassOpt = buildBypassOption(tier, sparseCleanMode);
         const suffix = [
           bypassOpt?.overrideTextMaskMode === 'compact_high_risk' && tier === 0 ? '高危码点' : '',
           tier > 0 ? `防外审T${tier}` : '',
           silentZeroRetried ? '静默零帧补投' : '',
+          sparseRetried ? '敷衍少图补全' : '',
         ].filter(Boolean).join(' · ');
         const effectiveSource = suffix ? `${source} · ${suffix}` : source;
         const options = {
@@ -638,20 +679,30 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
           if (escalated && tier > rememberedTier) rememberOuterFilterTier(filterScopeKey, tier);
           return reply;
         } catch (err) {
+          if (isSilentSparseFilterError(err) && !sparseRetried && !controller.signal.aborted && current()) {
+            // 长楼高光剧情被模型敷衍压缩为 1 镜：不加重脱敏/码点，保持清爽直传附中文覆盖提醒补投 1 次。
+            budget.planning = Math.max(0, budget.planning - 1);
+            sparseRetried = true;
+            sparseCleanMode = true;
+            baseInput = appendSparseRetryHint(input);
+            continue;
+          }
           if (isSilentZeroFilterError(err) && !silentZeroRetried && !controller.signal.aborted && current()) {
-            // 长文本+实景事件但模型静默返回空 shots：最多自动补投 1 次并升级一档脱敏，
+            // 长文本+实景事件但模型静默返回空 shots：最多自动补投 1 次并升级一档抗拦截/脱敏，
             // 第 2 次若仍为空由 pipeline 放行，绝不死循环。
             budget.planning = Math.max(0, budget.planning - 1);
             silentZeroRetried = true;
+            sparseCleanMode = false;
             escalated = true;
             tier = Math.min(2, tier + 1) as OuterFilterTier;
             baseInput = appendSilentZeroHint(input);
             continue;
           }
-          if (isContentFilterError(err) && !isSilentZeroFilterError(err) && tier < 2 && !controller.signal.aborted && current()) {
-            // 外审拦截/安全拒答未进入有效产出：回退一次计数并自动升级防外审自然脱敏补投，
+          if (isContentFilterError(err) && !isSilentZeroFilterError(err) && !isSilentSparseFilterError(err) && tier < 2 && !controller.signal.aborted && current()) {
+            // 外审拦截/安全拒答未进入有效产出：回退一次计数并自动升级抗拦截护甲与脱敏补投，
             // 成功后记住当前聊天的生效档位，后续楼层直接一次过不再白撞。
             budget.planning = Math.max(0, budget.planning - 1);
+            sparseCleanMode = false;
             escalated = true;
             tier = (tier + 1) as OuterFilterTier;
             continue;

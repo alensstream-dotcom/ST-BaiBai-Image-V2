@@ -725,7 +725,8 @@ async function requestCompletionAtUrl(
         return { ok: true as const, content: parsed, usage: readUsage(data) };
       };
 
-      const initialAllowTools = Boolean(bypassCfg?.config.toolTransport && !isChannelToolUnsupported(slotKey));
+      const wantTools = bypassCfg?.overrideToolTransport ?? bypassCfg?.config.toolTransport;
+      const initialAllowTools = Boolean(wantTools && !isChannelToolUnsupported(slotKey));
       const first = await executeOnce(initialAllowTools);
       if (first.ok) return { content: first.content, usage: first.usage };
 

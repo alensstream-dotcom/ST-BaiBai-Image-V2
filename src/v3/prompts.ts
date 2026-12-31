@@ -117,12 +117,15 @@ export function buildStage1Messages(options: Stage1PromptOptions): ChatMsg[] {
     sections.push(`【角色固定外貌补充参考（仅用于锚定外貌，不替代本楼实时事件）】\n${options.bookMemoryText.trim()}`);
   }
 
+  const targetMin = Math.max(2, Math.min(options.maxShots, options.maxShots - 1));
   const shotRange =
     options.minShots > 0 && options.minShots === options.maxShots
       ? `请恰好精选 ${options.maxShots} 个镜头`
       : options.minShots > 0
         ? `请精选 ${options.minShots}～${options.maxShots} 个镜头`
-        : `最多精选 ${options.maxShots} 个镜头（宁缺毋滥，无合格现场女性画面允许少画或返回空数组 shots: []，但仍需如实记录 events 与 sceneEnd）`;
+        : options.maxShots >= 2
+          ? `本楼上限 ${options.maxShots} 个镜头：只要正文含丰富的现场女性互动、亲密/NSFW高光或情绪剧情，必须从 [P1.1] 到楼末均匀覆盖各关键瞬间并尽量选满（推荐 ${targetMin}～${options.maxShots} 镜，严禁偷懒只选 1 镜或跳过亲密高光只挑清水段）；仅当整楼确为纯男性对话或极短无画面过渡段时，才允许少画或返回空数组 shots: []（仍须如实记录 events 与 sceneEnd）`
+          : `最多精选 ${options.maxShots} 个镜头（无合格现场女性画面允许返回空数组 shots: []，但仍需如实记录 events 与 sceneEnd）`;
 
   const taskLines = [`镜头数量要求：${shotRange}。`];
   if (options.taskMode === 'slot' && options.taskHint?.trim()) {
@@ -245,12 +248,15 @@ export function buildSingleCallMessages(options: SingleCallPromptOptions): ChatM
     sections.push(`【角色固定外貌补充参考（仅用于锚定外貌，不替代本楼实时事件）】\n${options.bookMemoryText.trim()}`);
   }
 
+  const targetMin = Math.max(2, Math.min(options.maxShots, options.maxShots - 1));
   const shotRange =
     options.minShots > 0 && options.minShots === options.maxShots
       ? `请恰好精选 ${options.maxShots} 个镜头`
       : options.minShots > 0
         ? `请精选 ${options.minShots}～${options.maxShots} 个镜头`
-        : `最多精选 ${options.maxShots} 个镜头（宁缺毋滥，无合格现场女性画面允许少画或返回空 shots 与空 visual，仍须记录 events 与 sceneEnd）`;
+        : options.maxShots >= 2
+          ? `本楼上限 ${options.maxShots} 个镜头：只要正文含丰富的现场女性互动、亲密/NSFW高光或情绪剧情，必须从 [P1.1] 到楼末均匀覆盖各关键瞬间并尽量选满（推荐 ${targetMin}～${options.maxShots} 镜，严禁偷懒只选 1 镜或跳过亲密高光只挑清水段）；仅当整楼确为纯男性对话或极短无画面过渡段时，才允许少画或返回空 shots 与空 visual（仍须记录 events 与 sceneEnd）`
+          : `最多精选 ${options.maxShots} 个镜头（无合格现场女性画面允许返回空 shots 与空 visual，仍须记录 events 与 sceneEnd）`;
 
   const constraints = [`镜头数量要求：${shotRange}。`];
   if (!options.nlOn) {

@@ -118,8 +118,9 @@ const bypassWireEscapeSel = computed<boolean>({
   set: v => (ensureBypass().wireUnicodeEscape = v),
 });
 const BYPASS_ENCODING_OPTIONS: { value: BypassEncodingMode; label: string }[] = [
-  { value: 'broken_bar', label: '¦ 微断词（推荐 · 高危强迫自动叠码点）' },
-  { value: 'compact_high_risk', label: '全高危 ⟦U:HEX⟧ 码点 + ¦ 微断词（强力）' },
+  { value: 'high_risk_only', label: '仅极高危词轻量微断词（推荐 · 正文零损耗）' },
+  { value: 'broken_bar', label: '全量亲密词 ¦ 微断词（强力防网关）' },
+  { value: 'compact_high_risk', label: '极高危码点 ⟦U:HEX⟧ + 全量微断词（极限破防）' },
   { value: 'off', label: '关闭正文词拆分' },
 ];
 const bypassEncodingSel = computed<string>({
@@ -127,9 +128,9 @@ const bypassEncodingSel = computed<string>({
   set: v => (ensureBypass().textMaskMode = v as BypassEncodingMode),
 });
 const BYPASS_THINKING_OPTIONS: { value: BypassThinkingMode; label: string }[] = [
-  { value: 'steer', label: '3.1 思维重定向（推荐 · 防思考偏航拒答）' },
-  { value: 'forbid', label: '跳过原生思考（强抗拒答）' },
-  { value: 'auto', label: '跟随模型默认（不注入思考头）' },
+  { value: 'auto', label: '跟随模型默认（推荐 · 保持满血深度思考）' },
+  { value: 'steer', label: '3.1 思维重定向（强干预思考路径）' },
+  { value: 'forbid', label: '跳过原生思考（仅极限拒答时用）' },
 ];
 const bypassThinkingSel = computed<string>({
   get: () => (settings.autoTag.bypass ?? defaultAutoTagBypass()).geminiThinkingMode,
@@ -891,17 +892,17 @@ async function confirmUpdate() {
             <input v-model="bypassEnabledSel" type="checkbox" class="bbi-checkbox" />
           </label>
           <p class="bbi-field-hint">
-            已移除过时的 NVWA 破限词，改用中性档案上下文 + 合成工具载体 + ¦ 微断词/码点 + Gemini 思维防偏航 + 随机 Session-ID。
-            开启时自动向酒馆外部双马尾脚本声明放行避免双包；若想全权交由外部脚本处理可关闭。仅在独立组装模式下生效。
+            已移除过时的 NVWA 破限词，默认走「无损轻量首轮（线级 \uXXXX + 极高危词微断词 + 随机 Session-ID + 满血原生思考）」，遇真拦截自动逐级加甲。
+            开启时自动向外部双马尾脚本声明放行避免双包；若想全权交由外部脚本处理可关闭。仅在独立组装模式下生效。
           </p>
 
           <template v-if="bypassEnabledSel">
             <label class="bbi-switch-row">
-              <span class="bbi-field-label">合成工具双载体（防拦截 / 防截断）</span>
+              <span class="bbi-field-label">合成工具双载体（默认关 · 极严苛渠道备用）</span>
               <input v-model="bypassToolSel" type="checkbox" class="bbi-checkbox" />
             </label>
             <p class="bbi-field-hint">
-              把剧情正文搬进已完成工具回执、让模型经结构化工具参数提交 JSON；若渠道不支持 tools 会自动透明降级直传。
+              默认关闭，避免长篇嵌套 JSON 进入 tool-call 通道后偷懒缩水成 1～2 镜；首轮真撞外审拦截时会自动按需介入，不支持 tools 的渠道会自动降级直传。
             </p>
 
             <div class="bbi-select-row">

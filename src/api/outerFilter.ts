@@ -295,7 +295,7 @@ export function clearOuterFilterMemory(): void {
   }
 }
 
-export type ContentFilterSubKind = 'OUTER_FILTER' | 'SAFETY_REFUSAL' | 'SILENT_ZERO';
+export type ContentFilterSubKind = 'OUTER_FILTER' | 'SAFETY_REFUSAL' | 'SILENT_ZERO' | 'SILENT_SPARSE';
 
 export interface ContentFilterTaggedError extends Error {
   readonly code: 'CONTENT_FILTER';
@@ -328,6 +328,10 @@ export function isSilentZeroFilterError(error: unknown): boolean {
   return isContentFilterError(error) && (error as { subKind?: unknown }).subKind === 'SILENT_ZERO';
 }
 
+export function isSilentSparseFilterError(error: unknown): boolean {
+  return isContentFilterError(error) && (error as { subKind?: unknown }).subKind === 'SILENT_SPARSE';
+}
+
 /**
  * 识别「不写拒绝前言，但对较长且有明确现场事件的正文直接静默返回空 shots: []」的软拒答。
  */
@@ -344,4 +348,28 @@ export function isSuspectedSilentZeroRefusal(params: {
     && params.shotsCount === 0
     && params.storyLength >= 1200
     && params.eventsCount > 0;
+}
+
+const RICH_INTIMATE_PROSE_RE =
+  /(?:鸡巴|肉棒|阴茎|插进|插入|抽插|射精|内射|口交|深喉|阴蒂|花穴|嫩屄|骚屄|小穴|蜜穴|高潮|精液|乳头|乳房|奶子|揉胸|脱光|裸体|赤裸|做爱|交合|后入|骑乘|手交|足交|乳交|肛交|潮吹|阴唇|阴道|龟头|阳具|自慰|舔弄|吮吸)/g;
+
+/**
+ * 识别「长篇多段高光肉戏/剧情，模型却疑似软回避或敷衍偷懒只挑 1 镜（或把中文场记全写成英文短句）」：
+ * 极度保守的 5 重门禁，绝不误伤短楼、纯男楼、单槽/选段或正常精简过渡楼。
+ */
+export function isSuspectedSparseSoftRefusal(params: {
+  storyText: string;
+  paragraphCount: number;
+  maxShots: number;
+  shotsCount: number;
+  taskMode?: 'whole' | 'focus' | 'slot';
+  hasFemaleCandidate?: boolean;
+  allEnglishFallback?: boolean;
+}): boolean {
+  if ((params.taskMode ?? 'whole') !== 'whole') return false;
+  if (params.hasFemaleCandidate === false) return false;
+  if (params.maxShots < 4 || params.shotsCount !== 1) return false;
+  if (params.storyText.length < 2600 || params.paragraphCount < 16) return false;
+  const intimateHits = (params.storyText.match(RICH_INTIMATE_PROSE_RE) ?? []).length;
+  return intimateHits >= 6 || Boolean(params.allEnglishFallback);
 }

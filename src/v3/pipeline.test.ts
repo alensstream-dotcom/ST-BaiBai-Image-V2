@@ -1004,3 +1004,95 @@ it('requires one consistent protagonist identity across names, aliases and marke
   identities.get('A')!.aliases.push('user');
   expect(resolveProtagonistId(identities)).toBeUndefined();
 });
+
+describe('v3.6.1 SILENT_SPARSE single retry & best-of-two fallback', () => {
+  const makeLongIntimateSegments = () =>
+    Array.from({ length: 18 }, (_, i) => ({
+      id: `P${i + 1}`,
+      sourceLine: i,
+      text: `第${i + 1}段：林夕穿着睡衣靠在床边，他轻吻着她的锁骨，揉捏着她的乳房，两人脱光缠绵抽插直到高潮射精，房间里弥漫着温热气息。` + '她脸颊泛红轻轻喘息着靠在他怀里。'.repeat(6),
+    }));
+
+  const oneShotZh = {
+    identityUpdates: [{ id: 'C01', canonical: '林夕', gender: 'girl' }],
+    sceneEnd: { location: '卧室', timeOfDay: '夜晚', summary: '两人在卧室亲密相处。' },
+    events: [{ id: 'E1', summary: '两人在床边亲密互动。', actors: ['C01'] }],
+    shots: [{ id: 'S1', eventId: 'E1', visible: ['C01'], pos: 'P16.1', action: '林夕脸红坐在床边。' }],
+    visual: [{ shotId: 'S1', scene: ['bedroom', 'upper body'], actors: [{ ref: 'C01', motion: ['sitting', 'blush'] }] }],
+  };
+
+  const threeShotsZh = {
+    identityUpdates: [{ id: 'C01', canonical: '林夕', gender: 'girl' }],
+    sceneEnd: { location: '卧室', timeOfDay: '夜晚', summary: '两人在卧室亲密缠绵。' },
+    events: [
+      { id: 'E1', summary: '林夕靠在床边。', actors: ['C01'] },
+      { id: 'E2', summary: '两人在床上亲吻抚摸。', actors: ['C01'] },
+      { id: 'E3', summary: '林夕红着脸相拥喘息。', actors: ['C01'] },
+    ],
+    shots: [
+      { id: 'S1', eventId: 'E1', visible: ['C01'], pos: 'P2.1', action: '林夕靠在床边回眸。' },
+      { id: 'S2', eventId: 'E2', visible: ['C01'], pos: 'P9.1', action: '林夕仰躺在床单上。' },
+      { id: 'S3', eventId: 'E3', visible: ['C01'], pos: 'P17.1', action: '林夕双颊泛红轻喘。' },
+    ],
+    visual: [
+      { shotId: 'S1', scene: ['bedroom', 'upper body'], actors: [{ ref: 'C01', motion: ['sitting', 'looking back'] }] },
+      { shotId: 'S2', scene: ['bedroom', 'cowboy shot'], actors: [{ ref: 'C01', motion: ['lying', 'blush'] }] },
+      { shotId: 'S3', scene: ['bedroom', 'close-up'], actors: [{ ref: 'C01', motion: ['blush', 'heavy breathing'] }] },
+    ],
+  };
+
+  it('adopts retry when sparse retry produces more shots', async () => {
+    const replies = [JSON.stringify(oneShotZh), JSON.stringify(threeShotsZh)];
+    let idx = 0;
+    const seenCodes: string[] = [];
+    const base = fixture(threeShotsZh).params;
+    const res = await runV3SingleCallPipeline({
+      ...base,
+      segments: makeLongIntimateSegments(),
+      minShots: 0,
+      maxShots: 6,
+      callLlm: async (_msgs, _source, validate) => {
+        for (;;) {
+          const raw = replies[idx++]!;
+          try {
+            validate?.(raw);
+            return raw;
+          } catch (err: any) {
+            seenCodes.push(`${err?.code}:${err?.subKind}`);
+            if (idx >= replies.length) throw err;
+          }
+        }
+      },
+    });
+    expect(seenCodes).toEqual(['CONTENT_FILTER:SILENT_SPARSE']);
+    expect(res.plan.images).toHaveLength(3);
+  });
+
+  it('falls back safely to the first valid shot when sparse retry errors out (never drops an existing shot)', async () => {
+    let calls = 0;
+    const base = fixture(oneShotZh).params;
+    const res = await runV3SingleCallPipeline({
+      ...base,
+      segments: makeLongIntimateSegments(),
+      minShots: 0,
+      maxShots: 6,
+      callLlm: async (_msgs, _source, validate) => {
+        calls++;
+        if (calls === 1) {
+          const first = JSON.stringify(oneShotZh);
+          try {
+            validate?.(first);
+            return first;
+          } catch (err: any) {
+            expect(err?.subKind).toBe('SILENT_SPARSE');
+            // Simulate retry failing with upstream network timeout
+            throw new Error('504 Gateway Timeout on sparse retry');
+          }
+        }
+        throw new Error('unexpected extra call');
+      },
+    });
+    expect(calls).toBe(1);
+    expect(res.plan.images).toHaveLength(1);
+  });
+});
