@@ -5,7 +5,6 @@ import {
   detectSafetyRefusal,
   detectSoftRefusalPrefix,
   isSuspectedSilentZeroRefusal,
-  isSuspectedSparseSoftRefusal,
 } from '@/api/outerFilter';
 import type { TargetSegment } from '@/autoTag/clean';
 import { scanDirectorExemplars } from '@/autoTag/directorExemplarLibrary';
@@ -18,7 +17,7 @@ import { allowMaleOnly, evaluateShotPolicy, isRenderedMaleOnlyFrame } from './sh
 import { buildSingleCallMessages, buildStage1Messages, buildStage2Messages } from './prompts';
 import { buildV3SegmentedStory, normalizeV3Anchor, resolveAnchor } from './segmenter';
 import {
-  isSharedTitleAlias, buildStage2Payload, CONDITION_SLOTS, groupShots, isVisualFragment, SLOTS, splitVisualTags, visualFragments, type V3StoryStore,
+  buildStage2Payload, CONDITION_SLOTS, groupShots, isVisualFragment, SLOTS, splitVisualTags, visualFragments, type V3StoryStore,
 } from './storyStore';
 import type {
   BodyPatchInput, IdentityUpdateInput, ShotSnapshot, SingleCallOutput, SingleVisualShot,
@@ -358,28 +357,15 @@ function alignImages(shots: ShotSnapshot[], images: Stage2ImageOutput[], found: 
 }
 
 async function requestOnce<T>(
-  { floor, signal, callLlm }: V3FloorPipelineParams,
-  messages: ChatMsg[],
-  stage: string,
-  parse: ((raw: string) => T) & { consumeFallback?: () => T | null },
+  { floor, signal, callLlm }: V3FloorPipelineParams, messages: ChatMsg[], stage: string, parse: (raw: string) => T,
 ): Promise<T> {
   signal?.throwIfAborted();
   let result: T | undefined;
-  try {
-    const raw = await callLlm(messages, `自动 tag · ${stage}(第 ${floor} 楼)`, value => { result = parse(value); });
-    signal?.throwIfAborted();
-    if (result !== undefined) return result;
-    if (typeof raw === 'string') return parse(raw);
-    const fallback = parse.consumeFallback?.();
-    if (fallback !== null && fallback !== undefined) return fallback;
-    throw new Error(stage + '未返回有效内容');
-  } catch (error) {
-    if (!signal?.aborted && !(error instanceof Error && error.name === 'AbortError')) {
-      const fallback = parse.consumeFallback?.();
-      if (fallback !== null && fallback !== undefined) return fallback;
-    }
-    throw error;
-  }
+  const raw = await callLlm(messages, `自动 tag · ${stage}(第 ${floor} 楼)`, value => { result = parse(value); });
+  signal?.throwIfAborted();
+  if (result !== undefined) return result;
+  if (typeof raw === 'string') return parse(raw);
+  throw new Error(stage + '未返回有效内容');
 }
 
 function prepareFloor(params: V3FloorPipelineParams) {
@@ -441,89 +427,33 @@ function applyPlan(
 
 function validatedPlan<T extends Stage1Output>(
   parse: (raw: string) => T,
-  storyText: string,
+  storyLength: number,
   params: V3FloorPipelineParams,
   segmented: V3SegmentedStory,
 ) {
   let rejectedOnce = false;
-  let sparseFallback: ({ output: T } & ReturnType<typeof applyPlan>) | null = null;
-  const hasZhNarrative = (parsed: Stage1Output) =>
-    /[\u4e00-\u9fff]/.test(
-      [
-        parsed.sceneEnd?.summary ?? '',
-        ...(parsed.events ?? []).map(e => e.summary ?? ''),
-        ...(parsed.shots ?? []).map(s => s.action ?? ''),
-      ].join(' '),
-    );
-  const paragraphCount = Math.max(
-    params.segments.length,
-    new Set(segmented.anchors.map(a => a.paragraphId)).size,
-  );
-  const parsePlan = Object.assign(
-    (raw: string) => {
-      const parsed = parse(raw);
-      // 每次校验从原存档克隆，补投不会提交前一次的事件。用同一次 ID 归并结果确认性别。
-      const applied = applyPlan(params, parsed, segmented);
-      const present = (parsed.events ?? []).filter(e => (e.timeline ?? 'present') === 'present');
-      const allMale = !parsed.shots?.length && !allowMaleOnly(params) && present.every(event => {
-        const refs = [...(event.actors ?? []), ...Object.keys(event.bodyPatch ?? {}), ...Object.keys(event.wardrobePatch ?? {})];
-        return refs.length > 0 && refs.every(ref =>
-          applied.result.nextStore.identities.get(applied.resolveRef(ref))?.gender === 'boy');
-      });
-      const current = { output: parsed, ...applied };
-      if (!rejectedOnce && isSuspectedSilentZeroRefusal({
-        storyLength: storyText.length,
-        maxShots: params.maxShots,
-        eventsCount: present.length,
-        shotsCount: (parsed.shots ?? []).length,
-        hasFemaleCandidate: !allMale,
-      })) {
-        rejectedOnce = true;
-        throw createContentFilterError('模型静默跳过分镜（疑似软拒答）', raw, 'SILENT_ZERO');
-      }
-      if (!rejectedOnce && isSuspectedSparseSoftRefusal({
-        storyText,
-        paragraphCount,
-        maxShots: params.maxShots,
-        shotsCount: applied.shots.length,
-        taskMode: params.taskMode,
-        hasFemaleCandidate: !allMale,
-        allEnglishFallback: !hasZhNarrative(parsed),
-      })) {
-        rejectedOnce = true;
-        sparseFallback = current;
-        throw createContentFilterError('长楼高光仅产出 1 镜（疑似软回避/敷衍漏镜）', raw, 'SILENT_SPARSE');
-      }
-      if (sparseFallback) {
-        const prev = sparseFallback;
-        sparseFallback = null;
-        const betterCount = current.shots.length > prev.shots.length;
-        const repairedZh = current.shots.length === prev.shots.length && !hasZhNarrative(prev.output) && hasZhNarrative(current.output);
-        return betterCount || repairedZh ? current : prev;
-      }
-      return current;
-    },
-    {
-      consumeFallback: () => {
-        const prev = sparseFallback;
-        sparseFallback = null;
-        return prev;
-      },
-    },
-  );
-  return parsePlan;
-}
-
-export function resolveProtagonistId(identities: V3StoryStore['identities'], name = '') {
-  const normalize = (value: string) => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
-  const requested = normalize(name);
-  const kinship = /^(?:我|他|她)?(?:父亲|父親|爸爸?|老爸|爹爹?|母亲|母親|妈妈?|老妈|兄长|兄弟|哥哥?|弟弟?|姐姐?|妹妹?|叔叔?|伯伯?|爷爷|奶奶|丈夫|老公|儿子|女儿|舅舅?|姑姑?|阿姨|公公|婆婆|外公|外婆|大哥|大伯|堂兄|表哥|姐夫|岳父|继父|养父|父母)$/;
-  const englishKinship = /^(?:(?:my|his|her|older|younger|big|little|step|grand) ?)*(?:father|dad|daddy|mother|mom|brother|sister|uncle|aunt|son|daughter|husband|wife|grandpa|grandma|cousin|nephew|niece)$/;
-  const named = requested && !isSharedTitleAlias(requested) && !kinship.test(requested) && !englishKinship.test(requested);
-  const matches = [...identities.values()].filter(person =>
-    [person.canonical, ...person.aliases].map(normalize).some(alias =>
-      /^(?:我|主角|主人公|男主|user)$/.test(alias) || (named && alias === requested)));
-  return matches.length === 1 ? matches[0].id : undefined;
+  return (raw: string) => {
+    const parsed = parse(raw);
+    // 每次校验从原存档克隆，补投不会提交前一次的事件。用同一次 ID 归并结果确认性别。
+    const applied = applyPlan(params, parsed, segmented);
+    const present = (parsed.events ?? []).filter(e => (e.timeline ?? 'present') === 'present');
+    const allMale = !parsed.shots?.length && !allowMaleOnly(params) && present.every(event => {
+      const refs = [...(event.actors ?? []), ...Object.keys(event.bodyPatch ?? {}), ...Object.keys(event.wardrobePatch ?? {})];
+      return refs.length > 0 && refs.every(ref =>
+        applied.result.nextStore.identities.get(applied.resolveRef(ref))?.gender === 'boy');
+    });
+    if (!rejectedOnce && isSuspectedSilentZeroRefusal({
+      storyLength,
+      maxShots: params.maxShots,
+      eventsCount: present.length,
+      shotsCount: (parsed.shots ?? []).length,
+      hasFemaleCandidate: !allMale,
+    })) {
+      rejectedOnce = true;
+      throw createContentFilterError('模型静默跳过分镜（疑似软拒答）', raw, 'SILENT_ZERO');
+    }
+    return { output: parsed, ...applied };
+  };
 }
 
 export async function runV3SingleCallPipeline(params: V3FloorPipelineParams) {
@@ -544,10 +474,9 @@ export async function runV3SingleCallPipeline(params: V3FloorPipelineParams) {
     nlOn,
     lockedSize,
   });
-  const parse = validatedPlan(parseSingleCallOutput, targetStoryText, params, segmented);
+  const parse = validatedPlan(parseSingleCallOutput, targetStoryText.length, params, segmented);
   const { output, result, shots, resolveRef } = await requestOnce(params, messages, 'V3单次分工', parse);
   result.stats.exemplarIds = exemplars.matchedIds;
-  const protagonistId = resolveProtagonistId(result.nextStore.identities, params.protagonistName);
   const visualByShotId = new Map<string, SingleVisualShot>();
   for (const visual of output.visual ?? []) {
     if (!visualByShotId.has(visual.shotId)) visualByShotId.set(visual.shotId, visual);
@@ -558,7 +487,7 @@ export async function runV3SingleCallPipeline(params: V3FloorPipelineParams) {
     else {
       const frame = composeFrameFromSnapshot(shot, visual, {
         nlOn, lockedSize, resolveRef, segmented,
-        protagonistId, renderHairAnchors: true, identityFor: id => result.nextStore.identities.get(id),
+        renderHairAnchors: true, identityFor: id => result.nextStore.identities.get(id),
         onDiagnostic: diag => result.wardrobeDiagnostics.push(diag),
       });
       if (isRenderedMaleOnlyFrame(frame, params)) (result.stats.skippedMaleOnly ??= []).push(shot.shotId);
@@ -574,10 +503,9 @@ export async function runV3FloorPipeline(params: V3FloorPipelineParams) {
     nlOn, lockedSize, signal, allowMissingRetry = false,
   } = params;
   const { segmented, prompt } = prepareFloor(params);
-  const floorStoryText = segments.map(s => s.text).join('\n');
-  const parseStage1 = validatedPlan(parseStage1Output, floorStoryText, params, segmented);
+  const floorStoryLength = segments.map(s => s.text).join('\n').length;
+  const parseStage1 = validatedPlan(parseStage1Output, floorStoryLength, params, segmented);
   const { result, shots, resolveRef } = await requestOnce(params, buildStage1Messages(prompt), '场记分镜', parseStage1);
-  const protagonistId = resolveProtagonistId(result.nextStore.identities, params.protagonistName);
   const { stats, plan } = result;
   if (!shots.length) return result;
 
@@ -638,7 +566,7 @@ export async function runV3FloorPipeline(params: V3FloorPipelineParams) {
     const nl = (value = '') => nlOn ? cleanVisualNl(scrubVisualNl(value, removedEffects)) : '';
     const chars = (image.characters ?? []).map(c => ({ ...c, tag: positive(c.tag), nl: nl(c.nl) }));
     const baseNl = nl(image.nl);
-    const projected = projectTranslatedCast(shot, positive(image.tag, true), chars, resolveRef, segmented, baseNl, protagonistId);
+    const projected = projectTranslatedCast(shot, positive(image.tag, true), chars, resolveRef, segmented, baseNl);
     removedInvalidInteractions.push(...projected.removedInvalidInteractions.filter(tag => !removedInvalidInteractions.includes(tag)));
     const size = lockedSize ?? image.size ?? shot.size;
     const fixed = lintAndFixFrame(projected.base, baseNl, projected.characters, size, {

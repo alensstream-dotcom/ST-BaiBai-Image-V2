@@ -85,12 +85,3 @@ describe('角色标签软预算', () => {
     expect(crowded.budgetTrimmed).not.toContain('white blouse');
   });
 });
-
-it.each([2, 3])('protects the weighted faceless cue with %i subjects', castCount => {
-  const cue = '1.3::faceless_male::';
-  const result = budgetCharacterCaption({ ...simple, castCount, supportingMale: true, lead: 'boy',
-    motion: [cue, 'running', phrase(40)], outfit: [phrase(23)] });
-  expect(result.tags).toContain(cue);
-  expect(result.tags).toContain('running');
-  expect(result.budgetTrimmed.length).toBeGreaterThan(0);
-});

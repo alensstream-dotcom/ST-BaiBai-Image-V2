@@ -297,13 +297,6 @@ const LENGTH_PARTS: ReadonlyArray<[HairLength, RegExp]> = [
 ];
 const MIXED_HAIR = /\b(?:jellyfish[- ](?:cut|haircut)|two[- ]tiered hair)\b|水母头/;
 
-export function isMixedHairLength(pieces: readonly string[]): boolean {
-  const parts = pieces.flatMap(piece => tokenKey(piece).split(','));
-  const layers = parts.filter(piece => /\b(?:inner|outer) hair$/.test(piece));
-  return parts.some(part => MIXED_HAIR.test(part))
-    || LENGTH_PARTS.filter(([, re]) => layers.some(piece => re.test(piece))).length > 1;
-}
-
 export function explicitHairLength(raw: string): HairLength | undefined {
   const chunks = tokenKey(raw).split(',').map(part => tokenKey(part)
     .replace(/\bhair (?:tied|gathered|pulled|styled|bound|pinned|worn|in)\b.*$/, 'hair'));
@@ -325,8 +318,10 @@ const TIED_LENGTHS = ([
 }))).sort((a, b) => b.phrase.length - a.phrase.length);
 
 export function inferTiedHairAnchor(pieces: readonly string[]): { length: HairLength; tag: `${HairLength} hair`; inferred: boolean } | undefined {
-  if (pieces.some(explicitHairLength) || isMixedHairLength(pieces)) return;
+  if (pieces.some(piece => explicitHairLength(piece) || MIXED_HAIR.test(tokenKey(piece)))) return;
   const parts = pieces.flatMap(piece => tokenKey(piece).split(','));
+  const layers = parts.filter(piece => /\b(?:inner|outer) hair$/.test(piece));
+  if (LENGTH_PARTS.filter(([, re]) => layers.some(piece => re.test(piece))).length > 1) return;
   const text = parts
     .filter(piece => !/\b(?:another['’]s|hair pulling)\b/.test(piece)
       && (!/\b(?:hairpins?|ribbons?|scrunchies?)\b/.test(piece)

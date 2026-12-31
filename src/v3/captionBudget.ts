@@ -35,7 +35,7 @@ export function groupWeightedTags(tags: readonly string[]): string[] {
 // 只有明确的表情/视线降到次级。未知动作、道具、方位与所有配对均保底。
 const expression = /^(?:looking (?:at viewer|away|up|down|back)|(?:slight |soft |gentle |faint |wide )?(?:smiling|smile|grin|grinning|blush|blushing|angry|nervous|frowning|teary eyes|closed eyes|open mouth|parted lips|surprised|startled|shocked|serious|embarrassed|happy|sad)|[\w -]+ expression)$/;
 const position = /^(?:(?:on|at|in) (?:the )?)?(?:left|right|center|foreground|background)(?: (?:left|right|foreground|background|center))?$/;
-const staticDetail = /^(?:no .+|(?:one )?barefoot|backless|(?:wet|messy|windblown|flowing) hair|old man|mature male|faceless male)$/;
+const staticDetail = /^(?:no .+|(?:one )?barefoot|backless|(?:wet|messy|windblown|flowing) hair|old man|mature male)$/;
 const actionCue = /^(?:source|target|mutual)#|\b(?:[a-z]+ing|seated|kneel|hug|kiss|pressed|wrapped|hand on|arms? (?:around|raised|crossed)|hands? clasped)\b/;
 const filler = /\b(?:balanced proportions|elegant proportions|sculpted facial features|delicate features|natural complexion|beautiful face|graceful posture)\b/;
 const importantBody = /\b(?:skin|tanned|freckles|scar|build|figure|stature|tall|petite|slim|muscular|breasts?|woman|man)\b/;
@@ -125,7 +125,7 @@ export function budgetCharacterCaption(input: CharacterCaptionInput) {
   let total = words(tags.map(compact));
   for (const tag of optional) {
     if (total <= target) break;
-    if (removed.has(tag) || required.has(tokenKey(tag)) || /(?:source|target|mutual)#|\b(?:old man|mature male|faceless[ _]male)\b/i.test(tag)) continue;
+    if (removed.has(tag) || required.has(tokenKey(tag)) || /(?:source|target|mutual)#|\b(?:old man|mature male)\b/i.test(tag)) continue;
     removed.add(tag);
     budgetTrimmed.push(tag);
     total -= wordCount(compact(tag));

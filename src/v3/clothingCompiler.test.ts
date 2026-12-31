@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  isOffFrameLowerGarmentState,
   compilePartialTopCollar,
   compileWardrobeForFrame,
   isBackViewFrame,
@@ -454,15 +453,4 @@ describe('Wardrobe crop and coverage', () => {
     expect(compileWardrobeForFrame({ ...withTowel, motionCues: ['wearing a towel wrapped around waist over a blue skirt'] }).tags)
       .toContain('blue skirt');
   });
-});
-
-it('recognizes lower garment states independently of word order', () => {
-  for (const tag of ['skirt unbuttoned', 'unbuttoned skirt', 'unzipped trousers', 'unzipped pants',
-    'unzipped shorts', 'unzipped skirt', 'wet panties', 'panties wet', 'damp panties', 'soaked panties',
-    'panties stained', 'panties aside', 'skirt lifted', 'lifted skirt', 'pants down', 'shorts down']) {
-    expect(isOffFrameLowerGarmentState(tag), tag).toBe(true);
-  }
-  for (const tag of ['holding skirt', 'carrying wet trousers', "helping remove another's coat", 'unzipped jacket', 'unzipped bag']) {
-    expect(isOffFrameLowerGarmentState(tag), tag).toBe(false);
-  }
 });

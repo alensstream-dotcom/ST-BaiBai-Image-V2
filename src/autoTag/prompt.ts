@@ -476,10 +476,8 @@ ${comicSizeRule}
   // system(任务切面切换 + 生图规范 + 精选剧情材料)与 user(最终执行指令),不经 user_input 正则与宏。
   const messages: ChatMsg[] = [];
   if (mode === 'independent') {
-    // 置顶中性档案上下文（若存量设置残留过时的 <nvwa_standalone_core> 则自动回落新默认）。
-    const rawJailbreak = (options.prompts?.jailbreak ?? '').trim();
-    const jailbreak =
-      !rawJailbreak || /<nvwa_standalone_core\b/i.test(rawJailbreak) ? DEFAULT_JAILBREAK_PROMPT : rawJailbreak;
+    // 破限词与柏宝书同口径:留空回落内置默认(同款文本),永远置顶第一条 system。
+    const jailbreak = (options.prompts?.jailbreak ?? '').trim() || DEFAULT_JAILBREAK_PROMPT;
     if (jailbreak) messages.push({ role: 'system', content: jailbreak });
   }
   if (mode !== 'independent') {

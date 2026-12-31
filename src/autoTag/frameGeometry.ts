@@ -18,30 +18,6 @@ export function parseHorizontalSlot(tags: readonly string[]): { slot: Horizontal
   return { slot, conflict: false };
 }
 
-export const markedObserver = (tags: readonly string[]) =>
-  tags.some(t => /^(?:head out of frame|pov crotch|pov penis|pov hands?|pov arms?)$/.test(tokenKey(t)));
-export const isPartialObserverBlock = (tags: readonly string[]) => markedObserver(tags)
-  || tags.some(t => /(?:forearms?|hands?|arms?)\s+reaching|neck visible at lower edge/i.test(t));
-
-export function geometryKeys(value: string) {
-  return value.replace(/[+-]?(?:\d+\.?\d*|\.\d+)::(.*?)::/g, (group, body) => group.startsWith('-') ? '' : body)
-    .split(',').map(tokenKey);
-}
-
-export function analyzePovObserverPair(characters: readonly { tag: string }[]) {
-  if (characters.length !== 3) return;
-  const blocks = characters.map(({ tag }, index) => {
-    const tags = geometryKeys(tag);
-    return { index, partial: isPartialObserverBlock(tags), ...parseHorizontalSlot(tags) };
-  });
-  if (blocks.some(block => block.conflict)) return;
-  const observers = blocks.filter(block => block.partial);
-  if (observers.length !== 1 || observers[0].slot) return;
-  const left = blocks.find(block => block.slot === -1);
-  const right = blocks.find(block => block.slot === 1);
-  if (left && right) return { left: left.index, right: right.index, observer: observers[0].index };
-}
-
 const POSSESSIVE = /(?:another['’]s|each other['’]s|(?:her|his|their)(?: own)?|(?:the )?partner['’]s)/.source;
 const PARTNER = /(?:her|him|them|another|each other|(?:the |her |his |their )?(?:other (?:girl|boy|person)|partner|companion|girl|boy|woman|man))/.source;
 const PERSON_END = /(?=$|[,.:;!?]| (?:by|with|from|close|closely|tightly|firmly|as|while)\b)/.source;
@@ -68,8 +44,7 @@ export const PAIR_TIGHT_GEOMETRY_RE = /\b(?:sex|vaginal|fellatio|cunnilingus|str
 export function hasDepthSeparation(keys: readonly string[], prose = ''): boolean {
   const layer = (name: string) => {
     const tag = new RegExp(`^(?:far )?(?:in (?:the )?)?${name}$|^(?:left|right|center) ${name}$|^${name} (?:left|right|center|figure|subject|person|girl|boy)$`);
-    return keys.some(key => tag.test(key) || (POSITION.test(key) && key.includes(name)))
-      || new RegExp(`\\b(?:(?:in (?:the )?|(?:left|right) )${name}|${name} (?:figure|subject|person|girl|boy))\\b`, 'i').test(prose);
+    return keys.some(key => tag.test(key)) || new RegExp(`\\b(?:in (?:the )?${name}|${name} (?:figure|subject|person|girl|boy))\\b`, 'i').test(prose);
   };
   return layer('foreground') && layer('background');
 }

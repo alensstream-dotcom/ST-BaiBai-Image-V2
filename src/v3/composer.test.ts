@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { composeFrameFromSnapshot, projectTranslatedCast, finalizeTranslatedCast, deriveRenderHair, isSelfHairChange, promoteActionAnchors } from './composer';
+import { composeFrameFromSnapshot, deriveRenderHair, isSelfHairChange, promoteActionAnchors } from './composer';
 import { buildV3SegmentedStory } from './segmenter';
 import { mergeWardrobe } from './storyStore';
 import type { ShotCharacterSnapshot, ShotSnapshot, SingleVisualShot } from './types';
@@ -787,7 +787,7 @@ describe('W2 单帧清洗', () => {
   });
 
   it.each([
-    ['long wavy dark brown hair tied in high ponytail', 'hair down', 'long wavy dark brown hair, long hair'],
+    ['long wavy dark brown hair tied in high ponytail', 'hair down', 'long wavy dark brown hair'],
     ['shoulder-length dark brown hair pinned up with a simple wooden hairpin', 'loose hair', 'shoulder-length dark brown hair, medium hair'],
     ['black hair gathered into a bun', 'untied_hair', 'black hair'],
     ['black hair, high ponytail, wooden hairpin', 'flowing hair', 'black hair, high ponytail, wooden hairpin'],
@@ -796,16 +796,16 @@ describe('W2 单帧清洗', () => {
     ['black hair, hair bun', 'wooden hairpin', 'black hair, hair bun'],
     ['black hair, twintails, braid, hair bun', 'hair spread out', 'black hair'],
     ['black hair, low ponytail', 'high ponytail', 'black hair, high ponytail'],
-    ['long black hair in a low ponytail', 'hair down', 'long black hair, long hair'],
+    ['long black hair in a low ponytail', 'hair down', 'long black hair'],
     ['black hair styled in twintails', 'braided hair', 'black hair, braided hair'],
     ['black hair bound in a braid', 'double bun', 'black hair, double bun'],
     ['black hair worn in a side ponytail', 'half updo', 'black hair, half updo'],
-    ['long black hair tied in a high ponytail', 'hair untied', 'long black hair, long hair'],
-    ['long black hair tied in a high ponytail', 'untied hair', 'long black hair, long hair'],
-    ['long black hair tied in a high ponytail', 'hair spread', 'long black hair, long hair'],
-    ['long black hair tied in a high ponytail', 'hair spread on pillow', 'long black hair, long hair'],
-    ['long black hair tied in a high ponytail', 'messy hair spread', 'long black hair, long hair'],
-    ['long black hair tied in a high ponytail', 'loose messy hair', 'long black hair, long hair'],
+    ['long black hair tied in a high ponytail', 'hair untied', 'long black hair'],
+    ['long black hair tied in a high ponytail', 'untied hair', 'long black hair'],
+    ['long black hair tied in a high ponytail', 'hair spread', 'long black hair'],
+    ['long black hair tied in a high ponytail', 'hair spread on pillow', 'long black hair'],
+    ['long black hair tied in a high ponytail', 'messy hair spread', 'long black hair'],
+    ['long black hair tied in a high ponytail', 'loose messy hair', 'long black hair'],
   ])('W2-6/W3-5 %s 临时改为 %s，保留颜色和长度，不改写下一帧', (hair, change, expected) => {
     const person = { ...girl, body: { ...girl.body!, hair } };
     for (const state of [false, true]) {
@@ -816,7 +816,7 @@ describe('W2 单帧清洗', () => {
       expect(tag).toContain(change);
       expect(person.body.hair).toBe(hair);
     }
-    const lockedHair = hair.startsWith('shoulder-length') ? hair + ', medium hair' : hair.startsWith('long ') ? hair + ', long hair' : hair;
+    const lockedHair = hair.startsWith('shoulder-length') ? hair + ', medium hair' : hair;
     expect(compose({ characters: [person] }).characters[0].tag).toContain('girl, ' + lockedHair + ', gold eyes');
   });
 
@@ -1860,264 +1860,5 @@ describe('Hair length and wardrobe visibility', () => {
     });
     expect(bulgeFrame.tag).toContain('solo');
     expect(bulgeFrame.tag).not.toContain('penis');
-  });
-});
-
-describe('render-only projection safeguards', () => {
-  const states = ['panties wet', 'unbuttoned skirt', 'unzipped trousers', 'skirt lifted'];
-  it.each(['portrait', 'upper body', 'close-up'])('filters cropped states before visibility in %s', shotSize => {
-    for (const core of [{ top: 'white shirt', bottom: 'blue skirt' }, { bottom: 'blue skirt' }, {}]) {
-      const wardrobe = mergeWardrobe(undefined, { ...core, innerwear: 'red bra, white panties', state: states }, 1);
-      const characters = [{ ...girl, wardrobe }];
-      const motion = core.top ? [] : ['topless'];
-      const frame = compose({ shotSize, characters }, { actors: [actor(girl.id, ...motion, ...states)] });
-      const tag = frame.characters[0].tag;
-      expect(tag).not.toMatch(/panties wet|unbuttoned skirt|unzipped trousers|skirt lifted/);
-      if (core.top) expect(tag).not.toContain('bra');
-      const translated = projectTranslatedCast({ ...snapshot, shotSize, characters }, shotSize,
-        [{ name: girl.canonical, tag: ['girl', ...motion, ...states, 'holding skirt', 'unzipped jacket'].join(', '), nl: '' }],
-        options.resolveRef);
-      expect(translated.characters[0].tag).not.toMatch(/panties wet|unbuttoned skirt|unzipped trousers|skirt lifted/);
-      expect(translated.characters[0].tag).toContain('holding skirt, unzipped jacket');
-    }
-  });
-
-  it.each(['medium shot', 'full body', 'upper body, crotch focus'])('retains relevant states for %s', base => {
-    const result = projectTranslatedCast(snapshot, base,
-      [{ name: girl.canonical, tag: 'girl, panties wet, unbuttoned skirt', nl: '' }], options.resolveRef);
-    expect(result.characters[0].tag).toContain('panties wet, unbuttoned skirt');
-  });
-
-  const father = { ...boy, id: 'C03', canonical: 'Ben' };
-  const subjects = [boy, father, girl];
-  const actors = subjects.map(({ id }) => ({ ...actor(id, '1.2::looking_at_viewer::'), nl: 'He looks at the viewer. He waves.' }));
-  it('changes only the identified male in both rendering paths', () => {
-    const shot = { ...snapshot, characters: subjects };
-    const direct = compose(shot, { actors }, { protagonistId: boy.id });
-    const translated = projectTranslatedCast(shot, 'upper body', subjects.map((person, i) => ({
-      name: person.canonical, tag: person.gender + ', 1.2::looking_at_viewer::', nl: actors[i].nl,
-    })), options.resolveRef, undefined, '', boy.id);
-    for (const frame of [direct, translated]) {
-      const lead = frame.characters.find(ch => ch.name === boy.canonical)!;
-      expect(lead.tag).toContain('faceless male');
-      expect(lead.tag).not.toContain('viewer');
-      expect(lead.nl).toBe('He waves.');
-      const other = frame.characters.find(ch => ch.name === father.canonical)!;
-      expect(other.tag).not.toContain('faceless');
-      expect(other.tag).toContain('viewer');
-      expect(other.nl).toContain('viewer');
-    }
-  });
-
-  it('respects focus, POV, missing protagonist and existing weights', () => {
-    for (const scene of [['male focus'], ['boy focus']]) {
-      expect(compose({ characters: subjects }, { actors, scene }, { protagonistId: boy.id }).characters[0].tag).not.toContain('faceless');
-    }
-    expect(compose({ characters: [father, girl] }, { actors }, { protagonistId: boy.id }).characters[0].tag).not.toContain('faceless');
-    const pov = compose({ camera: 'pov', viewerId: boy.id, characters: subjects },
-      { actors: [actor(boy.id, 'pov hands'), ...actors.slice(1)] }, { protagonistId: boy.id });
-    expect(pov.characters.every(ch => !ch.tag.includes('faceless'))).toBe(true);
-    const frame = compose({ characters: subjects }, { actors: [actor(boy.id, '1.3::faceless_male::')] }, { protagonistId: boy.id });
-    expect(frame.characters[0].tag.match(/faceless/g)).toHaveLength(1);
-    expect(frame.characters[0].tag).toContain('1.3::faceless_male::');
-  });
-
-  it('orders only the two visible blocks in every POV permutation', () => {
-    const blocks = ['head out of frame', '1.2::on_left::', 'sitting on right'].map((tag, i) => ({ name: String(i), tag, nl: '' }));
-    for (const order of ['012', '021', '102', '120', '201', '210']) {
-      const characters = [...order].map(i => blocks[Number(i)]);
-      const frame = finalizeTranslatedCast({ tag: 'pov', nl: '', characters }, snapshot, options.resolveRef, undefined, '');
-      const names = frame.characters.map(ch => ch.name);
-      expect(names.indexOf('0')).toBe(order.indexOf('0'));
-      expect(names.filter(n => n !== '0')).toEqual(['1', '2']);
-    }
-  });
-});
-it('keeps translated positive hair weights when a native length is already present', () => {
-  const characters = [{ ...girl, body: { ...girl.body!, hair: 'long straight hair' } }];
-  const tag = 'girl, 1.3::long hair, straight hair::, waving';
-  const projected = projectTranslatedCast({ ...snapshot, characters }, 'upper body',
-    [{ name: girl.canonical, tag, nl: '' }], options.resolveRef);
-  expect(projected.characters[0].tag).toBe(tag);
-});
-
-describe('v3.6.0 Part B intimate physical and underwater framing guards', () => {
-  it('does not inject lying on back when the male actor is already seated (F38_5)', () => {
-    const shot: ShotSnapshot = {
-      ...snapshot,
-      camera: 'third_person',
-      shotSize: 'medium shot',
-      characters: [boy, girl],
-    };
-    const frame = composeFrameFromSnapshot(shot, {
-      shotId: 'S1',
-      scene: ['three-quarter view', 'medium shot', 'park bench', 'reverse cowgirl position', 'vaginal', 'sex'],
-      actors: [
-        { ref: boy.id, motion: ['sitting on bench', 'head out of frame', 'penis', 'source#sex'] },
-        { ref: girl.id, motion: ['sitting on lap', 'facing away', 'reverse cowgirl position', 'nude', 'target#sex'] },
-      ],
-    }, options);
-    const male = frame.characters.find(c => c.name === boy.canonical)!;
-    expect(male.tag).toContain('sitting on bench');
-    expect(male.tag).not.toContain('lying on back');
-    expect(male.tag).toContain('penis');
-  });
-
-  it('strips female holding penis during active cowgirl penetration to avoid double organs (F39_5) while keeping manual/imminent scenes', () => {
-    const shot: ShotSnapshot = {
-      ...snapshot,
-      camera: 'third_person',
-      shotSize: 'cowboy shot',
-      characters: [girl, boy],
-    };
-    const active = composeFrameFromSnapshot(shot, {
-      shotId: 'S1',
-      scene: ['cowboy shot', 'cowgirl position', 'straddling', 'bedroom'],
-      actors: [
-        { ref: girl.id, motion: ['straddling', 'cowgirl position', 'holding penis', 'arched back', 'nude', 'source#sex'] },
-        { ref: boy.id, motion: ['nude', 'faceless male', 'head out of frame', 'lying on back', 'penis', 'target#sex'] },
-      ],
-    }, options);
-    const female = active.characters.find(c => c.name === girl.canonical)!;
-    expect(female.tag).not.toContain('holding penis');
-    expect(female.tag).toContain('arched back');
-
-    const imminent = composeFrameFromSnapshot(shot, {
-      shotId: 'S2',
-      scene: ['cowboy shot', 'cowgirl position', 'imminent penetration', 'bedroom'],
-      actors: [
-        { ref: girl.id, motion: ['straddling', 'cowgirl position', 'holding penis', 'nude'] },
-        { ref: boy.id, motion: ['nude', 'faceless male', 'head out of frame', 'lying on back', 'penis'] },
-      ],
-    }, options);
-    expect(imminent.characters.find(c => c.name === girl.canonical)!.tag).toContain('holding penis');
-  });
-
-  it('synthesizes a lightweight male anchor for non-POV solo hetero handjob/straddling (F32_5) without touching solo masturbation', () => {
-    const soloGirlShot: ShotSnapshot = {
-      ...snapshot,
-      camera: 'third_person',
-      shotSize: 'medium shot',
-      characters: [girl],
-    };
-    const handjob = composeFrameFromSnapshot(soloGirlShot, {
-      shotId: 'S1',
-      scene: ['medium shot', 'bedroom', 'bed'],
-      actors: [
-        { ref: girl.id, motion: ['straddling', 'leaning down', 'hand on crotch', 'handjob'] },
-      ],
-    }, options);
-    expect(handjob.tag).toContain('1boy');
-    expect(handjob.tag).toContain('hetero');
-    expect(handjob.tag).not.toContain('solo');
-    expect(handjob.characters).toHaveLength(2);
-    expect(handjob.characters[1].tag).toContain('faceless male');
-    expect(handjob.characters[1].tag).toContain('penis');
-
-    const selfOnly = composeFrameFromSnapshot(soloGirlShot, {
-      shotId: 'S2',
-      scene: ['medium shot', 'bedroom', 'bed'],
-      actors: [
-        { ref: girl.id, motion: ['lying on back', 'masturbation', 'blush'] },
-      ],
-    }, options);
-    expect(selfOnly.tag).toContain('solo');
-    expect(selfOnly.characters).toHaveLength(1);
-  });
-
-  it('normalizes panties_off and pulls down closed athletic shorts during penetration and cumdrip (F56_1, F56_2) without altering skirts or clothed frottage', () => {
-    const shortsGirl: ShotCharacterSnapshot = {
-      ...girl,
-      wardrobe: {
-        ...girl.wardrobe!,
-        top: 'white sportswear top',
-        bottom: 'dark navy athletic shorts',
-        legwear: 'white ankle socks',
-      },
-    };
-    const carryShot: ShotSnapshot = {
-      ...snapshot,
-      camera: 'third_person',
-      shotSize: 'cowboy shot',
-      characters: [boy, shortsGirl],
-    };
-    const carry = composeFrameFromSnapshot(carryShot, {
-      shotId: 'S1',
-      scene: ['cowboy shot', 'from side', 'standing sex', 'suspended congress', 'outdoor tennis court'],
-      actors: [
-        { ref: boy.id, motion: ['nude', 'faceless male', 'standing', 'hands on ass', 'penis', 'target#sex'] },
-        { ref: shortsGirl.id, motion: ['legs wrapped around waist', 'lifted up', 'panties_off', 'source#sex'] },
-      ],
-    }, options);
-    const carryFemale = carry.characters.find(c => c.name === shortsGirl.canonical)!;
-    expect(carryFemale.tag).toContain('dark navy athletic shorts');
-    expect(carryFemale.tag).toContain('shorts pulled down');
-    expect(carryFemale.tag).toContain('no panties');
-    expect(carryFemale.tag).not.toContain('panties_off');
-
-    const afterShot: ShotSnapshot = {
-      ...snapshot,
-      camera: 'pov',
-      shotSize: 'cowboy shot',
-      characters: [shortsGirl],
-    };
-    const after = composeFrameFromSnapshot(afterShot, {
-      shotId: 'S2',
-      scene: ['pov', 'cowboy shot', 'after sex', 'cumdrip', 'outdoor tennis court'],
-      actors: [
-        { ref: shortsGirl.id, motion: ['lying on back', 'spread legs', 'cumdrip', 'panties_off'] },
-      ],
-    }, options);
-    expect(after.characters[0].tag).toContain('shorts pulled down');
-    expect(after.characters[0].tag).toContain('no panties');
-    expect(after.characters[0].tag).not.toContain('panties_off');
-
-    const clothedRub = composeFrameFromSnapshot(carryShot, {
-      shotId: 'S3',
-      scene: ['cowboy shot', 'clothed sex', 'dry humping', 'bulge', 'bedroom'],
-      actors: [
-        { ref: boy.id, motion: ['standing'] },
-        { ref: shortsGirl.id, motion: ['grinding'] },
-      ],
-    }, options);
-    expect(clothedRub.characters.find(c => c.name === shortsGirl.canonical)!.tag).not.toContain('shorts pulled down');
-
-    const skirtGirl: ShotCharacterSnapshot = {
-      ...girl,
-      wardrobe: { ...girl.wardrobe!, top: 'white blouse', bottom: 'navy pleated skirt' },
-    };
-    const skirtFrame = composeFrameFromSnapshot({ ...carryShot, characters: [boy, skirtGirl] }, {
-      shotId: 'S4',
-      scene: ['cowboy shot', 'standing sex', 'vaginal', 'bedroom'],
-      actors: [
-        { ref: boy.id, motion: ['nude', 'faceless male', 'standing', 'penis', 'source#sex'] },
-        { ref: skirtGirl.id, motion: ['lifted skirt', 'target#sex'] },
-      ],
-    }, options);
-    expect(skirtFrame.characters.find(c => c.name === skirtGirl.canonical)!.tag).not.toContain('pants down');
-    expect(skirtFrame.characters.find(c => c.name === skirtGirl.canonical)!.tag).not.toContain('shorts pulled down');
-  });
-
-  it('normalizes underwater view edge to partially underwater shot + caustics and widens close framing to cowboy shot for underwater handjob (F52_4)', () => {
-    const poolShot: ShotSnapshot = {
-      ...snapshot,
-      camera: 'pov',
-      viewerId: boy.id,
-      shotSize: 'medium close-up',
-      characters: [boy, girl],
-    };
-    const frame = composeFrameFromSnapshot(poolShot, {
-      shotId: 'S1',
-      scene: ['pov', 'medium close-up', 'underwater view edge', 'swimming pool', 'clear turquoise water'],
-      actors: [
-        { ref: boy.id, motion: ['head out of frame', 'pov crotch', 'penis', 'target#handjob'] },
-        { ref: girl.id, motion: ['standing in water', 'reaching underwater', 'source#handjob', 'grin'] },
-      ],
-    }, options);
-    expect(frame.tag).toContain('partially underwater shot');
-    expect(frame.tag).toContain('caustics');
-    expect(frame.tag).toContain('cowboy shot');
-    expect(frame.tag).not.toContain('underwater view edge');
-    expect(frame.tag).not.toContain('medium close-up');
   });
 });
