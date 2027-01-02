@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { projectTranslatedCast, composeFrameFromSnapshot, deriveRenderHair, isSelfHairChange, promoteActionAnchors } from './composer';
+import { finalizeTranslatedCast, projectTranslatedCast, composeFrameFromSnapshot, deriveRenderHair, isSelfHairChange, promoteActionAnchors } from './composer';
 import { buildV3SegmentedStory } from './segmenter';
 import { mergeWardrobe } from './storyStore';
 import type { ShotCharacterSnapshot, ShotSnapshot, SingleVisualShot } from './types';
@@ -1948,4 +1948,96 @@ it('does not force lying on back when cowgirl male actor already has sitting pos
   const male = sittingCowgirl.characters.find(c => c.name === boy.canonical)!;
   expect(male.tag).toContain('sitting');
   expect(male.tag).not.toContain('lying on back');
+});
+
+it('单双棒均规范化完整角色且隐藏遮挡眼部', () => {
+  const one = compose({}, { actors: [actor('C01', 'raising hand', 'covering eyes', 'looking at viewer')] });
+  const two = projectTranslatedCast(snapshot, 'upper body', [
+    { name: girl.canonical, tag: 'girl, raising hand, covering eyes, gold eyes, looking at viewer', nl: '' },
+  ], options.resolveRef);
+  for (const frame of [one, two]) {
+    expect(frame.characters[0].tag).toContain('hand up, arm up');
+    expect(frame.characters[0].tag).toContain('covering eyes');
+    expect(frame.characters[0].tag).not.toMatch(/gold eyes|looking at/);
+  }
+});
+
+it('POV 单主体与前景单手分级提拔', () => {
+  const base = '1girl, pov, upper body, rain';
+  const subject = { tag: 'girl, 1.2::shushing::, finger to mouth' };
+  expect(promoteActionAnchors(base, [subject])).toBe('1girl, pov, upper body, 1.2::shushing::, finger to mouth, rain');
+  expect(promoteActionAnchors(base, [subject, { tag: 'head out of frame, one hand, waving' }]))
+    .toBe('1girl, pov, upper body, 1.2::shushing::, rain');
+  for (const tag of ['head out of frame, both hands', 'head out of frame, lower body only', 'girl, waving']) {
+    expect(promoteActionAnchors(base, [subject, { tag }])).toBe(base);
+  }
+});
+
+it('孤儿显示名只影响渲染副本', () => {
+  const orphan = { id: 'C02', canonical: 'C02', gender: 'boy', body: null, wardrobe: null } as const;
+  const result = compose({ characters: [orphan] }, { actors: [actor('C02', 'reading')] });
+  expect(result.characters[0].name).toBe('未登记人物甲');
+  expect(result.characters[0].tag).toContain('average build');
+  expect(orphan.canonical).toBe('C02');
+  expect(compose({ characters: [orphan] }, { actors: [actor('C02', 'reading')] },
+    { identityFor: () => ({ canonical: '林川', aliases: [] }) }).characters[0].name).toBe('林川');
+});
+
+it('双棒按原始快照顺序分配显示名并避开重名，观察者不补体型', () => {
+  const people = ['C01', 'W2', '未登记人物甲'].map((canonical, i) => ({
+    ...girl, id: 'C0' + (i + 1), canonical, body: null, wardrobe: null,
+  }));
+  const characters = [
+    { name: 'W2', tag: 'girl, head out of frame, one hand', nl: '' },
+    { name: 'C01', tag: 'girl, athletic build', nl: '' },
+    { name: '未登记人物甲', tag: 'girl', nl: '' },
+  ];
+  const result = finalizeTranslatedCast({ tag: 'pov', nl: '', characters }, { ...snapshot, characters: people },
+    options.resolveRef, undefined, 'upper body');
+  expect(result.characters.map(c => c.name)).toEqual(['未登记人物丙', '未登记人物乙', '未登记人物甲']);
+  expect(result.characters.map(c => c.tag)).toEqual(characters.map(c => c.tag));
+});
+
+it('单棒视线反证和自反动作均不丢失', () => {
+  const frame = compose({}, { actors: [actor('C01', 'covering eyes', 'peeking through fingers', 'biting own arm')] });
+  expect(frame.characters[0].tag).toContain('gold eyes');
+  expect(frame.characters[0].tag).toContain('biting own arm');
+  expect(frame.characters[0].tag).not.toMatch(/(?:source|target)#/);
+});
+
+it('v3.6.3: 厕所马桶与沙发坐姿女上位不强塞 lying on back，且支持 covering nose 提拔', () => {
+  const nudeGirl = { ...girl, wardrobe: null };
+  const toiletCowgirl = compose(
+    { camera: 'pov', viewerId: 'C02', characters: [nudeGirl, { ...boy, wardrobe: null }], action: '在马桶上坐姿女上位' },
+    {
+      scene: ['pov', 'cowboy shot', 'public restroom', 'toilet stall', 'toilet', 'cowgirl position', 'sex', 'vaginal'],
+      nl: 'First-person view from the toilet seat as she straddles him.',
+      actors: [
+        actor('C01', 'straddling', 'cowgirl position', 'mutual#sex', 'mutual#vaginal'),
+        actor('C02', 'head out of frame', 'pov crotch', 'pov hands', 'penis', 'mutual#sex', 'mutual#vaginal'),
+      ],
+    },
+  );
+  const male = toiletCowgirl.characters.find(c => c.name === boy.canonical)!;
+  expect(male.tag).toContain('pov crotch');
+  expect(male.tag).toContain('penis');
+  expect(male.tag).not.toContain('lying on back');
+
+  const sofaCowgirl = compose(
+    { camera: 'third_person', characters: [nudeGirl, { ...boy, wardrobe: null }] },
+    {
+      scene: ['cowboy shot', 'living room', 'sofa', 'cowgirl position', 'sex', 'vaginal'],
+      nl: 'Seated on the living room sofa as she rides him.',
+      actors: [
+        actor('C01', 'straddling', 'cowgirl position', 'mutual#sex', 'mutual#vaginal'),
+        actor('C02', 'head out of frame', 'penis', 'mutual#sex', 'mutual#vaginal'),
+      ],
+    },
+  );
+  const sofaMale = sofaCowgirl.characters.find(c => c.name === boy.canonical)!;
+  expect(sofaMale.tag).toContain('sitting');
+  expect(sofaMale.tag).not.toContain('lying on back');
+
+  expect(promoteActionAnchors('1girl, solo, pov, upper body, entryway', [{ tag: 'girl, covering nose, frown' }]))
+    .toBe('1girl, solo, pov, upper body, covering nose, entryway');
 });

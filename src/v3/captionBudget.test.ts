@@ -85,3 +85,20 @@ describe('角色标签软预算', () => {
     expect(crowded.budgetTrimmed).not.toContain('white blouse');
   });
 });
+
+it('超额保护核心身份、制服颈饰与眼部，只裁白名单光泽', () => {
+  const body = ['young woman', 'delicate slender build', 'small breasts', 'olive skin', 'scar on cheek', phrase(60)];
+  const eyes = ['amber eyes', 'large round eyes', 'heterochromia', 'star-shaped pupils', 'heart-shaped pupils'];
+  const result = budgetCharacterCaption({ ...simple, body, eyes: [...eyes, 'glossy pupils'],
+    outfit: ['school necktie'], accessories: ['school necktie'], requiredOutfit: ['school necktie'] });
+  expect(result.tags).toEqual(expect.arrayContaining([...body, ...eyes, 'school necktie']));
+  expect(result.budgetTrimmed).toEqual(['glossy pupils']);
+  expect(result.budgetOverflow).toBe(true);
+});
+
+it('生产保持眼部原子性，手势超过第20词前移', () => {
+  const eyes = ['amber eyes', 'star shaped pupils'];
+  const result = budgetCharacterCaption({ ...simple, keepEyesTogether: true, hair: [phrase(15)], eyes, motion: ['standing', 'hand up', 'arm up'] });
+  expect(result.tags.slice(2, 6)).toEqual(['hand up', 'arm up', ...eyes]);
+  expect(result.motionFirstWord).toBe(17);
+});

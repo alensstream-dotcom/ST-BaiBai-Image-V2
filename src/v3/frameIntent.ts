@@ -2,7 +2,7 @@ import {
   BACK_VIEW_TAG_RE, hasDepthSeparation, INDEPENDENT_PAIR_RE, PAIR_CLOSE_FRAMING_RE, PAIR_CONTACT_RE,
   PAIR_TIGHT_GEOMETRY_RE, parseHorizontalSlot, REMOTE_COMPOSITION_RE,
 } from '@/autoTag/frameGeometry';
-import { isRemoteObserverFraming } from '@/autoTag/protocol';
+import { contactKey, isRemoteObserverFraming } from '@/autoTag/protocol';
 import { lookupSegmentedSentence } from './segmenter';
 import { tokenKey } from '@/autoTag/visibilityMask';
 import type { ConditionSlot, V3SegmentedStory } from './types';
@@ -18,7 +18,7 @@ const MID = /^(?:cowboy shot|(?:wide )?medium shot)$/;
 export const isFramingTag = (key: string) => CLOSE.test(key) || MID.test(key) || /^(?:upper body|lower body|full body|wide shot|long shot)$/.test(key);
 const WALK = /\bwalk(?:ing|s|ed)?\b/;
 const WALK_RELATION = /\b(?:hold(?:ing)? hands|hands held|side[- ]by[- ]side|walking together|(?:walking )?beside (?:her|him|boy|girl|another|each other|(?:the )?(?:other )?(?:girl|boy|woman|man|companion|partner)))\b/;
-const EXCLUDE_TRAVEL = /\b(?:facing each other|face[- ]to[- ]face|saying goodbye|waving goodbye|farewell|chasing|running after|following|tailing|trailing behind|sneaking behind)\b|面对面|道别|告别|追赶|追逐|尾随|跟踪|隔窗|门缝|监控/;
+const EXCLUDE_TRAVEL = /\b(?:opposite directions?|different directions?|walking apart|walking in reverse|going separate ways|背道而驰|反向走|parting ways|facing each other|face[- ]to[- ]face|saying goodbye|waving goodbye|farewell|chasing|running after|following|tailing|trailing behind|sneaking behind)\b|面对面|道别|告别|追赶|追逐|尾随|跟踪|隔窗|门缝|监控/;
 const OBSTRUCTED_REMOTE_TRAVEL = /\b(?:(?:through|behind|across) (?:(?:a|an|the) )?(?:closed |open |cracked )?(?:glass|pane of glass|window|door gap|door crack|crack in (?:a|the) door)|door (?:crack|gap)|cracked door|window between|security camera|surveillance|cctv|hidden camera|spy cam|binoculars|telescope)\b/i;
 const ISOLATED_BACKGROUND = /^(?:background|in (?:the )?background|background figure)$/;
 const VIEW = /^(?:from behind|from side|front view|three-quarter view)$/;
@@ -114,6 +114,9 @@ export function collectVisualRequirements(
     ...sceneReqs, ...underwaterWaistReq,
     ...actors.flatMap(actor => actor.tags.flatMap<VisualRequirement>(tag => {
       const key = tokenKey(tag);
+      if (!actor.partial && /^(?:skirt held down|pressing skirt down|pressing down own skirt)$/.test(key)) {
+        return [{ region: 'waist', slots: ['bottom', 'dress'], evidence: 'contact', explicitWaist: true, actorId: actor.id }];
+      }
       if (/^target#/.test(key)) return [];
       if (/^(?:unbuttoned collar|open collar|lifted skirt|skirt lifted|barefoot)$/.test(key) || STATIC_LOWER_STATE.test(key)) {
         if (actor.partial) return [];
@@ -204,8 +207,9 @@ export function analyzeSharedTravel(
   const clean = observableText(sentence ?? '');
   const combined = [...keys, tokenKey(clean), tokenKey(observableText(action)), ...actors.map(actor => tokenKey(actor.nl ?? ''))].join(', ');
   const proseWalk = /\b(?:walk(?:s|ed|ing)? (?:together|side[- ]by[- ]side|beside (?:each other|her|him))|side[- ]by[- ]side (?:as they )?walk\w*)\b|并肩(?:走|步行|前行|同行|而行|散步)|并排(?:走|步行|前行|散步)/i.test(clean);
-  const relation = proseWalk || WALK_RELATION.test(combined);
-  const shared = proseWalk || /\bwalking together\b/.test(combined)
+  const relation = /牵手|手牵手/.test(combined) || proseWalk || WALK_RELATION.test(combined);
+  const linked = /\b(?:holding hands|hands held|side[- ]by[- ]side)\b|牵手|手牵手|并肩/.test(combined);
+  const shared = (linked && base.some(key => WALK.test(key))) || proseWalk || /\bwalking together\b/.test(combined)
     || (base.some(key => WALK.test(key)) && own.some(tags => tags.some(key => WALK.test(key))))
     || own.every(tags => tags.some(key => WALK.test(key)));
   if (pov || actors.length < 2 || actors.some(actor => actor.partial) || !relation || !shared || EXCLUDE_TRAVEL.test(combined)
@@ -217,17 +221,26 @@ export function analyzeSharedTravel(
   const baseDirections = new Set(base.map(orientationTag).filter(Boolean));
   const actorDirections = new Set(own.flatMap(tags => tags.map(orientationTag)).filter(Boolean));
   const direction = explicit ?? (baseDirections.size === 1 ? [...baseDirections][0] : undefined)
-    ?? (!baseDirections.size && actorDirections.size === 1 ? [...actorDirections][0] : undefined);
+    ?? (!baseDirections.size && actorDirections.size === 1 && own.every(tags => tags.some(orientationTag)) ? [...actorDirections][0] : undefined);
+  const opposed = own.every(tags => tags.some(orientationTag)) && actorDirections.size > 1;
+  const align = direction === 'three-quarter view' && actors.length === 2 && (linked || opposed);
+  const loneBack = !direction && own.filter(tags => tags.some(k => BACK_VIEW_TAG_RE.test(k))).length === 1;
   const repaired: string[] = [];
   const layered = hasDepthSeparation(keys, actors.map(actor => actor.nl).join(', '))
     || /\b(?:foreground (?:figure|person|subject)|in the foreground|depth layers?|far behind|in the distance)\b/.test(combined)
     || keys.some(key => /^(?:distant view|wide shot|long shot)$/.test(key));
   const result = actors.map((actor, index) => {
-    let tags = actor.tags.filter((_, tagIndex) => {
+    let tags = actor.tags.map((tag, tagIndex) => {
       const key = own[index][tagIndex];
       const marker = orientationTag(key);
-      return (layered || !ISOLATED_BACKGROUND.test(key)) && (!direction || !marker || marker === direction);
-    });
+      if (!layered && ISOLATED_BACKGROUND.test(key)) return '';
+      const conflict = marker && ((direction && direction !== marker) || (loneBack && marker === 'from behind'));
+      if (conflict || (align && /^three-quarter (?:rear |side )?view$/.test(key))) {
+        return /^walking away\b/.test(key) ? tag.replace(/walking[ _]away[^:]+|walking[ _]away/i, 'walking') : '';
+      }
+      return tag;
+    }).filter(Boolean);
+    if (align && !tags.some(tag => tokenKey(tag) === 'three-quarter front view')) tags.push('three-quarter front view');
     if (direction === 'from behind' && !tags.some(tag => BACK_VIEW_TAG_RE.test(tokenKey(tag)))) tags = [...tags, direction];
     if (tags.length !== actor.tags.length || tags.some((tag, i) => tag !== actor.tags[i])) repaired.push(actor.id);
     return { ...actor, tags };
@@ -255,8 +268,11 @@ function slotFromBaseNl(actor: IntentActor, actors: readonly IntentActor[], base
   return parseHorizontalSlot(cues);
 }
 
-export function assignPairPositions(
-  scene: readonly string[], actors: readonly IntentActor[], pov: boolean, sentence?: string, action = '', baseNl = '',
+const hasActorLayer = (keys: readonly string[]) => keys.some(key =>
+  /^(?:in (?:the )?|left |right |center )?(?:foreground|midground|background)(?: left| right| center| figure| subject| person)?$/.test(key));
+
+function positionPair(
+  scene: readonly string[], actors: readonly IntentActor[], pov: boolean, sentence?: string, action = '', baseNl = '', observed = false,
 ) {
   const unchanged = actors.map(actor => ({ ...actor, tags: [...actor.tags] }));
   const existingSlots = actors.map(actor => parseHorizontalSlot(actor.tags));
@@ -274,16 +290,18 @@ export function assignPairPositions(
     || /并肩(?:站|坐|走|同行|前行|而行)|并排(?:站|坐|走)/.test(prose);
   const side = slots.some(({ slot }) => slot === -1 || slot === 1);
   const independentPosture = (tags: readonly string[]) =>
-    tags.some(tag => /^(?:standing|walking|seated|sitting|arms crossed|gesturing|talking|speaking|leaning|coughing|holding (?:a )?(?:cup|book|mug|bag|pen|notebook|pouch|phone))\b/.test(tokenKey(tag)));
+    tags.some(tag => /^(?:standing|walking|seated|sitting|arms crossed|gesturing|talking|speaking|leaning|coughing|reading|writing|holding .+)\b/.test(tokenKey(tag)));
   const bothPosture = actors.every(actor => independentPosture(actor.tags));
   const distinctStanding = side && bothPosture;
   const openTwoPersonFrame = bothPosture && !keys.includes('lower body')
-    && (keys.some(key => /^(?:upper body|medium shot|cowboy shot|full body|wide shot|2girls|2boys)$/.test(key)) || side);
+    && (keys.some(key => /^(?:upper body|(?:wide )?medium shot|cowboy shot|full body|wide shot|long shot|2girls|2boys)$/.test(key)) || side);
   if (pov || actors.length !== 2 || actors.some(actor => actor.partial) || (!parallel && !distinctStanding && !openTwoPersonFrame)
     || slots.some(result => result.conflict || result.slot === 0)
     || (slots[0].slot !== null && slots[0].slot === slots[1].slot)
-    || hasDepthSeparation(keys, descriptions)
-    || REMOTE_COMPOSITION_RE.test(combined) || isRemoteObserverFraming(combined)
+    || hasDepthSeparation(keys, descriptions) || (observed && hasActorLayer(keys))
+    || (!observed && (REMOTE_COMPOSITION_RE.test(combined) || isRemoteObserverFraming(combined)))
+    || (observed && (!bothPosture || /\b(?:walking|running|chasing|following)\b/.test(combined)))
+    || /(?:source|target|mutual)#/.test(combined)
     || PAIR_CLOSE_FRAMING_RE.test(combined) || PAIR_CONTACT_RE.test(combined) || PROSE_CONTACT.test(prose)
     || PAIR_TIGHT_GEOMETRY_RE.test(combined)) {
     return { actors: unchanged, assigned: [] as string[] };
@@ -297,6 +315,88 @@ export function assignPairPositions(
     const tag = left ? 'on left' : 'on right';
     assigned.push(actor.id);
     return { ...actor, tags: [...actor.tags, tag] };
+  });
+  return { actors: result, assigned };
+}
+
+export function assignPairPositions(
+  scene: readonly string[], actors: readonly IntentActor[], pov: boolean, sentence?: string, action = '', baseNl = '',
+) {
+  return positionPair(scene, actors, pov, sentence, action, baseNl);
+}
+
+export function assignObservedPairTextPositions(
+  scene: readonly string[], actors: readonly IntentActor[], pov: boolean, confirmed = false, baseNl = '',
+) {
+  const fixed = scene.some(tag => /^(?:security camera(?: view)?|surveillance footage|cctv footage)$/.test(tokenKey(tag)));
+  return positionPair(scene, actors, pov || !(confirmed || fixed), undefined, '', baseNl, true);
+}
+
+const permutations = [[-1, 0, 1], [-1, 1, 0], [0, -1, 1], [0, 1, -1], [1, -1, 0], [1, 0, -1]];
+
+export function assignTrioPositions(
+  scene: readonly string[], actors: readonly IntentActor[], pov: boolean, baseNl = '',
+) {
+  const unchanged = { actors: actors.map(a => ({ ...a, tags: [...a.tags] })), assigned: [] as string[] };
+  const keys = [...scene, ...actors.flatMap(a => a.tags)].map(tokenKey);
+  const prose = [baseNl, ...actors.map(a => a.nl)].join(', ');
+  const text = [...keys, prose].join(', ');
+  if (pov || actors.length !== 3 || actors.some(a => a.partial) || hasDepthSeparation(keys, prose) || hasActorLayer(keys)
+    || !keys.some(k => /^(?:upper body|(?:wide )?medium shot|cowboy shot|full body|wide shot|long shot)$/.test(k))
+    || PAIR_CLOSE_FRAMING_RE.test(text) || PAIR_TIGHT_GEOMETRY_RE.test(text)
+    || /\b(?:overlap\w*|piggyback|grappling|on lap|lower body only)\b/i.test(text)) return unchanged;
+  const slots = actors.map(a => {
+    const own = parseHorizontalSlot(a.tags);
+    const described = slotFromBaseNl(a, actors, baseNl);
+    return { slot: own.slot ?? described.slot, conflict: own.conflict || described.conflict
+      || (own.slot !== null && described.slot !== null && own.slot !== described.slot) };
+  });
+  if (slots.some(s => s.conflict)) return unchanged;
+  const edge = actors.flatMap((actor, i) => actor.tags.flatMap(tag => {
+    const match = tokenKey(tag).match(/^(source|target|mutual)#(.+)$/);
+    if (!match) return [];
+    const key = contactKey(match[1] === 'mutual' ? 'source#' + match[2] : tag);
+    return [{ i, role: match[1], key: key?.split('#')[1] }];
+  }));
+  // 校验所有交互边是否严格落在同一对不同角色 {a, b} 上（允许该对角色同时持有 1~2 条合法对称/主被动边，如 hug + kiss）
+  const edgePairs = new Map<string, typeof edge>();
+  for (const e of edge) {
+    if (!e.key) return unchanged;
+    const list = edgePairs.get(e.key) ?? [];
+    list.push(e);
+    edgePairs.set(e.key, list);
+  }
+  const actorPairSet = new Set<number>();
+  for (const list of edgePairs.values()) {
+    if (list.length !== 2 || list[0].i === list[1].i
+      || !['mutual,mutual', 'source,target'].includes(list.map(e => e.role).sort().join(','))) return unchanged;
+    actorPairSet.add(list[0].i);
+    actorPairSet.add(list[1].i);
+  }
+  if (actorPairSet.size > 2) return unchanged;
+  const linkedPair = actorPairSet.size === 2 ? [...actorPairSet].sort((a, b) => a - b) : null;
+  const separatedPair = !!linkedPair && Math.abs(linkedPair[0] - linkedPair[1]) === 2;
+  const closeAffection = /\b(?:hug|hugging|embracing|kiss\w*|breast sucking|breast grab)\b/i.test(text);
+  // 只有当亲密/吻抱互动的双方在原始数组里被第 3 个旁观者隔开（0 和 2）时才补位把互动双方拉邻、旁观者置边；
+  // 若互动双方原本已相邻（如 0 和 1 拥抱），或无合法互动边，则维持原状不强行拆开拥抱。
+  if (closeAffection && !separatedPair) return unchanged;
+  if (!linkedPair && PAIR_CONTACT_RE.test(text)) return unchanged;
+  // Prefer snapshot order. Only relax it for explicit positions or already centered groups.
+  const centered = /\b(?:holding|grabbing|supporting|restraining|dragging|lifting|kiss\w*|hug|hugging|embracing|breast sucking|breast grab)\b/i.test(keys.join(', '));
+  const displacement = (p: number[]) => p.reduce((cost, slot, i) => cost + Math.abs(slot - (i - 1)), 0);
+  const order = permutations.filter(p => slots.every(({ slot }, i) => slot === null || slot === p[i])
+    && (!linkedPair || Math.abs(p[linkedPair[0]] - p[linkedPair[1]]) === 1))
+    .sort((a, b) => displacement(a) - displacement(b))[0];
+  const explicitOrder = actors.some((actor, i) => {
+    const { slot } = parseHorizontalSlot(actor.tags);
+    return slot !== null && slot !== i - 1;
+  });
+  if (!order || (order !== permutations[0] && !centered && !explicitOrder)) return unchanged;
+  const assigned: string[] = [];
+  const result = unchanged.actors.map((actor, i) => {
+    if (parseHorizontalSlot(actor.tags).slot !== null) return actor;
+    assigned.push(actor.id);
+    return { ...actor, tags: [...actor.tags, ['on left', 'in center', 'on right'][order[i] + 1]] };
   });
   return { actors: result, assigned };
 }

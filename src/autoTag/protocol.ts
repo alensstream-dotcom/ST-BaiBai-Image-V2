@@ -1,3 +1,4 @@
+import { reconcileBodyCrop } from './frameGeometry';
 import { validateComicLayout, type ComicLayout } from '@/backends/mossLayout';
 import { normalizeOrientation, type Orientation } from '@/backends/size';
 import type { TargetSegment } from '@/autoTag/clean';
@@ -822,10 +823,57 @@ const REAR_CONTACT = /^(?:grabbing another['’]s ass|(?:hands on|holding|squeez
 
 const isMaleTag = (tag: string) => /^(?:boy|old man|mature male|man)$/.test(tokenKey(tag));
 
-export function bothEyesCovered(tag: string): boolean {
+export function isEyeOcclusionCue(tag: string): boolean {
+  if (tag.startsWith('-') || tag.includes(',')) return false;
+  if (/^(?:covering (?:both )?(?:own )?eyes|(?:both )?hands (?:over|covering) (?:both )?(?:own )?eyes|covering (?:own )?face|hiding face in hands|face buried in hands|hands on own face)$/.test(tokenKey(tag))) return true;
+  if (/\b(?:not|no|without|another['’]s)\b|#/.test(tokenKey(tag))) return false;
   const key = tokenKey(tag).replace(/-/g, ' ');
   return !/\b(?:eyepatch|eye patch|one eye|single eye|left eye|right eye)\b/.test(key)
     && /\b(?:blindfolded|blindfold|eyes covered|eyes bandaged|(?:gauze|bandage[ds]?|cloth|ribbon|strip|wrap) (?:(?:wrapped|tied|bound) )?over (?:both )?eyes)\b/.test(key);
+}
+
+export function classifyEyeVisibility(tags: readonly string[]) {
+  const keys = tags.flatMap(tag => tag.startsWith('-') ? [] : tokenKey(tag).split(/, */));
+  if (keys.includes('peeking through fingers')) return 'visible';
+  if (keys.some(tag => tokenKey(tag) !== 'hands on own face' && isEyeOcclusionCue(tag))) return 'covered';
+  return keys.includes('hands on own face') && !keys.some(k => /^(?:eyes visible|visible eyes|open eyes|eyes open|looking .+|eye contact|one eye visible)$/.test(k))
+    ? 'covered' : 'visible';
+}
+
+export function bothEyesCovered(tag: string) {
+  return isEyeOcclusionCue(tag);
+}
+
+export function isHiddenEyeDetail(tag: string) {
+  if (isEyeOcclusionCue(tag) || tag.startsWith('-')) return false;
+  const key = tokenKey(tag);
+  return isBackViewEyeDetail(key) || /^(?:looking\b|eye contact|making eye contact|gazing\b|eyes? (?:open|closed|shut))|\beye highlights?\b/.test(key);
+}
+
+// Positive weights may span comma-separated members. Rewrap only the surviving facts.
+export function stripHiddenEyeTags(tags: readonly string[], fixed = new Set<string>()) {
+  const groups: string[] = [];
+  for (const tag of tags) {
+    const previous = groups.at(-1);
+    if (previous && /^\+?[\d.]+::/.test(previous) && !previous.endsWith('::')) groups[groups.length - 1] += ', ' + tag;
+    else groups.push(tag);
+  }
+  return groups.flatMap(tag => {
+    if (tag.startsWith('-')) return [tag];
+    const weighted = tag.match(/^(\+?[\d.]+::)(.+)::$/);
+    const parts = (weighted?.[2] ?? tag).split(/, */);
+    const keep = parts.filter(t => isEyeOcclusionCue(t) || (!fixed.has(tokenKey(t)) && !isHiddenEyeDetail(t)));
+    if (!keep.length) return [];
+    return weighted ? [weighted[1] + keep.join(', ') + '::'] : keep;
+  });
+}
+
+export function stripCoveredNl(value: string) {
+  return stripBackViewEyeNl(stripViewerGazeNl(value))
+    .replace(/\b(?:and )?(?:looks?|looking|gazes?|gazing) (?:at|toward|towards) [^,;.!?]+?(?=\s+(?:and|while|but)\b|[,;.!?]|$)|\b(?:making |makes? )?eye contact\b/gi, '')
+    .replace(/\b(?:with |has )?(?:her |his |their )?(?:(?:bright|large|dark|light|deep|soft|wide|pale) ){0,2}(?:blue|green|brown|amber|red|violet|round|wide|golden|gold|hazel|gray|grey|black|purple|pink|silver|sparkling) eyes\b|\b(?:[\w-]+ )?(?:pupils|irises|heterochromia|eye highlights)\b/gi, '')
+    .replace(/(?:^|(?<=[.!?])\s+)(?:(?:she|he|they|her|his|the (?:girl|woman|boy|man))\s*)?[.!?](?=\s|$)/gi, '')
+    .replace(/\s+([,.!?])/g, '$1').trim();
 }
 
 const SPLIT_PANEL = /\b(?:cutaway|split[- ]?(?:screen|view|panels?)|comic panels?|multiple views?)\b/;
@@ -1420,13 +1468,19 @@ export function lintAndFixFrame(
   };
   const solo = !hasMulti && chars.length <= 1;
   const soloClosed = solo && baseTags.some(closed);
-  const soloCovered = solo && baseTags.some(bothEyesCovered);
-  const keepBackView = (tag: string) => !isBackViewEyeDetail(tokenKey(tag)) && !VIEWER_GAZE_TAG_RE.test(tokenKey(tag));
+  const mergedEyeTags = [...baseTags, ...(chars[0]?.tags ?? [])];
+  const soloCovered = solo && classifyEyeVisibility(mergedEyeTags) === 'covered';
+  baseTags = reconcileBodyCrop(baseTags, baseTags);
+  if (soloCovered) {
+    baseTags = stripHiddenEyeTags(baseTags);
+    baseNl = stripCoveredNl(baseNl);
+  }
+  const keepBackView = (tag: string) => isEyeOcclusionCue(tag) || !isBackViewEyeDetail(tokenKey(tag)) && !VIEWER_GAZE_TAG_RE.test(tokenKey(tag));
   if (solo && chars[0] && shouldHideEyesInBackView(baseTags, chars[0].tags, chars[0].nl)) {
     baseTags = baseTags.filter(keepBackView);
     baseNl = stripBackViewEyeNl(stripViewerGazeNl(baseNl));
   }
-  if (solo && (soloClosed || soloCovered || chars[0]?.tags.some(t => closed(t) || bothEyesCovered(t)))) {
+  if (solo && (soloClosed || soloCovered || chars[0]?.tags.some(t => closed(t)))) {
     baseTags = baseTags.filter(keepWithoutIris);
   }
   const fixedChars: ImageCharacterPrompt[] = chars.map(ch => {
@@ -1442,8 +1496,22 @@ export function lintAndFixFrame(
       cTags = cTags.filter(t => !INTACT_UNDERWEAR.test(tokenKey(t)));
     }
     const hasClosedEyes = soloClosed || cTags.some(closed);
-    if (hasClosedEyes || soloCovered || cTags.some(bothEyesCovered)) {
-      cTags = cTags.filter(t => keepWithoutIris(t) && !(hasClosedEyes && /^ahegao$/i.test(t)));
+    const covered = solo ? soloCovered : classifyEyeVisibility(cTags) === 'covered';
+    if (covered) {
+      cTags = stripHiddenEyeTags(cTags);
+      if (!solo) {
+        const subjects = [ch.name];
+        if (chars.filter(c => c.tags.some(isMaleTag) === isMale).length === 1) {
+          subjects.push(...(isMale ? ['man', 'boy', 'he'] : ['woman', 'girl', 'she']));
+        }
+        baseNl = baseNl.split(/(?<=[.!?;])\s+|\s+(?=(?:while|but|and) (?:the |she |he |[A-Z]))/).map(part => {
+          const text = part.replace(/^(?:(?:while|and|but) )?(?:the )?/i, '').toLowerCase();
+          return subjects.some(name => name && text.startsWith(name.toLowerCase() + ' ')) ? stripCoveredNl(part) : part;
+        }).join(' ');
+      }
+    }
+    if (hasClosedEyes || covered) {
+      cTags = cTags.filter(t => (isEyeOcclusionCue(t) || keepWithoutIris(t)) && !(hasClosedEyes && /^ahegao$/i.test(t)));
     }
     const turningToPovPat = stillPov && cTags.some(t => /^target#(?:hand on another's shoulder|shoulder pat)$/.test(tokenKey(t)))
       && cTags.some(t => VIEWER_GAZE_TAG_RE.test(tokenKey(t)));
@@ -1486,9 +1554,11 @@ export function lintAndFixFrame(
       cTags = cTags.filter(t => !offFrameOralBottomRe.test(t));
     }
     if (!isMale) cTags = reconcileChestTags(cTags, ch.nl ?? '', baseTags, activeExposure);
+    cTags = reconcileBodyCrop(baseTags, cTags);
     let cleanedNl = ch.nl
       ? ch.nl.replace(/\b(messy|oily|greasy)\s+hands\b/gi, 'raised hands')
       : ch.nl;
+    if (covered && cleanedNl) cleanedNl = stripCoveredNl(cleanedNl);
     if (hiddenEyes && cleanedNl) cleanedNl = stripBackViewEyeNl(stripViewerGazeNl(cleanedNl));
     if (!stillPov && cleanedNl) {
       cleanedNl = cleanedNl.replace(/\breaching(?:\s+symmetrically)?\s+from\s+(?:the\s+)?(?:bottom|lower)\s+left\s+and\s+(?:bottom|lower)\s+right\b/gi, 'reaching forward symmetrically');

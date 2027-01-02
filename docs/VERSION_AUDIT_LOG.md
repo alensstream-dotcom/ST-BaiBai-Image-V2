@@ -560,6 +560,30 @@
   - **50 楼 298 帧 `golden-v3.5.8` 防退化全量回放**：9/9 红线全 **0**（含 `v5PovCoordsMisused=0`、`v5CastReordered=0`、`snapshotIssues=0`），`hairLongAnchorAdded=66`、`securityCamNormalized=35`、`upperBodyLowerStateCleaned=6`、`underwaterFixed=1 (F52_4)`、`povPairCoordsUnlocked=1 (F49_2)`、`Direct F38_5` 全部精准通过；
   - **零动红线核验**：`src/v3/prompts.ts`、`src/api/client.ts`、`src/api/outerFilter.ts`、`src/autoTag/runner.ts`、`src/state/settings.ts` 与 `golden-v3.5.8` 逐字节一致。
 
+### 【版本 v3.6.2 实测审计 → v3.6.3 纯工程动作与构图修复闭环】
+
+- **版本提交**：`3630aa8`（`v3.6.2`）→ 本轮发布 `v3.6.3`
+- **实测环境快照**：`副 API = pg / 抗截断-pg-gemini-4-hydrogen / v3 single` ｜ `生图模型 = nai-diffusion-4-5-full` ｜ `实测规模 = F1–F90 有效 63 楼 / 354 帧（全量脚本取证 + 28 张跨越早中晚真实出图逐张对照原文与源码）`
+- **协作分工**：`gpt-6.3-astra (xhigh)` 只读架构盲审 6 大纯工程缺陷并输出防撞矩阵 → `gpt-6.3-astra (low)` 在干净 `3630aa8` 隔离 worktree 实施 6 大模块并增补 90 条正反单测 → 米米逐行验 diff 合入并本地精修（增补 `covering nose/pinching nose` 提拔、三人隔人亲密互动邻位拉齐不改 V5 坐标、坐姿承载物如马桶/沙发禁止强塞 `lying on back`），保持 `prompts.ts`、`outerFilter.ts`、`client.ts`、`runner.ts`、`settings.ts`、`nai.ts`、`storyStore.ts` **7 个文件逐字节零差异**。
+
+#### 1. 实测 64 楼 354 图暴露的核心问题（本版优先清零纯工程层；外审锁与提示词拆至后续正交版本）
+- **简单动作遵循度差**：53.7%（190/354 帧）`Base.tag` 零主动动作（`promoteActionAnchors` 跳过全部 POV 帧与 `head out of frame`）；40% 角色核心动作被埋在第 20 词后（均位 18.4 词、最深 35~39 词）且 `captionBudget` 拆眼两半；`raising hand` / `hand over nose` / `pressing skirt down` 等非原生弱短语与 `hands on skirt` 诱发反向动作（实图 `F3_0 / F48_0 / F66_0 / F66_3 / F66_5` 翻车）。
+- **核心身份遭预算裁剪**：`captionBudget.ts:113` 将整块 `body` 放回裁剪队列，致胸型被裁 215 次（86 帧露胸/亲密特写，实图 `F67_1 / F14_4 / F38_4 / F6_1` 小胸变巨乳）、`young woman` 被裁 66 次（实图 `F64_3 / F65_4 / F51_5` 16 岁少女幼童化）、`striped navy school necktie` 被裁 22 次。
+- **遮眼/捂脸穿指瞪人**：`F48_2 / F30_2 / F59_5 / F60_2` 仍保留锁定瞳色高光与直视镜头。
+- **多人构图与朝向**：`F64_4` 3 人无方位致互动双方（idx 0 & 2）被旁观者（idx 1）隔开画成女儿亲妈妈；`F1_1 / F3_3` 牵手散步一正一反背道而驰；`F64_3` 监控双女缺左右方位。
+- **衣橱/体位/孤儿 ID**：`F14_0–F14_4` 毛衣背心因 `outerClosure=open` 落入 `else` 被错贴 `open jacket` 凭空长蓝色外套；`F67_4 / F61_3` 马桶/沙发坐姿女上位被强塞 `lying on back` 摁在公厕地板躺平；`F14_4` 同角色 `bare shoulders + lower body only` 冲突；`F1_0` 未注册孤儿角色裸漏 `CHAR(C02)`。
+- *(注：另查实 `outerFilter` 整局永久锁死 T1/T2 致 45 帧教室变书房及亲属称谓洗成病句破坏剧情理解，按「单正交维度小版本」纪律排入下一刀 `v3.6.4` 单独手术。)*
+
+#### 2. 🛠️ `v3.6.3` 核心改动与双回放验收数据
+- **新建 `src/v3/actionFacts.ts` + `src/v3/actionFacts.test.ts`**：日常弱动作词规范化与 `classifyMotion / selectPrimaryMotion` 优先级分类（交互 > 显式手势 > 持物 > 主动身体动作 > 静姿），防静姿 `sitting/standing` 抢占手势前移。
+- **升级 `captionBudget.ts` + `clothingCompiler.ts`**：删除整块 `body` 裁剪队列、默认保护年龄/胸型/核心体型（并免受 `compactBody` 改写）、生产路径 `keepEyesTogether: true` 消除拆眼、两级保护可见制服标志领带；新增 `classifyOuterStructure()` 根除 `sweater vest / pullover / cape` 误贴 `open/closed jacket`。
+- **升级 `composer.ts` + `protocol.ts` + `frameGeometry.ts` + `frameIntent.ts`**：POV 单主体及可信单手前景观察者安全分级提拔日常动作；双手遮眼/捂脸全通道清瞳色/瞳孔/高光与冲突视线（保护遮挡词本身、单眼与半闭眼）；`reconcileBodyCrop()` 清洗 `lower body only` 与 `bare shoulders` 冲突；`sanitizeRenderedCharacterNames()` 拦截渲染层裸内部 ID；`SEATED_COWGIRL_CONTEXT` 保护坐姿女上位不强塞 `lying on back`；新增保守 `assignTrioPositions()`（含隔人亲密互动邻位拉齐）、`assignObservedPairTextPositions()` 与强化 `analyzeSharedTravel()` 同行朝向统一。
+- **验证结果**：
+  - `npm run typecheck` **0 errors**；
+  - `npm test` **122/122 文件、3,722 passed | 3 skipped**（新增 93 个正反测试，含 NAI 4.5 / V5 坐标兼容测试）；
+  - **黄金 50 楼 298 帧回放**：9/9 红线全 **0**，V5 坐标/顺序零变动；
+  - **64 楼 354 帧 + `F61–F67` 端到端重编译对比**：核心身份/胸型/年龄裁剪 `54 → 0`、眼睛劈裂 `→ 0`、坐姿女上位强塞 `lying on back` `→ 0`（`F67_4 / F61_3` 清零）、孤儿 `C02` 泄漏 `1 → 0`、捂眼/捂脸眼色穿指 `4 → 0`（`F48_2 / F30_2` 清零）、毛衣背心误贴 `open jacket` `5 → 0`、上下身冲突 `3 → 0`（`F14_4` 清零）、POV 日常动作提拔 `4 → 18`（`F3_0 / F48_0 / F67_0` 生效）、牵手同行朝向对齐 `2`（`F1_1 / F3_3`）、三人隔人互动邻位补齐 `2`（`F64_4 / F66_5` 互动双方贴邻、旁观者靠右）、V5 坐标漂移 `0`。
+
 ---
 
 ## 五、新版本实测追加模板（下次实测直接复制使用）

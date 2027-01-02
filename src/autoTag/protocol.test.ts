@@ -2199,3 +2199,64 @@ it('respects explicit UI and partial negative weights', () => {
   expect(once.tag).toContain('-1::overlay::');
   expect(lintAndFixFrame(once.tag, '', [], 'portrait').tag).toBe(once.tag);
 });
+
+import { classifyEyeVisibility, isHiddenEyeDetail } from './protocol';
+
+it.each(['covering eyes', 'covering both eyes', 'covering own eyes', 'covering both own eyes', 'hands over eyes',
+  'hands over own eyes', 'hands over both eyes', 'both hands over eyes', 'both hands covering eyes', 'hands covering own eyes',
+  'covering face', 'covering own face', 'hiding face in hands', 'face buried in hands', 'hands on own face'])('遮挡保留动作 %s', tag => {
+  expect(classifyEyeVisibility([tag])).toBe('covered');
+  expect(isHiddenEyeDetail(tag)).toBe(false);
+  expect(classifyEyeVisibility([tag, 'peeking through fingers'])).toBe('visible');
+});
+it.each(['covering one eye', 'covering left eye', 'hand over one eye', 'one eye covered', 'eyepatch',
+  'half-closed eyes', 'semi-closed eyes', 'partially closed eyes', 'covering nose', 'covering mouth', 'hands on cheeks',
+  'hand on chin', 'hand on own face', "covering another's eyes", 'peeking through fingers'])('仍可见 %s', tag => {
+  expect(classifyEyeVisibility([tag])).toBe('visible');
+});
+it('遮挡与局部裁切按角色独立，保留眼镜和朝向', () => {
+  const [first, second] = lintAndFixFrame('2girls, medium shot', '', [
+    { name: 'A', tag: 'girl, covering eyes, blue eyes, star-shaped pupils, eye contact, facing viewer, glasses, earrings, bare shoulders, lower body only', nl: 'She looks at him.' },
+    { name: 'B', tag: 'girl, green eyes, bare shoulders, looking at viewer', nl: '' },
+  ], 'portrait').characters;
+  expect(first.tag).toContain('covering eyes');
+  expect(first.tag).toContain('facing viewer, glasses, earrings');
+  expect(first.tag).not.toMatch(/blue eyes|pupils|eye contact|bare shoulders/);
+  expect(first.nl).not.toContain('looks at');
+  expect(second.tag).toContain('green eyes, bare shoulders');
+});
+it('加权眼部成员移除后保留同组眼镜和遮挡动作', () => {
+  const fixed = lintAndFixFrame('1girl, solo, blue eyes, eye contact', 'She has blue eyes. She looks at him.', [
+    { name: 'A', tag: 'girl, covering eyes, 1.3::green eyes, glasses::, heterochromia, bright eye highlights', nl: 'She has brown eyes.' },
+  ], 'portrait');
+  expect(fixed.characters[0].tag).toContain('1.3::glasses::');
+  expect(JSON.stringify(fixed)).not.toMatch(/(?:blue|green|brown) eyes|eye contact|heterochromia|eye highlights|looks at/);
+});
+
+it('多人自然语言只清理明确的遮挡者', () => {
+  const frame = lintAndFixFrame('1girl, 1boy', 'The girl looks at him while the boy looks at her.', [
+    { name: 'Ann', tag: 'girl, hiding face in hands', nl: 'She looks at him.' },
+    { name: 'Bo', tag: 'boy, brown eyes', nl: 'He looks at her.' },
+  ], 'portrait');
+  expect(frame.nl).not.toContain('looks at him');
+  expect(frame.nl).toContain('the boy looks at her');
+  expect(frame.characters[1].nl).toContain('looks at her');
+});
+
+it.each(['upper body', 'close-up', 'portrait'])('%s 排除下身裁切并保留肩部', shot => {
+  const frame = lintAndFixFrame('1girl, ' + shot, '', [
+    { name: 'A', tag: 'girl, bare shoulders, lower body only', nl: '' },
+  ], 'portrait');
+  expect(frame.characters[0].tag).toContain('bare shoulders');
+  expect(frame.characters[0].tag).not.toContain('lower body only');
+});
+
+it('下身镜头不复活肩部，非裁切的衣着状态不误删肩部', () => {
+  const render = (shot: string, state: string) => lintAndFixFrame('1girl, ' + shot, '', [
+    { name: 'A', tag: 'girl, bare shoulders, ' + state, nl: '' },
+  ], 'portrait').characters[0].tag;
+  expect(render('lower body', 'topless')).not.toContain('bare shoulders');
+  for (const state of ['bottomless', 'lower body nude', 'nude lower body', 'bare lower body']) {
+    expect(render('full body', state)).toContain('bare shoulders');
+  }
+});

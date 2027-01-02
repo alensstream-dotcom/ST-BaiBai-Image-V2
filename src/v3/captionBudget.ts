@@ -1,7 +1,10 @@
+import { classifyMotion, groupWeightedTags, selectPrimaryMotion } from './actionFacts';
+export { groupWeightedTags } from './actionFacts';
 import { tokenKey } from '@/autoTag/visibilityMask';
 
 export interface CharacterCaptionInput {
   castCount: number;
+  keepEyesTogether?: boolean;
   supportingMale?: boolean;
   lead: string;
   hair: readonly string[];
@@ -20,25 +23,12 @@ const wordCount = (tag: string) => tokenKey(tag).replace(/^(?:source|target|mutu
   .match(/[a-z]+(?:['’][a-z]+)*/g)?.length ?? 0;
 const words = (tags: readonly string[]) => tags.reduce((sum, tag) => sum + wordCount(tag), 0);
 
-// 上游按逗号切分过。先恢复跨逗号的权重组，再做排序和整项裁剪。
-export function groupWeightedTags(tags: readonly string[]): string[] {
-  const groups: string[] = [];
-  let open = false;
-  for (const tag of tags) {
-    if (open) groups[groups.length - 1] += ', ' + tag;
-    else groups.push(tag);
-    open = (open || /^[+-]?(?:\d+\.?\d*|\.\d+)::/.test(tag)) && !tag.endsWith('::');
-  }
-  return groups;
-}
-
 // 只有明确的表情/视线降到次级。未知动作、道具、方位与所有配对均保底。
 const expression = /^(?:looking (?:at viewer|away|up|down|back)|(?:slight |soft |gentle |faint |wide )?(?:smiling|smile|grin|grinning|blush|blushing|angry|nervous|frowning|teary eyes|closed eyes|open mouth|parted lips|surprised|startled|shocked|serious|embarrassed|happy|sad)|[\w -]+ expression)$/;
 const position = /^(?:(?:on|at|in) (?:the )?)?(?:left|right|center|foreground|background)(?: (?:left|right|foreground|background|center))?$/;
 const staticDetail = /^(?:no .+|(?:one )?barefoot|backless|(?:wet|messy|windblown|flowing) hair|old man|mature male)$/;
-const actionCue = /^(?:source|target|mutual)#|\b(?:[a-z]+ing|seated|kneel|hug|kiss|pressed|wrapped|hand on|arms? (?:around|raised|crossed)|hands? clasped)\b/;
-const filler = /\b(?:balanced proportions|elegant proportions|sculpted facial features|delicate features|natural complexion|beautiful face|graceful posture)\b/;
-const importantBody = /\b(?:skin|tanned|freckles|scar|build|figure|stature|tall|petite|slim|muscular|breasts?|woman|man)\b/;
+const EXACT_BODY_FILLER = /^(?:balanced proportions|elegant proportions|sculpted facial features|delicate features|natural complexion|beautiful face|graceful posture|(?:refined |delicate |beautiful )+face)$/;
+const eyeGloss = /^(?:(?:bright|extra|sparkling) eye highlights|glossy pupils)$/;
 
 function compactBody(tag: string) {
   if (tag.includes('::')) return tag;
@@ -70,22 +60,21 @@ export function budgetCharacterCaption(input: CharacterCaptionInput) {
   const motion = unique(input.motion);
   const core = motion.filter(tag => !expression.test(tokenKey(tag)));
   const candidates = core.filter(tag => !staticDetail.test(tokenKey(tag)) && !position.test(tokenKey(tag)));
-  const actions = candidates.filter(tag => actionCue.test(tokenKey(tag)));
-  if (!actions.length && candidates.length) actions.push(candidates[0]);
-  const primaryMotion = actions.slice(0, 2);
-  // 第二项若隔着其他核心事实，保持原本相邻动作的顺序。
-  if (primaryMotion.length === 2 && candidates.indexOf(primaryMotion[1]) !== candidates.indexOf(primaryMotion[0]) + 1) {
-    primaryMotion.pop();
-  }
+  // Legacy callers retain the leading movement + prop sequence when splitting eyes.
+  const leadingSequence = !input.keepEyesTogether && candidates.length >= 3
+    && classifyMotion(candidates[0]) === 2 && classifyMotion(candidates[1]) === 3
+    && classifyMotion(candidates[2]) === 4 && !candidates.some(t => classifyMotion(t) === 5);
+  const primaryMotion = selectPrimaryMotion(leadingSequence ? candidates.slice(0, 2) : candidates);
   const secondary = motion.filter(tag => !core.includes(tag));
   const before = [...lead, ...hair, ...eyes, ...body, ...extra, ...outfit, ...state, ...motion];
   const budgetTrimmed = unique(input.clothingTrimmed ?? []);
   const captionWordsBefore = words(before) + words(budgetTrimmed);
   const firstMotion = (tags: string[]) => {
-    const index = tags.findIndex(tag => actions.includes(tag));
+    const index = tags.findIndex(tag => primaryMotion.includes(tag));
     return index < 0 ? undefined : words(tags.slice(0, index)) + 1;
   };
-  const forward = captionWordsBefore > 55 || (firstMotion(before) ?? 0) > 25;
+  const start = firstMotion(before) ?? 0;
+  const forward = captionWordsBefore > 55 || start > 25 || (start > 20 && primaryMotion.some(t => classifyMotion(t) >= 4));
   const accessoryKeys = new Set(groupWeightedTags(input.accessories ?? []).map(tokenKey));
   const accessories = outfit.filter(tag => accessoryKeys.has(tokenKey(tag)));
   const primary = outfit.filter(tag => !accessoryKeys.has(tokenKey(tag)));
@@ -98,30 +87,30 @@ export function budgetCharacterCaption(input: CharacterCaptionInput) {
       ...secondary, ...accessories, ...state];
     const headWords = words(head);
     const earlyEyes = headWords + words(eyes) < 20 ? eyes.length
-      : eyes.length && headWords + wordCount(eyes[0]) < 20 ? 1 : 0;
-    tags = headWords >= 20
+      : !input.keepEyesTogether && eyes.length && headWords + wordCount(eyes[0]) < 20 ? 1 : 0;
+    tags = !input.keepEyesTogether && headWords >= 20
       ? [...lead, ...primaryMotion, ...hair, ...eyes, ...rest]
       : [...head, ...eyes.slice(0, earlyEyes), ...primaryMotion, ...eyes.slice(earlyEyes), ...rest];
   }
 
-  // 先去低信息套话，再删重复装饰，最后才牺牲次要体貌。动作、表情和可见状态均不硬截断。
+  // 身份事实允许软溢出，仅裁明确的填充词和次要装饰。
   const optional = [
-    ...body.filter(tag => filler.test(tokenKey(tag))),
+    ...body.filter(tag => EXACT_BODY_FILLER.test(tokenKey(tag))),
     ...accessories.slice().reverse(),
     ...extra.slice(1).reverse(),
-    ...body.filter(tag => !importantBody.test(tokenKey(tag))).reverse(),
-    ...body.slice().reverse(),
-    ...(input.supportingMale ? [...secondary, ...eyes.slice().reverse(), ...primary.slice(1).reverse(),
+    ...eyes.filter(tag => eyeGloss.test(tokenKey(tag))),
+    ...(input.supportingMale ? [...secondary, ...primary.slice(1).reverse(),
       ...state.slice().reverse(), ...core.slice().reverse(), ...extra.slice(0, 1)] : []),
   ];
   // 旧快照可能在 extra/body 中复述主衣或动作；即使去重保留的是前项也不得裁掉该事实。
   const required = new Set([...(input.supportingMale
     ? [...primaryMotion, ...primary.slice(0, 1), ...motion.filter(t => position.test(tokenKey(t)))]
     : [...input.motion, ...input.outfit.filter(tag => !accessoryKeys.has(tokenKey(tag)))]),
+    ...body.filter(tag => !EXACT_BODY_FILLER.test(tokenKey(tag))),
     ...(input.requiredOutfit ?? []),
   ].map(tokenKey));
   const removed = new Set<string>();
-  const compact = (tag: string) => forward && body.includes(tag) ? compactBody(tag) : tag;
+  const compact = (tag: string) => forward && body.includes(tag) && !required.has(tokenKey(tag)) ? compactBody(tag) : tag;
   let total = words(tags.map(compact));
   for (const tag of optional) {
     if (total <= target) break;

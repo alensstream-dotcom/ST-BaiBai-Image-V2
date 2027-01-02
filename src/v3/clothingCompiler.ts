@@ -183,6 +183,22 @@ export function compileSlotConditionTags(
   return result;
 }
 
+export function classifyOuterStructure(raw: string) {
+  const key = tokenKey(raw);
+  if (/\b(?:waistcoat|(?:tailored|suit) vest)\b/.test(key)) return 'tailoredVest';
+  if (/\bvest\b/.test(key)) return 'pulloverVest';
+  if (/\bcardigan\b/.test(key)) return 'cardigan';
+  if (/\b(?:coat|trench|overcoat|raincoat)\b/.test(key)) return 'coat';
+  if (/\b(?:jacket|blazer|parka|windbreaker)\b/.test(key)) return 'jacket';
+  if (/\b(?:poncho|cape|capelet|shawl|cloak)\b/.test(key)) return 'cape';
+  if (/\b(?:pullover|sweater|sweatshirt|hoodie)\b/.test(key)) return 'pullover';
+  return 'unknown';
+}
+
+export function isSignatureUniformAccessory(tag: string) {
+  return !tag.startsWith('-') && /^(?:[\w-]+ )*(?:school(?: uniform)?|uniform) (?:necktie|ribbon tie|bow tie)$/.test(tokenKey(tag));
+}
+
 /**
  * 根据持久穿戴态 wear 编译外套穿法与附加穿戴标签（open/waist/draped/held/rolled sleeves/unbuttoned collar）。
  */
@@ -196,7 +212,7 @@ export function compileOuterWithWear(
   const placement = wear?.outerPlacement ?? 'worn';
   const primary = cleaned[0];
   const rest = cleaned.slice(1);
-  const noun = extractOuterNoun(primary);
+  const kind = classifyOuterStructure(primary);
   const motionJoined = motionCues.join(', ');
 
   if (placement === 'waist') {
@@ -223,19 +239,15 @@ export function compileOuterWithWear(
   if (wear?.outerClosure === 'open') {
     const alreadyOpen = cleaned.some(t => /\b(?:open|unbuttoned|unzipped)\b/i.test(t))
       || /\b(?:open (?:coat|jacket|blazer|cardigan)|unbuttoned)\b/.test(motionJoined);
-    if (!alreadyOpen) {
-      const openKind = /\bcardigan\b/.test(noun)
-        ? 'open cardigan'
-        : /\bcoat|trench|overcoat|raincoat\b/.test(noun)
-          ? 'open coat'
-          : 'open jacket';
-      tags.push(openKind);
+    if (!alreadyOpen && ['cardigan', 'coat', 'jacket', 'tailoredVest'].includes(kind)) {
+      tags.push('open ' + (kind === 'tailoredVest' ? 'vest' : kind));
     }
   } else if (wear?.outerClosure === 'closed') {
     const alreadyClosed = cleaned.some(t => /\b(?:closed|buttoned|zipped)\b/i.test(t))
       || /\b(?:closed (?:coat|jacket|blazer)|buttoned|zipped)\b/.test(motionJoined);
-    if (!alreadyClosed && /\b(?:coat|trench|overcoat|raincoat|jacket|blazer|parka|windbreaker)\b/.test(noun)) {
-      tags.push(/\bcoat|trench|overcoat|raincoat\b/.test(noun) ? 'closed coat' : 'closed jacket');
+    if (!alreadyClosed && (kind === 'coat' || kind === 'jacket')) tags.push('closed ' + kind);
+    if (!alreadyClosed && kind === 'tailoredVest' && /\b(?:buttons?|button[- ]front|button[- ]up)\b/i.test(cleaned.join(', '))) {
+      tags.push('buttoned vest');
     }
   }
   return { tags, placement };
@@ -646,7 +658,10 @@ export function compileWardrobeForFrame(input: CompileWardrobeFrameInput): Compi
       if (!items.length) {
         visibility.push({ slot, level: 'HIDDEN', reason: reason ?? 'filtered' });
       } else {
-        accessories.push(...items);
+        const grouped = groupWeightedTags(items);
+        const signature = grouped.find(isSignatureUniformAccessory);
+        if (signature) highPriorityTags.push(signature);
+        accessories.push(...grouped.filter(item => item !== signature));
         visibility.push({
           slot,
           level: items.length < rawItems.length ? 'PARTIAL' : 'FULL',

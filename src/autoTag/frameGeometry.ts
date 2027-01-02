@@ -109,3 +109,12 @@ export function stripBackViewEyeNl(value: string): string {
     .filter(sentence => !EYE_SENTENCE.test(sentence))
     .map(sentence => sentence.replace(EYE_MODIFIER, '')).join(' ');
 }
+
+export function reconcileBodyCrop(scene: readonly string[], tags: readonly string[]) {
+  const base = scene.map(tokenKey);
+  const own = tags.map(tokenKey);
+  const upper = base.includes('upper body') || (base.some(k => /^(?:portrait|(?:medium |extreme )?close[- ]up)$/.test(k))
+    && ![...base, ...own].some(k => /^(?:lower body|(?:foot|feet|leg|thigh|crotch|hip|pussy|lower body) focus)$/.test(k)));
+  const lower = base.includes('lower body') || (!upper && own.includes('lower body only'));
+  return tags.filter(tag => !(upper && tokenKey(tag) === 'lower body only') && !(lower && tokenKey(tag) === 'bare shoulders'));
+}

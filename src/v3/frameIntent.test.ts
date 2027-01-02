@@ -175,3 +175,69 @@ describe('Upper-body composition guards', () => {
     },
   );
 });
+
+import { assignObservedPairTextPositions, assignTrioPositions } from './frameIntent';
+import { resolveNaiCoords } from '@/backends/nai';
+
+const independent = [{ ...a, tags: ['reading'] }, { ...b, tags: ['seated on chair'] }];
+it.each(['wide medium shot', 'long shot'])('独立双人 %s 与监控文字位置', shot => {
+  expect(assignPairPositions([shot], independent, false).assigned).toEqual(['A', 'B']);
+  const camera = [shot, 'security camera view'];
+  expect(assignPairPositions(camera, independent, false).assigned).toEqual([]);
+  expect(assignObservedPairTextPositions(camera, independent, false).assigned).toEqual(['A', 'B']);
+  expect(assignObservedPairTextPositions([...camera, 'holding hands'], independent, false).assigned).toEqual([]);
+  expect(assignObservedPairTextPositions(camera, independent, true).assigned).toEqual([]);
+});
+
+it('护裙需要本人腰部，同行修正不传播单边背影', () => {
+  const frame = analyzeFrameIntent([], [{ ...a, tags: ['skirt held down'] }], 'upper body', '', undefined, false, false);
+  expect(frame.framing).toBe('cowboy shot');
+  expect(frame.requiredSlots[0].actorId).toBe('A');
+  const pair = [{ ...a, tags: ['walking away'] }, { ...b, tags: [] }];
+  const travel = analyzeSharedTravel(['walking', 'holding hands', 'three-quarter view'], pair, undefined, false);
+  expect(travel.actors.map(c => c.tags)).toEqual([['walking', 'three-quarter front view'], ['three-quarter front view']]);
+  expect(analyzeSharedTravel(['walking', 'holding hands'], pair, undefined, false).actors[1].tags).toEqual([]);
+  expect(analyzeSharedTravel(['walking', 'holding hands', 'farewell'], pair, undefined, false).actors).toEqual(pair);
+});
+
+it.each(['nai-diffusion-4-5-full', 'nai-diffusion-5-full'])('三人 %s 保持坐标和数组顺序', model => {
+  const actors = [...independent, { id: 'C', canonical: '丙', tags: ['standing'] }];
+  const coords = (items: typeof actors) => resolveNaiCoords('3girls, full body', '', items.map(c =>
+    ({ name: c.id, tag: c.tags.join(', '), nl: '' })), 'landscape', model);
+  const result = assignTrioPositions(['full body'], actors, false);
+  expect(result.actors.map(c => c.tags.at(-1))).toEqual(['on left', 'in center', 'on right']);
+  expect(result.actors.map(c => c.id)).toEqual(['A', 'B', 'C']);
+  expect(coords(result.actors)).toEqual(coords(actors));
+  const linked = actors.map((c, i) => ({ ...c, tags: [i === 0 ? 'source#holding hands' : i === 2 ? 'target#hands held' : 'standing'] }));
+  const paired = assignTrioPositions(['full body'], linked, false);
+  expect(paired.assigned).toHaveLength(3);
+  expect(coords(paired.actors)).toEqual(coords(linked));
+  for (const tags of [['source#holding hands', 'standing', 'standing'], ['on left', 'on left', 'standing'],
+    ['mutual#hug', 'mutual#hug', 'standing'], ['source#pat', 'standing', 'target#pat']]) {
+    expect(assignTrioPositions(['full body'], actors.map((c, i) => ({ ...c, tags: [tags[i]] })), false).assigned).toEqual([]);
+  }
+});
+
+it('三人互为同动作才落位，分层、局部和特写退出', () => {
+  const actors = ['mutual#high five', 'mutual#high five', 'standing'].map((tag, i) => ({ id: String(i), canonical: String(i), tags: [tag] }));
+  expect(assignTrioPositions(['wide shot'], actors, false).assigned).toHaveLength(3);
+  for (const cue of ['close-up', 'foreground left', 'pov', 'head out of frame']) {
+    expect(assignTrioPositions(['wide shot', cue], actors, false).assigned).toEqual([]);
+  }
+  expect(assignTrioPositions(['wide shot'], [{ ...actors[0], partial: true }, ...actors.slice(1)], false).assigned).toEqual([]);
+});
+
+it.each(['nai-diffusion-4-5-full', 'nai-diffusion-5-full'])('v3.6.3: 三人隔人亲吻/拥抱把互动双方拉邻、旁观者置边且 %s 保持居中坐标', model => {
+  const trio = [
+    { id: 'A', canonical: '甲', tags: ['leaning forward', 'source#kiss', 'cheek kiss'] },
+    { id: 'B', canonical: '乙', tags: ['standing nearby', 'watching'] },
+    { id: 'C', canonical: '丙', tags: ['profile', 'target#kiss'] },
+  ];
+  const res = assignTrioPositions(['2girls', '1boy', 'upper body', 'living room'], trio, false);
+  expect(res.assigned).toEqual(['A', 'B', 'C']);
+  expect(res.actors.map(x => x.tags.at(-1))).toEqual(['on left', 'on right', 'in center']);
+  const coordsBefore = resolveNaiCoords('2girls, 1boy, upper body', '', trio.map(c => ({ name: c.id, tag: c.tags.join(', '), nl: '' })), 'landscape', model);
+  const coordsAfter = resolveNaiCoords('2girls, 1boy, upper body', '', res.actors.map(c => ({ name: c.id, tag: c.tags.join(', '), nl: '' })), 'landscape', model);
+  expect(coordsBefore.mode).toBe('centered');
+  expect(coordsAfter).toEqual(coordsBefore);
+});

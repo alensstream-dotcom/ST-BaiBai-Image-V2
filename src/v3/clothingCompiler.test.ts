@@ -466,3 +466,26 @@ it('recognizes lower garment states independently of word order', () => {
     expect(isOffFrameLowerGarmentState(tag), tag).toBe(false);
   }
 });
+import { classifyOuterStructure, compileOuterWithWear, isSignatureUniformAccessory } from './clothingCompiler';
+
+it.each(['vest', 'sweater vest', 'cable-knit vest', 'knit vest', 'pullover', 'hoodie', 'sweatshirt', 'capelet', 'shawl', 'cloak', 'poncho', 'outerwear'])('非开合外衣 %s', tag => {
+  for (const outerClosure of ['open', 'closed'] as const) expect(compileOuterWithWear([tag], { outerClosure }, []).tags).toEqual([tag]);
+});
+it('区分西装背心扣件与开衫，位置优先于开合', () => {
+  expect(classifyOuterStructure('waistcoat')).toBe('tailoredVest');
+  expect(classifyOuterStructure('knit cardigan')).toBe('cardigan');
+  expect(compileOuterWithWear(['suit vest'], { outerClosure: 'closed' }, []).tags).toEqual(['suit vest']);
+  expect(compileOuterWithWear(['tailored vest', 'gold buttons'], { outerClosure: 'closed' }, []).tags).toContain('buttoned vest');
+  expect(compileOuterWithWear(['waistcoat'], { outerClosure: 'open' }, []).tags).toContain('open vest');
+  expect(compileOuterWithWear(['coat'], { outerClosure: 'open', outerPlacement: 'held' }, []).tags).toEqual(['holding coat']);
+  expect(isOffFrameLowerGarmentState('skirt held down')).toBe(true);
+});
+it('制服领饰仅保护第一件可见项', () => {
+  const accessory = ['striped navy school necktie', 'school ribbon tie', 'red ribbon'];
+  for (const tag of ['bow', 'ribbon', 'scarf', 'blue necktie']) expect(isSignatureUniformAccessory(tag)).toBe(false);
+  const wardrobe = mergeWardrobe(undefined, { accessory: accessory.join(', ') }, 1);
+  const input = { wardrobe, garmentItemsBySlot: { accessory }, framing: 'upper body', footFocus: false,
+    backView: false, isUndressed: false, lowerBare: false, visibilityCues: [], motionCues: [], castCount: 1 };
+  expect(compileWardrobeForFrame(input).accessories).toEqual(accessory.slice(1));
+  expect(compileWardrobeForFrame({ ...input, backView: true }).tags).not.toContain(accessory[0]);
+});
