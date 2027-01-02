@@ -689,6 +689,33 @@ export function inferFallbackAppearance({ worldId, characterId, occupiedAppearan
   return result;
 }
 
+const HAIR_CONTOUR_RE = /(?:^| )(?:(?:straight|wavy|curly|coily|braided|tied|layered|tousled|fluffy|flowing|sleek|messy|spiky|silky|loose) hair|bob(?: cut)?|(?:hime|pixie|wolf|jellyfish|bowl|buzz) cut|flipped ends|outward curls|spiral ringlets|ringlets|loose waves|voluminous waves|pony ?tails?|twin ?tails?|twin ?drills?|pig ?tails?|braids?|buns?|updo|half[- ]up(?:do)?|hair down|one side up|two side up|chignon|dreadlocks|afro)$/;
+const HAIRLESS_RE = /\b(?:bald|shaved head|no hair)\b/;
+const BANGS_ONLY_RE = /\b(?:bangs?|fringe|sidelocks?|ahoge)\b/;
+
+export function hasHairContour(hair: string): boolean {
+  const parts = hair.split(/[,，;；\n]+/).map(s => tokenKey(s).replace(/[-_\s]+/g, ' ').trim()).filter(Boolean);
+  if (!parts.length) return true;
+  if (parts.some(p => HAIRLESS_RE.test(p))) return true;
+  return parts.some(p => {
+    if (BANGS_ONLY_RE.test(p) && !/\b(?:hair|bob|cut|ponytail|twintails|braid|bun|updo|waves|curls|ringlets)\b/.test(p)) {
+      return false;
+    }
+    return HAIR_CONTOUR_RE.test(p) || HAIR_STYLES.some(style => style.keys.some(k => p.includes(tokenKey(k))));
+  });
+}
+
+export function ensureHairContour(hair: string): string {
+  const parts = hair.split(/[,，;；\n]+/).map(s => s.trim()).filter(Boolean);
+  if (!parts.length) return hair.trim();
+  const validEn = parts.filter(p => /[a-z]{2,}/i.test(p) && !/\b[cwse]\d+\b/i.test(p));
+  if (validEn.length < 2) return hair.trim();
+  const hasBangs = validEn.some(p => BANGS_ONLY_RE.test(tokenKey(p)));
+  const hasLength = validEn.some(p => /\b(?:(?:very |extra )?(?:long|short)|medium|(?:shoulder|collarbone|waist|hip|chin)[- ]length) hair\b/i.test(tokenKey(p)));
+  if (!hasBangs || !hasLength || hasHairContour(validEn.join(', '))) return hair.trim();
+  return `${hair.trim()}, straight hair`;
+}
+
 export function normalizeAppearanceForRender(tags: readonly string[]): string[] {
   return tags.map(tag => tag.replace(/\bloose low ponytail\b/gi, 'low ponytail')
     .replace(/\bpetite(?: slender)?(?= (?:build|figure|body|physique|stature)\b|$|,)/gi, 'slender'));

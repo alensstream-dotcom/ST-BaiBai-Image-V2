@@ -639,6 +639,22 @@
   4. **低信息同场同姿连拍诊断与高置信保守去重**：新建 `src/v3/shotQuality.ts` 接入 `pipeline.ts`，仅在整楼模式下对同世界同场同人同机位同景别同服装且双方均无动作/道具/情绪转折的重复站坐照删后者（不回滚任何状态，不跌破 `minShots`），诊断记录入 `stats.redundantShotsSkipped`。
 - **验证**：预算全绿（`4491/4481/3062`）、21/21 `promptSemanticContract` & 24/24 `baselineRequestParity` 全绿、`npm run typecheck` 0 错、`npm test` 全绿、`npm run build`（`3.6.8`）通过、三重真实回放零退化。
 
+### 【版本 v3.6.9】36 楼 197 图深度目审 + NAI 4.5 两轮 12 张实机出图闭环修复
+
+- **实测样本**：`bbi-被性爱征服的爱情（1-380全）-F1-F50-36floors-20270102-2132.zip`（36 楼 / 197 图，副 API `ggaa / deepseek-v4.1-flash`，生图 `NAI 4.5 Full`，`minImages=0, maxImages=6`）。
+- **双大脑协作**：`gpt-6.3-astra (xhigh, read-only)` 架构盲审 7 大实测问题 + 米米全量落地修复、补齐 `src/v3/v369AuditRegression.test.ts` 并使用插件原装 `generateNaiImage` 直连用户活跃 NAI 4.5 Full 方案完成两轮 12 张实机出图与视觉迭代验收。
+- **核心修复（0 动 `prompts.ts` 与外审/传输层）**：
+  1. **白衬衫穿透吊带根治（75→0）**：`storyStore.ts` 新增 `isUpperInnerSlotTag()` 专供 `composer.ts::visibleInnerwear()` 判定，隐藏闭合外衣下的 `camisole/slip/chemise/tank top/tube top`（完整保留 `top` 槽外穿吊带与 `silk undershirt` 契约）。
+  2. **状态废词清零（80+→0）与全裸卧床脱拖鞋**：`storyStore.ts::stableStateTags()` 精准拦截 `clean/neat/formal/work/casual/sporty/sexy/dressed/sleepwear/homewear/home pajamas/school uniform/pleated skirt outfits`；`clothingCompiler.ts` + `composer.ts` 对全裸卧床/浴室姿态自动隐藏存储 `footwear`（保留站床边与显式穿鞋场景）。
+  3. **男角无脸真正生效 + 清除 26 帧腕表泄漏**：`composer.ts` 对本角 `faceless male / head out of frame` 剥离 `body.eyes` 与面部特征（`head out of frame` 同步清发与头饰）；`storyStore.ts::isNonPermanentExtra()` 拦截腕表不再污染永久 `body.extra`。
+  4. **交互语法前修复 + 女抱男背后抱防双男分裂**：`protocol.ts` 新增 `repairInteractionTag()` 在 `Cxx→another` 替换前修复倒装与嵌 ID 形态（`headpat target#C10`、`kiss source#C10`、`source#C10 kiss`、`kiss source#C10 target#C08`）并补齐 `hugging from behind→hug from behind` / `headpatting→headpat` / `pushing→push` 别名自动配对；`composer.ts` 禁止将女抱男逆向 `hug from behind` 提拔进 Base（实图验证彻底消除 NAI 分裂双男）。
+  5. **身份与发型/睡衣连续性加固**：`storyStore.ts::buildStage1Memory()` 保留近期活跃未定名占位女角（≤2 名，不超 1500 字预算）防真名揭晓时分裂新建；`appearancePool.ts` 新增 `ensureHairContour()` 对有发长+刘海却缺轮廓词的女角幂等补 `straight hair`（实图验证小李不再同楼飘盘发）；`storyStore.ts` `finalizeColors` 与同楼 `rejectedSameOccasion` 阻断后续 `mode:patch` 复述被拒臆造款式覆写 `O01`。
+  6. **单女 `vaginal fluid` 幻影男块修复 + `shotQuality.ts` 调优**：`composer.ts` 修复 `vaginal(?! fluid\b)` 避免单女潮喷误触发 `ensureIntimateMaleAnchors` 合成男角，并清洗单女无男线索镜头里误抄的 `pov crotch / penis`；`shotQuality.ts` 精简宽泛静态强动作词、增强场景前缀/书桌归一并支持静态对话肖像兜底。
+  7. **两轮 12 张 NAI 4.5 Full 真图实测反哺 `D94 / D95 / D96` 与教室举手逻辑**：
+     - Round 1（8 张）：实图验证 `T2` 白衬衫去吊带、`T3` 男主无脸去手表、`T5` 小李直发锁定、`T6` 卧床光脚去拖鞋 100% 治愈；同时实图抓出 `T1` 教室举手因 `pov + hand up` 退化大头贴竖食指、`T4` Base 提拔 `hug from behind` 分裂双男、`T7` 泼水 `full body` 摔跪多杯、`T8` 正面 `pov` 呛水倒灌回杯口 4 个真机构图雷区。
+     - Round 2（4 张复验）：实图验证 `R2_T1` 教室坐椅桌后直举右臂过头顶、`R2_T4` 女从背后抱唯一无脸男零分裂、`R2_T7` 单杯站姿踉跄泼湿西裤、`R2_T8` 三分之四侧角降杯向前喷水全数清晰过关，并将黄金配方固化进 `composer.ts` 与 `directorExemplarLibrary.ts`（`D94/D95/D96`）。
+- **验证**：`npm run typecheck` 0 错、`npm test` **125/125 文件（3,828 passed | 3 skipped）**、`npm run build`（`3.6.9`）通过；50 楼黄金（298 帧 9/9=0）、44 楼连续性、36 楼 F29–F35（42 镜全项=0）三重真实回放 + 两轮 12 张 NAI 4.5 真图验收全绿。
+
 ---
 
 ## 五、新版本实测追加模板（下次实测直接复制使用）

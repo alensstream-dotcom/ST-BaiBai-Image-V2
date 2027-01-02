@@ -268,11 +268,12 @@ const BODY_PART_TAIL = /^(?:and )?(?:face|cheeks?|neck|collarbone|clavicle|shoul
 const MEDICAL_AID = /\b(?:(?:walking |forearm |underarm )?crutch(?:es)?|(?:(?:arm|leg|wrist|foot|ankle) )?in (?:a )?(?:plaster |medical )?cast|plaster cast|cast on (?:arm|leg|wrist|hand)|wheelchair|arm sling|neck brace|iv drip|medical brace|splint|stethoscope(?: around neck)?|walking stick|cane)\b/;
 const OCCUPATION_TITLE = /^(?:(?:hospital|clinic|female|male|young|senior|chief|head|private|personal|high school|middle school|college|university|office|company|boutique|store|shop|massage|medical|school|male|department) )*(?:doctor|physician|surgeon|nurse|teacher|professor|instructor|student|schoolgirl|schoolboy|secretary|assistant|boss|ceo|manager|director|waiter|waitress|clerk|cashier|salesperson|receptionist|guard|policeman|policewoman|police officer|officer|worker|laborer|therapist|apprentice)$/;
 const CARRY_BAG = /\b(?:(?:school |student |canvas |leather |small |large |designer |black |white |brown )?(?:backpacks?|school ?bags?|handbags?|shoulder bags?|tote bags?|crossbody bags?|briefcases?|suitcases?|luggage|umbrellas?))\b/;
+const WATCH_EXTRA = /(?:^| )(?:wrist ?|smart ?|pocket )?watch(?:es)?$|(?:手表|腕表)$/;
 const PRIVATE_ANATOMY = /\b(?:(?:sparse |trimmed |neat |small triangle of |shaved |hairless )?pubic hair|(?:pink |dark |erect |hard |small |large |puffy )?nipples?|areolas?|pussy|vulva|clitoris|labia|vagina|anus|penis|cock|dick|erect penis|erection|testicles|scrotum|genitals?)\b/;
 
 export function isNonPermanentExtra(tag: string): boolean {
   const key = words(tag);
-  return MEDICAL_AID.test(key) || OCCUPATION_TITLE.test(key) || CARRY_BAG.test(key);
+  return MEDICAL_AID.test(key) || OCCUPATION_TITLE.test(key) || CARRY_BAG.test(key) || WATCH_EXTRA.test(key);
 }
 
 export function isPrivateAnatomy(tag: string): boolean {
@@ -396,12 +397,14 @@ function isStableTag(tag: string) {
 }
 
 const NON_VISUAL_STATUS = /^(?:(?:early|newly|recently|secretly|possibly) )?pregnant$|^early pregnancy$/;
+const WARDROBE_STATE_NOISE = /^(?:clean|neat|tidy|formal|work|casual|sporty|sexy|daily|everyday|normal|ordinary|dressed|home ?wear|sleep ?wear|lounge ?wear|home pajamas?|school uniforms?|pleated skirt outfits?)$/;
 
 export function stableStateTags(value: string) {
   return splitVisualTags(value).filter(tag => {
     const key = words(tag);
-    // 只在状态槽中接受已拉下的裤子，仍过滤 pulling down 等进行中的动作。
-    return key === 'pulled down pants' || (isStableTag(tag) && !NON_VISUAL_STATUS.test(key) && !isTransientExpression(tag));
+    // 只在状态槽中接受已拉下的裤子，仍过滤 pulling down 等进行中的动作与纯元数据/风格废词。
+    return key === 'pulled down pants'
+      || (isStableTag(tag) && !NON_VISUAL_STATUS.test(key) && !WARDROBE_STATE_NOISE.test(key) && !isTransientExpression(tag));
   });
 }
 
@@ -720,6 +723,18 @@ const PURE_BOTTOM_INNER = (key: string) => /\b(?:panties|thong|briefs|boxers|und
 export function isPureInnerwear(tag: string, slot?: 'top' | 'bottom') {
   const key = words(tag);
   return (slot !== 'bottom' && PURE_TOP_INNER(key)) || (slot !== 'top' && PURE_BOTTOM_INNER(key));
+}
+
+const INNER_SLOT_TOP = /(?:^| )(?:cami(?:sole)?s?|slips?|chemises?|(?:tank|tube) tops?)$/;
+
+/** 专用于 innerwear 槽的上身遮挡判定：白衬衫内搭吊带/打底衫在闭合并完整穿衣时必须隐藏，而不影响外穿在 top 槽的吊带。 */
+export function isUpperInnerSlotTag(tag: string): boolean {
+  if (isPureInnerwear(tag, 'top')) return true;
+  const key = words(tag).replace(/[-_\s]+/g, ' ').trim();
+  const match = INNER_SLOT_TOP.exec(key);
+  return !!match
+    && !OUTER_GARMENT.test(key.slice(0, match.index))
+    && !/(?:^| )(?:non|anti|half|waist) slip$/.test(key);
 }
 
 export function isPureLegwear(tag: string) {
@@ -1403,8 +1418,14 @@ function finalizeColors(
     } else if (!sources[slot] || extractGarmentColor(patch[slot] ?? '')) {
       sources[slot] = patch.source === 'inferred' || patch.source === 'template' ? 'inferred' : 'explicit';
     }
-    if (preset && (preset[slot] === raw || (preset.slotColorSources?.[slot] === 'inferred'
-      && sources[slot] === 'explicit' && patch.mode !== 'use_preset'))) {
+    const presetSlot = preset?.[slot] ?? '';
+    const sameGarmentType = (a: string, b: string) => {
+      const stripColor = (v: string) => words(v).replace(new RegExp('\\b' + extractGarmentColor(v) + '\\b', 'gi'), '').replace(/\s+/g, ' ').trim();
+      const sa = stripColor(a), sb = stripColor(b);
+      return !!sa && !!sb && (sa === sb || sa.endsWith(sb) || sb.endsWith(sa));
+    };
+    if (preset && (presetSlot === raw || (patch.mode !== 'use_preset' && preset.slotColorSources?.[slot] === 'inferred'
+      && sources[slot] === 'explicit' && sameGarmentType(presetSlot, outfit[slot])))) {
       preset[slot] = outfit[slot];
       (preset.slotColorSources ??= {})[slot] = sources[slot];
     }
@@ -1787,7 +1808,9 @@ export class V3StoryStore {
     }
     const story = trim(targetText);
     const hits = [];
+    const hitIds = new Set<string>();
     const looks: string[] = [];
+    const unnamedCandidates: Array<{ person: IdentityRecord; updatedAt: number; body?: BodyRecord; ref?: { worldId: string; body: BodyRecord } }> = [];
     let references: ReturnType<typeof referenceBodies> | undefined;
     for (const person of this.identities.values()) {
       const names = [person.canonical, ...person.aliases].filter(name => name && story.includes(name)
@@ -1795,6 +1818,15 @@ export class V3StoryStore {
       const key = person.id + '@' + worldId;
       const local = this.bodies.get(key);
       if (!names.length) {
+        if (worldId && person.gender === 'girl' && (isPlaceholderCanonical(person.canonical) || person.provisional)) {
+          const w = this.wardrobes.get(key);
+          const updatedAt = w?.updatedAt ?? 0;
+          if (!currentFloor || updatedAt === 0 || currentFloor - updatedAt <= 3) {
+            const body = local && LOOK.some(k => local[k]) ? local : undefined;
+            if (!body) references ??= referenceBodies(this.bodies);
+            unnamedCandidates.push({ person, updatedAt, body, ref: body ? undefined : references?.get(person.id) });
+          }
+        }
         if (worldId && person.gender === 'girl' && local?.hair.trim()) {
           const hair = clip(local.hair.replace(/[\s|]+/g, ' ').trim(), 40);
           const glasses = /(?:^|[,，;；])\s*(?:glasses|眼镜|戴眼镜)\s*(?:[,，;；]|$)/i.test(local.extra);
@@ -1802,6 +1834,7 @@ export class V3StoryStore {
         }
         continue;
       }
+      hitIds.add(person.id);
       const body = local && LOOK.some(k => local[k]) ? local : undefined;
       if (!body) references ??= referenceBodies(this.bodies);
       const ref = body ? undefined : references?.get(person.id);
@@ -1827,6 +1860,21 @@ export class V3StoryStore {
       hits.push({ label, detail, index: Math.min(...names.map(n => story.indexOf(n))) });
     }
     hits.sort((a, b) => a.index - b.index);
+    // 近期未揭晓真名的占位女角（最多 2 名）即使本楼正文改叫真名不再提旧占位词，仍须暴露给 Stage1 以防另建重名分裂。
+    const recentUnnamed = unnamedCandidates
+      .filter(c => !hitIds.has(c.person.id))
+      .sort((a, b) => b.updatedAt - a.updatedAt || a.person.id.localeCompare(b.person.id))
+      .slice(0, 2);
+    for (const { person, body, ref } of recentUnnamed) {
+      const aliasNote = person.aliases.length ? '别名:' + person.aliases.slice(0, 3).join('/') : '';
+      const activeBody = body ?? ref?.body;
+      const lookBrief = activeBody ? clip([activeBody.hair, activeBody.eyes].filter(Boolean).join(', '), 80) : '';
+      hits.push({
+        label: [person.id, person.canonical].join(' '),
+        detail: [person.gender, `待定名占位(本楼若揭晓真名须复用${person.id}禁新建)`, aliasNote, lookBrief].filter(Boolean).join(' | '),
+        index: Number.MAX_SAFE_INTEGER,
+      });
+    }
     // 优先容纳所有命中实体的 ID 和名字，再分配剩余预算，按 UTF-16 长度计数。
     const limit = 1500;
     const header = lines.filter(Boolean).join('\n');
@@ -2149,6 +2197,8 @@ export class V3StoryStore {
     }
 
     const changes = new Map<EventPlan, DesignChange[]>();
+    // 记录同楼刚刚被 reusedSameOccasionPreset 拦下的臆造衣槽，防止后续 state_change / mode:"patch" 复述同一批被拒单品偷渡换装！
+    const rejectedSameOccasion = new Map<string, Partial<Record<typeof CORE[number], string>>>();
     const forgetCarried = () => {
       for (const [key, outfit] of this.wardrobes) {
         const accessory = persistentAccessories(outfit.accessory);
@@ -2195,14 +2245,37 @@ export class V3StoryStore {
           bodies.set(key, mergeBody(bodies.get(key) ?? this.bodies.get(key), patch, preserveHairEyes, allowExplicitOverwrite));
         }
       }
-      for (const [ref, patch] of Object.entries(event.wardrobePatch ?? {})) {
+      for (const [ref, rawPatch] of Object.entries(event.wardrobePatch ?? {})) {
         const key = resolve(ref) + '@' + worldId;
         const old = outfits.get(key) ?? this.wardrobes.get(key);
         const currentCloset = eventClosets.get(key) ?? this.closets.get(key);
+        let patch = rawPatch;
+        const rejected = rejectedSameOccasion.get(key);
+        if (rejected && (!patch.mode || patch.mode === 'patch') && !patch.usePreset) {
+          let filtered: WardrobePatchInput | null = null;
+          for (const slot of CORE) {
+            const incoming = trim(patch[slot] ?? '');
+            if (incoming && rejected[slot] && words(incoming) === rejected[slot]) {
+              filtered ??= { ...patch };
+              delete filtered[slot];
+            }
+          }
+          if (filtered) patch = filtered;
+        }
         // mergeWardrobe 会丢弃否定词。仅给本事件的镜头保留摘镜信号，不写入跨楼状态。
         if (!patch.clearState && !patch.clearSlots?.includes('state') && patch.mode !== 'undress_all'
           && patch.state?.flatMap(visualFragments).some(isAbsentEyewear)) eyewearOff.add(key);
         const { outfit, details, reusedSameOccasionPreset } = mergeWardrobeDetails(old, patch, floor, currentCloset, current.era);
+        if (reusedSameOccasionPreset) {
+          const blocked: Partial<Record<typeof CORE[number], string>> = {};
+          for (const slot of CORE) {
+            const incoming = trim(rawPatch[slot] ?? '');
+            if (incoming && words(incoming) !== words(outfit[slot])) blocked[slot] = words(incoming);
+          }
+          if (Object.keys(blocked).length) rejectedSameOccasion.set(key, blocked);
+        } else if (patch.mode === 'replace_all' || patch.mode === 'use_preset' || patch.usePreset) {
+          rejectedSameOccasion.delete(key);
+        }
         // 缺档表示未知，首次仅有占位的补丁不能被投影成已脱衣。
         if (old || patch.mode === 'undress_all' || hasOutfitDetails(outfit)) {
           if (!eventClosets.has(key) && currentCloset) {

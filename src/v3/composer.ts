@@ -2,13 +2,13 @@ import { normalizeEverydayMotion } from './actionFacts';
 import {
   type ObserverProjection, resolvePropOwnership, analyzeNonInteractiveObserver, classifyEyeVisibility, stripCoveredNl, stripHiddenEyeTags, isHiddenEyeDetail, isEyeOcclusionCue,
   contactKey, hasPairInteractionCue, isPartialObserverBlock, isRemoteObserverFraming,
-  isSingleHand, isViewerDirected, lintAndFixFrame, normalizeInteractionTag, observerCues, stripViewerGazeNl, VIEWER_GAZE_TAG_RE,
+  isSingleHand, isViewerDirected, lintAndFixFrame, normalizeInteractionTag, observerCues, repairInteractionTag, stripViewerGazeNl, VIEWER_GAZE_TAG_RE,
   type ImageInsertion,
 } from '@/autoTag/protocol';
 import { reconcileBodyCrop, isClosedEyeCue, isBackViewEyeDetail, parseHorizontalSlot, resolveBackViewEyeVisibility, keepUncertainEyeTag } from '@/autoTag/frameGeometry';
 import { isColorTrait, tokenKey } from '@/autoTag/visibilityMask';
 import { scrubVisualNl, scrubVisualTags } from '@/autoTag/visualEffects';
-import { normalizeAppearanceForRender, expandSafeBustTags, explicitHairLength, hairLength, inferTiedHairAnchor } from './appearancePool';
+import { ensureHairContour, normalizeAppearanceForRender, expandSafeBustTags, explicitHairLength, hairLength, inferTiedHairAnchor } from './appearancePool';
 import { rewriteActorNames } from './actorNameRewriter';
 import { assignObservedPairTextPositions, assignTrioPositions, analyzeFrameIntent, isFramingTag as isShot, isOverheadFraming, selectedSentence } from './frameIntent';
 import { cleanTiedHairContour, deriveRenderHair, hasNativeHairAnchor, frameHair, hasTiedHairChange, isLooseHairChange, isLooseHairTip, isSelfHairChange } from './hairProjection';
@@ -34,7 +34,7 @@ import {
 } from './clothingCompiler';
 import {
   APRON_WEAR, cleanBodyFragments, everydayClothes, hasEyewear, HOSPITAL_WEAR, isAbsentEyewear, isAbsentItem, isGenericGarment,
-  isNonPermanentExtra, isPrivateAnatomy, isPureInnerwear, isPureLegwear, isKinshipClonePhrase, isEnglishVisualTag, isVisualFragment, mergeWardrobe,
+  isNonPermanentExtra, isPrivateAnatomy, isPureInnerwear, isPureLegwear, isUpperInnerSlotTag, isKinshipClonePhrase, isEnglishVisualTag, isVisualFragment, mergeWardrobe,
   OUTER_GARMENT, SLEEPWEAR, SLOTS, splitVisualTags as split, stableStateTags, stripBraFromInnerwear, SWIMWEAR, visualFragments,
 } from './storyStore';
 import type {
@@ -128,13 +128,27 @@ function normalizePartialUnderwaterTags(tags: string[]): string[] {
   }
   return changed ? mapped : tags;
 }
-function motionTags(value: string, rewrite: (text: string) => string, removed: string[]) {
+function motionTags(
+  value: string,
+  rewrite: (text: string) => string,
+  removed: string[],
+  actorId?: string,
+  castIds?: readonly string[],
+) {
   return visualFragments(value).flatMap(tag => {
     if (/^(?:source|target|mutual)#\s*[cwse]\d+$/.test(tokenKey(tag))) {
       cleanInteraction(tag, removed);
       return [];
     }
     const first = tag.replace(/(?<!\bmore)[ _]+or[ _]+.*?(?=::$|$)/i, '');
+    if (first.includes('#')) {
+      const repaired = repairInteractionTag(first, actorId, castIds);
+      if (!repaired) {
+        if (!removed.includes(first)) removed.push(first);
+        return [];
+      }
+      return cleanInteraction(rewrite(repaired), removed);
+    }
     return cleanInteraction(rewrite(first), removed);
   }).filter(tag => isVisualFragment(tag) && !isShot(tokenKey(tag)) && !ORIENTATION.test(tokenKey(tag)));
 }
@@ -401,7 +415,7 @@ function visibleInnerwear(tags: string[], { outer, dress, top, bottom }: Wardrob
   const hideTop = hasOuterTop && !UPPER_EXPOSED.test(text);
   const braRemoved = UPPER_INNER_ABSENT.test(text) && !/\b(?:bra visible|wearing bra|showing bra|exposed bra)\b/.test(text);
   const normalized = braRemoved ? tags.flatMap(tag => split(stripBraFromInnerwear(tag))) : tags;
-  return normalized.filter(tag => !(hideBottom && isPureInnerwear(tag, 'bottom')) && !(hideTop && isPureInnerwear(tag, 'top')));
+  return normalized.filter(tag => !(hideBottom && isPureInnerwear(tag, 'bottom')) && !(hideTop && isUpperInnerSlotTag(tag)));
 }
 
 const directedLowerFocus = (tags: readonly string[]) =>
@@ -424,6 +438,12 @@ function outfitTags(
   const cropFeet = cropBottom && !footFocus;
   // 缺档表示未知。主衣槽全空时，鞋袜和配饰仍按同一套景别规则投影。
   const bedding = coveredByBedding([setting, action, actorNl, ...motion]);
+  const actorPoseText = [action, actorNl, ...motion].map(tokenKey).join(', ');
+  const standingBesideBed = /\bstanding (?:beside|by|next to|near) (?:the |a )?bed\b|站在床边|立在床边/.test(actorPoseText);
+  const directBedBath = /\b(?:in|on) (?:(?:a|the) )?bed\b|\b(?:in (?:the )?(?:bath(?:tub)?|shower)|taking a (?:bath|shower))\b|(?:躺|坐|趴|跪|睡)在?床上|床上(?:躺|坐|趴|跪|睡)|洗澡|泡澡|淋浴/.test(actorPoseText);
+  const lyingInBedRoom = /\b(?:bed|bedsheets?|mattress|bathtub|shower)\b/.test(setting)
+    && /\b(?:lying|lying on back|lying on side|lying on stomach|reclining|on all fours)\b/.test(actorPoseText);
+  const bedOrBathPose = !standingBesideBed && (directBedBath || lyingInBedRoom);
   const cues = [...motion, ...state].map(tokenKey);
   const bare = cues.find(isBare);
   const hasBottom = !!wardrobe && LOWER_GARMENT.test(tokenKey(wardrobe.bottom));
@@ -465,7 +485,7 @@ function outfitTags(
     }
     const compiled = compileWardrobeForFrame({
       wardrobe,
-      garmentItemsBySlot, bedding,
+      garmentItemsBySlot, bedding, bedOrBathPose,
       framing,
       footFocus,
       backView,
@@ -818,6 +838,36 @@ interface CharacterCompileResult {
   inferredHair?: ReturnType<typeof deriveRenderHair>['inferred'];
 }
 
+function tiedChangeInputHas(changes: readonly string[]): boolean {
+  return hasTiedHairChange(changes);
+}
+
+const CLASSROOM_HAND_RAISE_RE = /举手|举起(?:一只|左|右)?手.{0,8}(?:回答|发言|提问)|\brais(?:e[sd]?|ing) (?:(?:a|her|his|one|left|right) ){0,2}hand\b/i;
+const CLASSROOM_VENUE_RE = /课堂|教室|课桌|讲台|\b(?:class(?:room)?|school desk|wooden desk|desk)\b/i;
+const CLASSROOM_HAND_RAISE_EXCLUDE_RE = /敬礼|遮眼|挥手|捂嘴|双手|抓住.{0,6}手|伸手抓|\b(?:salute|saluting|shielding (?:her |his )?eyes|waving|covering (?:her |his )?mouth|both arms up|grabbing .{0,20}hand|reaching for|reaching out to grab)\b/i;
+const CLASSROOM_MISLEADING_TAG_RE = /^(?:sitting at desk|open hand|outstretched arm|toward (?:the )?viewer)$/;
+
+function isClassroomHandRaise(
+  sentence: string | undefined,
+  action: string,
+  baseNl: string,
+  scene: readonly string[],
+  actorTags: readonly string[],
+): boolean {
+  const ctx = [sentence ?? '', action, baseNl, ...scene, ...actorTags].join(', ');
+  if (!CLASSROOM_HAND_RAISE_RE.test(ctx) || !CLASSROOM_VENUE_RE.test(ctx)) return false;
+  if (CLASSROOM_HAND_RAISE_EXCLUDE_RE.test(ctx)) return false;
+  return /\b(?:sitting|seated|desk)\b|坐|课桌/.test(ctx);
+}
+
+export function normalizeClassroomHandRaise(tags: readonly string[], enabled: boolean): string[] {
+  if (!enabled) return [...tags];
+  const filtered = tags.filter(t => !CLASSROOM_MISLEADING_TAG_RE.test(tokenKey(t)));
+  const keys = new Set(filtered.map(tokenKey));
+  const additions = ['sitting on chair', 'behind desk', 'arm up', 'hand up'].filter(tag => !keys.has(tag));
+  return [...filtered, ...additions];
+}
+
 function characterTags(
   person: FramePerson, motion: string[], framing: string, footFocus: boolean, eyewearOff: boolean,
   frameText = '', setting = '', dropAmbiguousMirror = false, backView = false, castCount = 1,
@@ -829,6 +879,10 @@ function characterTags(
   const garments = new Set(wardrobe ? SLOTS.flatMap(slot => split(wardrobe[slot])).map(tokenKey) : []);
   const lead = characterLead(person);
   const actions = motion.map(tokenKey);
+  const hideHead = actions.some(key => /^head out of frame$/.test(key));
+  const hideFace = hideHead || actions.some(key => /^faceless(?: (?:male|female))?$/.test(key));
+  const FACIAL_DETAIL_RE = /\b(?:(?:round|oval|heart[- ]shaped|angular) face|sharp jawline|high nose bridge|full cheeks|defined cheekbones|lipstick|lip gloss|freckles|beauty mark|glasses|eyeglasses|spectacles|sunglasses)\b/;
+  const HEAD_ACCESSORY_RE = /\b(?:hairpin|hair clip|hair ribbon|headband|hairband|scrunchie|hair stick|beret|hair ornament|earrings?|ear cuff|hair bow)\b/;
   const awake = actions.some(key => AWAKE.test(key)) && !actions.some(key => ASLEEP.test(key));
   const freeArms = actions.some(key => FREE_ARM_ACTION.test(key)) && !actions.some(key => RESTRAINT_CUE.test(key));
   const state = (wardrobe?.state ?? []).flatMap(stableStateTags).filter(tag => {
@@ -836,9 +890,14 @@ function characterTags(
     return !(awake && ASLEEP.test(key)) && !(freeArms && RESTRAINT_STATE.test(key));
   });
   const changes = [...motion, ...state];
-  const renderedHair = deriveRenderHair(body?.hair ?? '', changes, projection?.renderHairAnchors ?? false);
+  const otherBodyText = [body?.body, body?.extra].filter(Boolean).join(', ');
+  const baseHairText = person.gender === 'girl' && !tiedChangeInputHas(changes) && body?.hair
+    && !/\b(?:ponytail|twintails|twin braids|braids?|hair bun|buns?|updo|bob cut|wavy hair|curly hair)\b/i.test(otherBodyText)
+    ? ensureHairContour(body.hair)
+    : (body?.hair ?? '');
+  const renderedHair = deriveRenderHair(baseHairText, changes, projection?.renderHairAnchors ?? false);
   const tiedChange = hasTiedHairChange(changes);
-  const hair = renderedHair.tags.filter(english);
+  const hair = hideHead ? [] : renderedHair.tags.filter(english);
   const safeHair = guardHair(hair, removedHairConflicts);
   const fixedEyeColor = !!body?.eyes && split(body.eyes).some(tag => isEyeColorTrait(tokenKey(tag)));
   const fixedSkin = skinToneGroup(body?.body);
@@ -905,9 +964,9 @@ function characterTags(
     castCount, supportingMale,
     lead: lead === 'other' ? '' : lead,
     hair: normalizeAppearanceForRender(hair.filter(visible)),
-    eyes: !closed && !projection?.hideEyes && body ? split(body.eyes).map(safeEye).filter(visible) : [],
-    body: normalizeAppearanceForRender(expandSafeBustTags(normalizeBodySkinTags(cleanBodyFragments(body?.body))).filter(visible)),
-    extra: cleanBodyFragments(body?.extra).filter(visible),
+    eyes: !hideFace && !closed && !projection?.hideEyes && body ? split(body.eyes).map(safeEye).filter(visible) : [],
+    body: normalizeAppearanceForRender(expandSafeBustTags(normalizeBodySkinTags(cleanBodyFragments(body?.body))).filter(t => visible(t) && (!hideFace || !FACIAL_DETAIL_RE.test(tokenKey(t))))),
+    extra: cleanBodyFragments(body?.extra).filter(t => visible(t) && (!hideFace || !FACIAL_DETAIL_RE.test(tokenKey(t))) && (!hideHead || !HEAD_ACCESSORY_RE.test(tokenKey(t)))),
     outfit: outfit.filter(visible),
     accessories: compiledOutfit.accessories,
     clothingTrimmed: compiledOutfit.budgetTrimmed,
@@ -1002,8 +1061,13 @@ export function promoteActionAnchors(baseTag: string, characters: readonly { tag
     && !base.some(tag => tag.includes(',') && tokenKey(tag).split(/, */).includes(key))
     && !observer?.tags.some(tag => tokenKey(tag).replace(/^\w+#/, '') === key)) : [];
 
+  const isGirlHuggingBoyFromBehind = cast.length === 2
+    && ((cast[0].has('girl') && cast[0].has('source#hug from behind') && !cast[1].has('girl') && cast[1].has('target#hug from behind'))
+      || (cast[1].has('girl') && cast[1].has('source#hug from behind') && !cast[0].has('girl') && cast[0].has('target#hug from behind')));
   const paired = cast.length === 2
-    ? DUAL_PAIRED_GLOBAL_ACTIONS.filter(action => pairedAction(action, cast[0], cast[1]))
+    ? DUAL_PAIRED_GLOBAL_ACTIONS.filter(action =>
+      !(isGirlHuggingBoyFromBehind && action === 'hug from behind')
+      && pairedAction(action, cast[0], cast[1]))
     : [];
   const shared = (cast.length === 1 ? SOLO_GLOBAL_ACTIONS : MULTI_SHARED_ACTIONS)
     .filter(action => cast.every(tags => tags.has(action)));
@@ -1169,8 +1233,8 @@ const MALE_NON_SUPINE_POSTURE = /\b(?:sitting|seated|standing|kneeling|crouching
 const SEATED_COWGIRL_CONTEXT = /\b(?:toilet(?: seat)?|toilet stall|chair|office chair|armchair|sofa|couch|bench|car seat|backseat|driver seat|sitting on (?:the )?(?:toilet|chair|sofa|couch|bench|seat)|seated (?:man|boy|male|on))\b|马桶|坐便器|椅子|办公椅|沙发|座椅|盘坐|盘膝/;
 const SUPINE_COWGIRL_CONTEXT = /\b(?:lying on back|lying on (?:the )?bed|lying down|on bed|bedsheets?|mattress)\b|仰躺|平躺|躺在床上/;
 const CLOTHED_OR_BULGE = /\b(?:clothed sex|dry humping|through clothes|over clothes|grinding|frottage|bulge|tenting|erection under clothes|(?:pants|shorts|trousers) bulge)\b/;
-const DIRECT_EXPOSED_MALE_ACT = /\b(?:vaginal|anal|deep penetration|fellatio|deepthroat|imminent oral|licking penis|holding penis|looking at penis|handjob|footjob|two-footed footjob|paizuri|thighjob|armpit sex|nursing handjob|cowgirl(?: position)?|reverse cowgirl|missionary|doggystyle|sex from behind|standing sex|mating press|suspended congress|spooning|69|pov crotch)\b/;
-const MALE_PENETRATION_OR_STRADDLE = /\b(?:cowgirl(?: position)?|reverse cowgirl|missionary|doggystyle|sex from behind|standing sex|mating press|suspended congress|spooning|vaginal|anal|69|deep penetration)\b/;
+const DIRECT_EXPOSED_MALE_ACT = /\b(?:vaginal(?! fluid\b)|anal|deep penetration|fellatio|deepthroat|imminent oral|licking penis|holding penis|looking at penis|handjob|footjob|two-footed footjob|paizuri|thighjob|armpit sex|nursing handjob|cowgirl(?: position)?|reverse cowgirl|missionary|doggystyle|sex from behind|standing sex|mating press|suspended congress|spooning|69|pov crotch)\b/;
+const MALE_PENETRATION_OR_STRADDLE = /\b(?:cowgirl(?: position)?|reverse cowgirl|missionary|doggystyle|sex from behind|standing sex|mating press|suspended congress|spooning|vaginal(?! fluid\b)|anal|69|deep penetration)\b/;
 const MALE_ORAL_MANUAL_DIRECT = /\b(?:fellatio|deepthroat|imminent oral|licking penis|holding penis|looking at penis|handjob|footjob|two-footed footjob|paizuri|thighjob|armpit sex|nursing handjob|penis|erection)\b/;
 const MALE_GARMENT_PRESENT = /\b(?:pants|shorts|trousers|jeans|uniform|suit|shirt|t-?shirt|jacket|coat|sweater|hoodie)\b/;
 
@@ -1364,7 +1428,13 @@ export function composeFrameFromSnapshot(
       else if (hasHe && !hasShe) person = { ...person, gender: 'boy' };
     }
     // 在否定词和状态被过滤前取信号，兼容直接传入的旧镜头。绝不修改档案或共享快照。
-    const rawMotion = motionTags(scrubVisualTags((actor?.motion ?? []).join(', '), removedEffects), rewrite, removedInvalidInteractions);
+    const rawMotion = motionTags(
+      scrubVisualTags((actor?.motion ?? []).join(', '), removedEffects),
+      rewrite,
+      removedInvalidInteractions,
+      person.id,
+      characters.map(c => c.id),
+    );
     const actorNl = scrubVisualNl(actor?.nl ?? '', removedEffects);
     const eyewearOff = person.eyewearOff || rawMotion.some(isAbsentEyewear)
       || (person.wardrobe?.state ?? []).some(value => visualFragments(value).some(isAbsentEyewear));
@@ -1448,14 +1518,18 @@ export function composeFrameFromSnapshot(
     const effectiveVisible = observerPolicy.stripViewerGaze
       ? visible.filter(t => !VIEWER_GAZE_TAG_RE.test(tokenKey(t)))
       : visible;
+    const handRaiseNormalized = normalizeClassroomHandRaise(
+      effectiveVisible,
+      isClassroomHandRaise(selectedSentence(snapshot.pos, segmented), snapshot.action, sceneNl, projectedScene, effectiveVisible),
+    );
     // 逐角色独立判背影：同帧中仅一方背对镜头时，绝不把另一名正面角色的领结/胸针误删！
-    const actorBackView = isBackViewFrame(projectedScene, effectiveVisible);
-    const eyeView = resolveBackViewEyeVisibility(projectedScene, effectiveVisible, nl);
+    const actorBackView = isBackViewFrame(projectedScene, handRaiseNormalized);
+    const eyeView = resolveBackViewEyeVisibility(projectedScene, handRaiseNormalized, nl);
     const hideEyes = eyeView === 'hidden';
     const requiredSlots = intent.requiredSlots.filter(requirement => requirement.actorId === person.id)
       .flatMap(requirement => requirement.slots);
     const compiled = characterTags(
-      projected, effectiveVisible, intent.framing, intent.footFocus, eyewearOff, frameText, setting, dropAmbiguousMirror,
+      projected, handRaiseNormalized, intent.framing, intent.footFocus, eyewearOff, frameText, setting, dropAmbiguousMirror,
       actorBackView, cast.length, !emitPov && girls > 0 && person.gender === 'boy', removedHairConflicts,
       { action: snapshot.action, actorNl: nl, baseFocus: directedLowerFocus(projectedScene), renderHairAnchors, uncertainEyes: eyeView === 'uncertain', hideEyes, requiredSlots },
     );
@@ -1483,11 +1557,26 @@ export function composeFrameFromSnapshot(
   })));
   const chars = rendered.map(({ character }, index) => ({ ...character, tag: joinTags(ownership.actors[index].tags) }));
   // 全通道冲突清洗：Base.scene 与 Base.nl（仅当全部可见非观察者角色均已锁衣橱且非裸/非换衣时启用，保守不误杀）
+  const classroomHandRaiseFrame = cast.length === 1 && isClassroomHandRaise(
+    selectedSentence(snapshot.pos, segmented), snapshot.action, sceneNl, projectedScene, intent.actors[0]?.tags ?? [],
+  );
   const effectiveScene = trimCroppedBaseState(ownership.scene, intent.framing, chars.map(ch => ch.tag)).filter(tag => {
     const key = tokenKey(tag);
+    if (classroomHandRaiseFrame && /^(?:open hand|outstretched arm|toward (?:the )?viewer)$/.test(key)) return false;
     return (emitPov || !POV.test(key)) && (!observerPolicy.stripViewerGaze || !VIEWER_GAZE_TAG_RE.test(key));
   });
-  const sceneCheck = sanitizeSceneClothingConflicts(effectiveScene, lockedWardrobes, allVisibleCastLocked);
+  // 单女镜头无可见男角且正文/动作/角色标签均未提及男性下身或双人亲密接触时，剔除模型从上镜误抄进 scene 的孤立 pov crotch / penis。
+  const hasVisibleMaleInShot = boys > 0;
+  const actorEvidenceText = [
+    snapshot.action ?? '',
+    snapshot.evidence ?? '',
+    ...chars.map(ch => `${ch.tag}, ${ch.nl}`),
+  ].join(', ');
+  const hasActorMaleIntimateCue = /\b(?:penis|erection|erect|cock|dick|testicles|cum|semen|vaginal(?: sex| penetration| insertion)|anal(?: sex)?|sex|fellatio|deepthroat|handjob|footjob|paizuri|cowgirl|missionary|doggystyle|straddling|mating press|penetrat|thrusting|imminent oral|imminent penetration)\b|阴茎|肉棒|鸡巴|龟头|阳具|跨坐|骑乘|插入|进入|抽插|口交|含住|吮吸.{0,4}(?:肉棒|鸡巴|阴茎)|手交|撸|足交|乳交|射精|精液|内射/i.test(actorEvidenceText);
+  const cleanedEffectiveScene = (!hasVisibleMaleInShot && !hasActorMaleIntimateCue)
+    ? effectiveScene.filter(tag => !/^(?:pov crotch|pov penis|penis)$/.test(tokenKey(tag)))
+    : effectiveScene;
+  const sceneCheck = sanitizeSceneClothingConflicts(cleanedEffectiveScene, lockedWardrobes, allVisibleCastLocked);
   const gazeCleanedSceneNl = observerPolicy.stripViewerGaze ? stripViewerGazeNl(sceneNl) : sceneNl;
   const rawBaseNl = nlOn ? cleanVisualNl(gazeCleanedSceneNl, rewrite) : '';
   const baseNlCheck = sanitizeNlClothingConflicts(rawBaseNl, lockedWardrobes, allVisibleCastLocked && nlOn);

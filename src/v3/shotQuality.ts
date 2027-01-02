@@ -17,17 +17,19 @@ export interface PruneRedundantOptions {
 }
 
 const STRONG_VISUAL_ACTION_RE =
-  /泼|洒|溅|喷|呛|摔|砸|打翻|跌倒|摔倒|扑进|扑倒|推开|推门|开门|拉着|扯|掀|脱|褪|解开|解扣|吻|亲|抱|搂|揉|捏|摸|擦|拭|舔|吸|吮|咬|夹|跨坐|骑乘|后入|跪|蹲|趴|躺|卧|遮|捂|挡|举手|挥手|指着|递|捧|拿|握|抓|掐|绑|拷|哭|流泪|落泪|泣|尖叫|惊呼|瞪大|瞪眼|咬唇|喘|潮红|发抖|颤抖|忍尿|摩擦|湿透|水渍|鼓包|换上|换完|试穿|自拍|耳语|贴耳|靠在|倚靠|鞠躬|弯腰|下跪|上车|开门|下楼|奔跑|追|躲|偷窥|门缝|监控|\b(?:kiss|hug|grab|touch|wip(?:e|ing)|pull(?:ing)?|push(?:ing)?|spill|splash|spit|chok|drop|fall|undress|naked|nude|topless|sex|vaginal|oral|fellatio|handjob|footjob|paizuri|cunnilingus|breast|crying|tears|scream|gasp|shush|hand up|arm up|bowing|kneeling|squatting|crouching|lying|straddling|whisper|leaning|holding|carrying|pouring|drinking|eating|running|walking)\b/i;
+  /泼|洒|溅|喷|呛|摔|砸|打翻|跌倒|摔倒|扑进|扑倒|推开|推门|开门|拉着|扯|掀|脱|褪|解开|解扣|吻|亲|抱|搂|揉|捏|摸|擦|拭|舔|吸|吮|咬(?!唇|下唇|住下唇)|夹|跨坐|骑乘|后入|跪|蹲|趴|躺|卧|遮|捂|挡|举手|挥手|指着|递给|递出|捧着|拿起|端起|握手|握住|抓|掐|绑|拷|哭|流泪|落泪|泣|尖叫|惊呼|瞪大|喘|潮红|发抖|颤抖|忍尿|摩擦|湿透|水渍|鼓包|换上|换完|试穿|自拍|耳语|贴耳|鞠躬|弯腰|下跪|上车|下楼|奔跑|走进|冲进|追|躲|偷窥|门缝|监控|\b(?:kiss|hug|grab|touch|wip(?:e|ing)|pull(?:ing)?|push(?:ing)?|spill|splash|spit|chok|drop|fall|undress|naked|nude|topless|sex|vaginal|oral|fellatio|handjob|footjob|paizuri|cunnilingus|breast|crying|tears|scream|gasp|shush|hand up|arm up|bowing|kneeling|squatting|crouching|lying|straddling|whisper|carrying|pouring|drinking|eating|running)\b/i;
 
 const STAND_POSE_RE = /站姿|站立|站在|立于|迎面走|\bstanding\b/i;
 const SIT_POSE_RE = /坐姿|坐在|坐着|落座|\bsitting\b|\bseated\b/i;
-const BLAND_TALK_SMILE_RE = /微笑|浅笑|露笑|笑着|交谈|聊天|说话|汇报|对话|站着|坐着|望向|看着|\bsmil(?:e|ing)\b|\btalking\b|\bchatting\b/i;
+const BLAND_TALK_SMILE_RE = /微笑|浅笑|露笑|笑着|交谈|聊天|说话|汇报|对话|站着|坐着|望向|看着|撅嘴|嘟嘴|瞥|撇嘴|摊手|点头|摇头|敷衍|\bsmil(?:e|ing)\b|\btalking\b|\bchatting\b|\bpout(?:ing)?\b|\bshrugging\b/i;
 
 function normalizeSceneKey(location = ''): string {
   return location
     .trim()
     .toLowerCase()
     .replace(/^(?:在|于)/, '')
+    .replace(/^小区(?=网球场工地$)/, '')
+    .replace(/(客厅|卧室|书房|教室)书桌(?:旁|前|边)?$/, '$1')
     .replace(/(?:室内|里面|内部|门口|门前|门旁|桌旁|桌边|餐桌|衣架前|柜台旁|窗边|一旁)$/g, '')
     .replace(/\s+/g, '');
 }
@@ -46,6 +48,10 @@ function detectPoseFamily(text: string): 'standing' | 'sitting' | 'other' {
   return 'other';
 }
 
+function isStaticDialoguePortrait(text: string, bucket: string): boolean {
+  return (bucket === 'upper' || bucket === 'medium') && BLAND_TALK_SMILE_RE.test(text);
+}
+
 function wardrobeSignature(shot: ShotSnapshot): string {
   return shot.characters
     .map(c => {
@@ -60,9 +66,12 @@ export function analyzeShotQuality(shots: readonly ShotSnapshot[]): ShotQualityE
   return shots.map(shot => {
     const text = [shot.action, shot.evidence].filter(Boolean).join(' ');
     const poseFamily = detectPoseFamily(text);
+    const bucket = framingBucket(shot.shotSize);
     const hasStrong = STRONG_VISUAL_ACTION_RE.test(text);
     const hasBland = BLAND_TALK_SMILE_RE.test(text);
-    const lowInfo = !hasStrong && poseFamily !== 'other' && (hasBland || text.trim().length < 28);
+    const lowInfo = !hasStrong
+      && ((poseFamily !== 'other' && (hasBland || text.trim().length < 28))
+        || (poseFamily === 'other' && isStaticDialoguePortrait(text, bucket)));
     const reasons: string[] = [];
     if (lowInfo) reasons.push('static_bland_pose');
     if (hasStrong) reasons.push('has_visual_action');
@@ -71,7 +80,7 @@ export function analyzeShotQuality(shots: readonly ShotSnapshot[]): ShotQualityE
       sceneKey: normalizeSceneKey(shot.location),
       subjectKey: [...shot.characters.map(c => c.id)].sort().join('+'),
       camera: shot.camera,
-      framingBucket: framingBucket(shot.shotSize),
+      framingBucket: bucket,
       poseFamily,
       lowInfo,
       reasons,

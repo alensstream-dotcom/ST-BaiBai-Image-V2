@@ -398,6 +398,10 @@ const FEMALE_INITIATED_ACT = /^(?:fellatio|deepthroat|licking penis|paizuri|hand
 const MALE_INITIATED_ACT = /^(?:cunnilingus|breast sucking|vaginal|deep penetration)$/;
 const ACTION_ALIASES: Record<string, string> = {
   hairpat: 'headpat',
+  headpatting: 'headpat',
+  'patting head': 'headpat',
+  'hugging from behind': 'hug from behind',
+  pushing: 'push',
   "holding another's hand": 'holding hands',
   "holding another's hands": 'holding hands',
   "grabbing another's breast": 'breast grab',
@@ -454,17 +458,70 @@ function fixFixedAsymmetricDirections(chars: { tags: string[] }[], baseTags: rea
   }
 }
 
+const ROLE_REF_TOKEN = /(?:^|\s)(source|target|mutual)\s*#\s*([cwse]\d+|another)(?=\s|$)/gi;
+
+/**
+ * 在 ID 文本替换（C10 -> another）之前修复模型写歪的交互语法，如：
+ * - `headpat target#C10` -> `target#headpat`
+ * - `source#C10 kiss` / `source#another kiss` -> `source#kiss`
+ * - `kiss source#C10 target#C08` -> 按当前 actorId 解析为 `source#kiss` 或 `target#kiss`
+ */
+export function repairInteractionTag(
+  tag: string,
+  actorId?: string,
+  castIds?: readonly string[],
+): string | undefined {
+  const raw = tag.trim();
+  if (!raw || NEGATIVE_WEIGHT_RE.test(raw) || !raw.includes('#')) return raw;
+  const weight = raw.match(INTERACTION_WEIGHT);
+  const inner = (weight?.[2] ?? raw).trim();
+  const wrap = (value: string) => weight ? weight[1] + value + '::' : value;
+
+  const markers = [...inner.matchAll(new RegExp(ROLE_REF_TOKEN.source, 'gi'))];
+  if (markers.length) {
+    const remainder = inner
+      .replace(new RegExp(ROLE_REF_TOKEN.source, 'gi'), ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!remainder || remainder.includes('#')) return undefined;
+    if (markers.length === 1) {
+      const role = markers[0][1].toLowerCase();
+      return wrap(`${role}#${remainder}`);
+    }
+    if (markers.length === 2 && actorId) {
+      const m1Role = markers[0][1].toLowerCase();
+      const m1Ref = markers[0][2].toUpperCase();
+      const m2Role = markers[1][1].toLowerCase();
+      const m2Ref = markers[1][2].toUpperCase();
+      const cur = actorId.toUpperCase();
+      const validIds = castIds ? new Set(castIds.map(id => id.toUpperCase())) : null;
+      const isId = (ref: string) => /^[CWSE]\d+$/.test(ref) && (!validIds || validIds.has(ref));
+      if (isId(m1Ref) && isId(m2Ref) && m1Ref !== m2Ref) {
+        if (cur === m1Ref) return wrap(`${m1Role}#${remainder}`);
+        if (cur === m2Ref) return wrap(`${m2Role}#${remainder}`);
+      }
+    }
+    return undefined;
+  }
+
+  // 兜底处理倒装形式如 `headpat target#foo`（# 不在开头）
+  if (!INTERACTION_ROLE.test(inner)) return undefined;
+  return raw;
+}
+
 export function normalizeInteractionTag(tag: string): string | undefined {
   const raw = tag.trim();
   if (NEGATIVE_WEIGHT_RE.test(raw)) return raw;
-  const weight = raw.match(INTERACTION_WEIGHT);
-  const inner = weight?.[2] ?? raw;
+  const repaired = raw.includes('#') ? repairInteractionTag(raw) : raw;
+  if (!repaired) return undefined;
+  const weight = repaired.match(INTERACTION_WEIGHT);
+  const inner = weight?.[2] ?? repaired;
   const plainKey = tokenKey(inner).replaceAll('’', "'");
   if (/^(?:nipple suck(?:ing)?|sucking nipples?)$/.test(plainKey)) {
     return weight ? weight[1] + 'breast sucking::' : 'breast sucking';
   }
   const match = inner.match(INTERACTION_ROLE);
-  if (!match) return raw;
+  if (!match) return repaired;
   const role = match[1].toLowerCase();
   const rawBody = match[2].trim();
   const body = tokenKey(rawBody).replaceAll('’', "'");
@@ -475,12 +532,12 @@ export function normalizeInteractionTag(tag: string): string | undefined {
   if (body === 'interlocked fingers') return wrap('mutual#interlocked fingers');
   const alias = Object.hasOwn(ACTION_ALIASES, body) ? ACTION_ALIASES[body] : undefined;
   if (alias) return wrap(role + '#' + alias);
-  if (body === "hand on another's shoulder" || body === "head on another's shoulder" || body === 'facing another') return raw;
+  if (body === "hand on another's shoulder" || body === "head on another's shoulder" || body === 'facing another') return repaired;
   const words = body.split(' ').length;
   if (NON_NATIVE_ACTION.test(body) || words > 5 || (role === 'mutual' && words >= 4)) {
     return role === 'target' ? undefined : wrap(body);
   }
-  return /\s#|#\s/.test(match[0]) ? wrap(role + '#' + rawBody) : raw;
+  return /\s#|#\s/.test(match[0]) || repaired !== raw ? wrap(role + '#' + rawBody) : raw;
 }
 
 function interactionFamily(tag: string) {

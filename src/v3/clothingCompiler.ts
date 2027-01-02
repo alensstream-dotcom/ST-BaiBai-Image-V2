@@ -318,6 +318,7 @@ export interface CompileWardrobeFrameInput {
   visibilityCues: readonly string[];
   motionCues: readonly string[];
   bedding?: boolean;
+  bedOrBathPose?: boolean;
   castCount: number;
   requiredSlots?: readonly ConditionSlot[];
 }
@@ -484,6 +485,17 @@ export function isConflictingTowelBottom(tag: string) {
 }
 const CORE_PRIORITY_SLOTS = ['outer', 'dress', 'top', 'bottom', 'innerwear', 'legwear', 'footwear', 'accessory'] as const;
 
+const BED_OR_BATH_POSE_RE = /\b(?:in|on) (?:(?:a|the) )?bed\b|\b(?:in (?:the )?(?:bath(?:tub)?|shower)|taking a (?:bath|shower))\b|(?:躺|坐|趴|跪|睡)在?床上|床上(?:躺|坐|趴|跪|睡)|洗澡|泡澡|淋浴/;
+const EXPLICIT_FRAME_FOOTWEAR_RE = /\b(?:wearing (?:[\w-]+ ){0,2}(?:shoes?|boots?|heels?|sneakers?|loafers?|sandals?|slippers?|pumps)|(?:high )?heels? on|boots? on|shoes? on|slippers? on)\b/;
+
+function hasBedOrBathPose(cues: readonly string[]): boolean {
+  return cues.some(cue => BED_OR_BATH_POSE_RE.test(tokenKey(cue)));
+}
+
+function hasExplicitFrameFootwear(motionCues: readonly string[]): boolean {
+  return motionCues.some(cue => EXPLICIT_FRAME_FOOTWEAR_RE.test(tokenKey(cue)));
+}
+
 export function compileWardrobeForFrame(input: CompileWardrobeFrameInput): CompileWardrobeFrameResult {
   const {
     wardrobe,
@@ -536,6 +548,13 @@ export function compileWardrobeForFrame(input: CompileWardrobeFrameInput): Compi
     const essential = requiredSlots.some(required => required === slot);
     if (essential && isRemovedRequiredSlot(slot, visibilityCues)) {
       visibility.push({ slot, level: 'HIDDEN', reason: 'removed_in_frame' });
+      continue;
+    }
+    const inBedOrBath = input.bedOrBathPose ?? hasBedOrBathPose([...visibilityCues, ...motionCues]);
+    if (isUndressed && slot === 'footwear' && !essential
+      && inBedOrBath
+      && !hasExplicitFrameFootwear(motionCues)) {
+      visibility.push({ slot, level: 'HIDDEN', reason: 'undressed' });
       continue;
     }
     if (isUndressed && !['legwear', 'footwear', 'accessory'].includes(slot)) {
