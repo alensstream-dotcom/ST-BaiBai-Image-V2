@@ -2041,3 +2041,34 @@ it('v3.6.3: 厕所马桶与沙发坐姿女上位不强塞 lying on back，且支
   expect(promoteActionAnchors('1girl, solo, pov, upper body, entryway', [{ tag: 'girl, covering nose, frown' }]))
     .toBe('1girl, solo, pov, upper body, covering nose, entryway');
 });
+
+it('v3.6.5: 临时双马尾/散发写在 motion 中时单帧无损覆盖锁定高马尾，保留发色发长且不篡改 body 档案', () => {
+  const ponytailGirl = {
+    ...girl,
+    body: {
+      hair: 'black hair, long straight hair, high ponytail, blunt bangs',
+      eyes: 'amber eyes, almond eyes',
+      body: 'young woman, fair skin, slender build, modest breasts',
+      extra: 'red hair ribbon',
+      source: 'explicit' as const,
+      updatedAtFloor: 1,
+    },
+    wardrobe: mergeWardrobe(undefined, { dress: 'light blue pleated sundress' }, 28),
+  };
+  const originalHair = ponytailGirl.body.hair;
+  const frame = compose(
+    { camera: 'pov', viewerId: 'C02', characters: [ponytailGirl], shotSize: 'cowboy shot', action: '她今天在家特地扎着双马尾，站在房间里微笑回望' },
+    {
+      scene: ['pov', 'cowboy shot', 'bedroom', 'daylight', 'smiling'],
+      nl: 'In the bedroom, she smiles toward the viewer with her hair tied in twin tails.',
+      actors: [actor('C01', 'twintails', 'standing', 'smile', 'looking at viewer')],
+    },
+  );
+  const tag = frame.characters[0].tag;
+  expect(tag).toContain('black hair');
+  expect(tag).toContain('long straight hair');
+  expect(tag).toContain('twintails');
+  expect(tag).not.toContain('high ponytail');
+  expect(tag).toContain('light blue pleated sundress');
+  expect(ponytailGirl.body.hair).toBe(originalHair);
+});
