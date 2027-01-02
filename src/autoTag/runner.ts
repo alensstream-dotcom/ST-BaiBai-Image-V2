@@ -34,6 +34,7 @@ import { requestCompletion, requestViaMainApi, requestViaPreset } from '@/api/cl
 import {
   detectRecommendedOuterFilterTier,
   getRememberedOuterFilterTier,
+  hasOuterFilterRiskCues,
   isContentFilterError,
   isSilentZeroFilterError,
   rememberOuterFilterTier,
@@ -552,12 +553,13 @@ async function runForFloor(floor: number, opts: RunOptions = {}): Promise<void> 
       : undefined;
     const channel = getTagGenChannel();
     const filterScopeKey = `${chatId}|${channel ? `${channel.url}|${channel.model}` : tagGenMode}`;
-    const preflightTier = detectRecommendedOuterFilterTier(
-      preparedTarget.segments.map(s => s.text).join('\n'),
-    );
+    const floorPlainStory = preparedTarget.segments.map(s => s.text).join('\n');
+    const preflightTier = detectRecommendedOuterFilterTier(floorPlainStory);
+    const floorHasRiskCues = preflightTier > 0 || hasOuterFilterRiskCues(floorPlainStory);
     const callLlm: V3FloorPipelineParams['callLlm'] = async (input, source, validate) => {
       const rememberedTier = getRememberedOuterFilterTier(filterScopeKey);
-      let tier: OuterFilterTier = Math.max(rememberedTier, preflightTier) as OuterFilterTier;
+      // 仅当本楼正文确实含外审风险线索时才继承历史档位，防止日常/成年楼层被整局永久锁死洗成病句。
+      let tier: OuterFilterTier = (floorHasRiskCues ? Math.max(rememberedTier, preflightTier) : 0) as OuterFilterTier;
       let escalated = false;
       let silentZeroRetried = false;
       let baseInput = input;
