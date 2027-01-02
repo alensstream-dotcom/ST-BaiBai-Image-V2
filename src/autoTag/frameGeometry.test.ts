@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasDepthSeparation, PAIR_CONTACT_RE, parseHorizontalSlot, shouldHideEyesInBackView } from './frameGeometry';
+import { keepUncertainEyeTag, resolveBackViewEyeVisibility, hasDepthSeparation, PAIR_CONTACT_RE, parseHorizontalSlot, shouldHideEyesInBackView } from './frameGeometry';
 
 describe('共享画面几何', () => {
   it('解析加权标签、姿势和前后景站位，并报告相互矛盾的站位', () => {
@@ -46,4 +46,23 @@ describe('共享画面几何', () => {
     expect(shouldHideEyesInBackView(['vanity mirror', 'from behind'], ['looking at mirror'])).toBe(false);
     expect(shouldHideEyesInBackView(['from behind', 'three-quarter view'], ['walking', 'away from viewer'])).toBe(true);
   });
+});
+
+it.each(['kneeling', 'ass up', 'leaning forward', 'on all fours', 'bent over'])('高俯视背影 %s 不确定，明确证据优先', pose => {
+  const scene = ['from above', 'from behind'];
+  expect(resolveBackViewEyeVisibility(scene, [pose])).toBe('uncertain');
+  expect(resolveBackViewEyeVisibility(['from behind'], [pose])).toBe('hidden');
+  for (const cue of ['closed eyes', 'blindfold', 'back of head', 'walking away']) {
+    expect(resolveBackViewEyeVisibility(scene, [pose, cue])).toBe('hidden');
+  }
+  expect(resolveBackViewEyeVisibility(scene, [pose, 'profile'])).toBe('visible');
+  expect(resolveBackViewEyeVisibility([...scene, 'mirror'], [pose, 'reflection'])).toBe('visible');
+});
+
+it('高俯视 uncertain 保留所有日漫复合宝石/双词瞳色，过滤眼型高光与直视', () => {
+  const colors = ['emerald green eyes', 'deep sapphire blue eyes', 'amethyst violet eyes', 'turquoise cyan eyes', 'light tea-brown eyes', 'rose pink eyes'];
+  for (const c of colors) expect(keepUncertainEyeTag(c), c).toBe(true);
+  for (const drop of ['large round eyes', 'bright eye highlights', 'ringed irises', 'looking at viewer']) {
+    expect(keepUncertainEyeTag(drop), drop).toBe(false);
+  }
 });

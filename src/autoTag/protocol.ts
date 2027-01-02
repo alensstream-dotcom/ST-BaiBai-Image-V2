@@ -5,7 +5,7 @@ import type { TargetSegment } from '@/autoTag/clean';
 import { witnessesEnabled, nextEnabled, isColorTrait, tokenKey } from '@/autoTag/visibilityMask';
 import { storyBeats, isOtherWorld } from '@/autoTag/wardrobeScene';
 import { scrubVisualNl, scrubVisualTags } from './visualEffects';
-import { markedObserver, isPartialObserverBlock, hasFrameMirror, isBackViewEyeDetail, shouldHideEyesInBackView, stripBackViewEyeNl } from './frameGeometry';
+import { isClosedEyeCue, isEyeOcclusionCue, classifyEyeVisibility, markedObserver, isPartialObserverBlock, hasFrameMirror, isBackViewEyeDetail, resolveBackViewEyeVisibility, keepUncertainEyeTag, stripBackViewEyeNl } from './frameGeometry';
 import { expandSafeBustTags } from '@/v3/appearancePool';
 import { FORBIDDEN_SUBTAG, serializeImageTag } from '@/st/imageTagRegex';
 import {
@@ -780,7 +780,36 @@ const PROP_CONTEXT = /\b(?:inside|on|in|at|under|beside|behind|near|with|from|of
 const HOLDING_BAG = /\bholding (?:(?:a|the|her|his) )?(?:handbag|purse|bag)\b/;
 const BAG_STRAP = /\b(?:handbag|purse|bag) strap\b/;
 
-function pruneRepeatedProps(base: string[], chars: { tags: string[] }[]) {
+function carriedKind(key: string) {
+  if (/^(?:(?:lunch|paper|shopping|tote|school|shoulder|hand) bag|bag|handbag|purse|backpack)$/.test(key)) return 'bag';
+  if (key === 'thermos cup') return 'thermos';
+  if (/^(?:(?:wine|water|drinking|beer|cocktail) )?glass$/.test(key)) return 'glass';
+  if (PROP_ACTION.test(key) || PROP_CONTEXT.test(key)) return;
+  return key.match(/^(?:[\w-]+ )?(umbrella|thermos|lunchbox|cup|tray)$/)?.[1];
+}
+
+export function resolvePropOwnership(base: string[], chars: { tags: string[]; nl?: string }[], nl = '') {
+  if (chars.length < 2) return base;
+  const context = [nl, ...base, ...chars.flatMap(ch => [...ch.tags, ch.nl ?? ''])].map(tokenKey).join(', ');
+  if (/\b(?:on (?:the |a )?(?:table|floor|ground|desk|counter)|shelf|rack|display|handing|passing|sharing|receiving|offering|giving|handoff)\b/.test(context)) return base;
+  const candidates = base.map(t => carriedKind(tokenKey(t)));
+  return base.filter((tag, i) => {
+    const key = tokenKey(tag);
+    const kind = candidates[i];
+    if (!kind || PROP_ACTION.test(key) || candidates.indexOf(kind) !== candidates.lastIndexOf(kind)) return true;
+    const holders = chars.flatMap(ch => ch.tags.flatMap((item, index) => {
+      const match = tokenKey(item).match(/^(holding|carrying) (?:(?:a|the|her|his) )?(.+)$/);
+      return match && carriedKind(match[2]) === kind ? [{ ch, index, verb: match[1], prop: match[2] }] : [];
+    }));
+    if (holders.length !== 1) return true;
+    const { ch, index, verb, prop } = holders[0];
+    if (prop === kind && key !== kind) ch.tags[index] = verb + ' ' + key;
+    return prop !== kind && prop !== key && key !== kind;
+  });
+}
+
+function pruneRepeatedProps(base: string[], chars: { tags: string[]; nl?: string }[], nl: string) {
+  base = resolvePropOwnership(base, chars, nl);
   const mentioned = new Set<string>();
   const handled = new Set<string>();
   for (const ch of chars) {
@@ -802,6 +831,12 @@ function pruneRepeatedProps(base: string[], chars: { tags: string[] }[]) {
   if (!handled.size) return base;
   return base.filter(tag => {
     const key = tokenKey(tag);
+    // 保留归属不明的道具。旧协议中双方已明确写出同一完整物件的递接仍去除孤立副本。
+    if (chars.length > 1 && carriedKind(key)) {
+      const repeatedTransfer = chars.some(ch => ch.tags.some(t => tokenKey(t).endsWith('passing ' + key)))
+        && chars.some(ch => ch.tags.some(t => tokenKey(t) === 'holding ' + key));
+      if (!repeatedTransfer || carriedKind(key) === 'bag') return true;
+    }
     if (key.split(' ').length > 4 || PROP_ACTION.test(key)) return true;
     const names = key.match(PROP);
     if (names?.length !== 1 || !key.endsWith(names[0])) return true;
@@ -823,22 +858,7 @@ const REAR_CONTACT = /^(?:grabbing another['’]s ass|(?:hands on|holding|squeez
 
 const isMaleTag = (tag: string) => /^(?:boy|old man|mature male|man)$/.test(tokenKey(tag));
 
-export function isEyeOcclusionCue(tag: string): boolean {
-  if (tag.startsWith('-') || tag.includes(',')) return false;
-  if (/^(?:covering (?:both )?(?:own )?eyes|(?:both )?hands (?:over|covering) (?:both )?(?:own )?eyes|covering (?:own )?face|hiding face in hands|face buried in hands|hands on own face)$/.test(tokenKey(tag))) return true;
-  if (/\b(?:not|no|without|another['’]s)\b|#/.test(tokenKey(tag))) return false;
-  const key = tokenKey(tag).replace(/-/g, ' ');
-  return !/\b(?:eyepatch|eye patch|one eye|single eye|left eye|right eye)\b/.test(key)
-    && /\b(?:blindfolded|blindfold|eyes covered|eyes bandaged|(?:gauze|bandage[ds]?|cloth|ribbon|strip|wrap) (?:(?:wrapped|tied|bound) )?over (?:both )?eyes)\b/.test(key);
-}
-
-export function classifyEyeVisibility(tags: readonly string[]) {
-  const keys = tags.flatMap(tag => tag.startsWith('-') ? [] : tokenKey(tag).split(/, */));
-  if (keys.includes('peeking through fingers')) return 'visible';
-  if (keys.some(tag => tokenKey(tag) !== 'hands on own face' && isEyeOcclusionCue(tag))) return 'covered';
-  return keys.includes('hands on own face') && !keys.some(k => /^(?:eyes visible|visible eyes|open eyes|eyes open|looking .+|eye contact|one eye visible)$/.test(k))
-    ? 'covered' : 'visible';
-}
+export { isEyeOcclusionCue, classifyEyeVisibility } from './frameGeometry';
 
 export function bothEyesCovered(tag: string) {
   return isEyeOcclusionCue(tag);
@@ -934,12 +954,22 @@ function reconcileChestTags(tags: string[], nl: string, base: string[], activeEx
   return tags;
 }
 
+export interface ObserverProjection {
+  observerId: string;
+  name?: string;
+  visibleRegions: ('arms' | 'torso' | 'body' | 'contact' | 'clothing')[];
+  supportPose?: string;
+  requiredTags: string[];
+  visible: boolean;
+}
+
 export function lintAndFixFrame(
   rawBaseTag: string,
   rawBaseNl: string,
   rawCharacters: ImageCharacterPrompt[],
   rawSize: Orientation,
-  { viewerId, removedEffects = [], removedInvalidInteractions = [] }: {
+  { viewerId, observerProjection, removedEffects = [], removedInvalidInteractions = [] }: {
+    observerProjection?: ObserverProjection;
     viewerId?: string; removedEffects?: string[]; removedInvalidInteractions?: string[];
   } = {},
 ): { tag: string; nl: string; characters: ImageCharacterPrompt[]; size: Orientation } {
@@ -1257,7 +1287,7 @@ export function lintAndFixFrame(
     }
   }
   pruneUnpairedOrMalformedActions(baseTags, chars);
-  baseTags = pruneRepeatedProps(baseTags, chars);
+  baseTags = pruneRepeatedProps(baseTags, chars, baseNl);
 
   // 7. 高危几何兜底(基于 159 张 NAI V4.5 社区高赞作品 + 实图验证):
   //    (a) piggyback 冠军配方：portrait + cowboy shot + three-quarter view + piggyback, carrying, -1::full body::
@@ -1461,7 +1491,7 @@ export function lintAndFixFrame(
     baseTags = baseTags.filter(t => !lowerBodyActRe.test(t));
   }
 
-  const closed = (t: string) => /^(?:closed eyes|eyes closed|eyes shut|shut eyes|eyes tightly closed|tightly closed eyes)$/.test(tokenKey(t));
+  const closed = isClosedEyeCue;
   const keepWithoutIris = (t: string) => {
     const key = tokenKey(t);
     return !isColorTrait(key, 'eyes') && key !== 'dark eyes' && !gazeRe.test(key);
@@ -1475,8 +1505,10 @@ export function lintAndFixFrame(
     baseTags = stripHiddenEyeTags(baseTags);
     baseNl = stripCoveredNl(baseNl);
   }
-  const keepBackView = (tag: string) => isEyeOcclusionCue(tag) || !isBackViewEyeDetail(tokenKey(tag)) && !VIEWER_GAZE_TAG_RE.test(tokenKey(tag));
-  if (solo && chars[0] && shouldHideEyesInBackView(baseTags, chars[0].tags, chars[0].nl)) {
+  const keepBackView = (tag: string) => closed(tag) || isEyeOcclusionCue(tag) || !isBackViewEyeDetail(tokenKey(tag)) && !VIEWER_GAZE_TAG_RE.test(tokenKey(tag));
+  const soloEyes = solo && chars[0] && resolveBackViewEyeVisibility(baseTags, chars[0].tags, chars[0].nl);
+  if (soloEyes === 'uncertain') baseTags = baseTags.filter(keepUncertainEyeTag);
+  if (soloEyes === 'hidden') {
     baseTags = baseTags.filter(keepBackView);
     baseNl = stripBackViewEyeNl(stripViewerGazeNl(baseNl));
   }
@@ -1515,10 +1547,14 @@ export function lintAndFixFrame(
     }
     const turningToPovPat = stillPov && cTags.some(t => /^target#(?:hand on another's shoulder|shoulder pat)$/.test(tokenKey(t)))
       && cTags.some(t => VIEWER_GAZE_TAG_RE.test(tokenKey(t)));
-    const hiddenEyes = !turningToPovPat && shouldHideEyesInBackView(baseTags, cTags, ch.nl);
+    const eyeView = resolveBackViewEyeVisibility(baseTags, cTags, ch.nl);
+    const hiddenEyes = !turningToPovPat && eyeView === 'hidden';
+    if (eyeView === 'uncertain') cTags = cTags.filter(keepUncertainEyeTag);
+    const projected = observerProjection?.visible && (observerProjection.name ?? observerProjection.observerId) === ch.name
+      && (!viewerId || viewerId === observerProjection.observerId) ? observerProjection : undefined;
     if (hiddenEyes) cTags = cTags.filter(keepBackView);
     if (stillPov && isMale && isPartialObserverBlock(cTags)) {
-      cTags = cTags.filter(t => !povMaleLeakRe.test(t));
+      cTags = cTags.filter(t => !povMaleLeakRe.test(t) || projected?.supportPose === tokenKey(t));
       if (!cTags.some(t => tokenKey(t) === 'head out of frame')) {
         const maleIdx = cTags.findIndex(isMaleTag);
         cTags.splice(maleIdx >= 0 ? maleIdx + 1 : 0, 0, 'head out of frame');
@@ -1563,6 +1599,7 @@ export function lintAndFixFrame(
     if (!stillPov && cleanedNl) {
       cleanedNl = cleanedNl.replace(/\breaching(?:\s+symmetrically)?\s+from\s+(?:the\s+)?(?:bottom|lower)\s+left\s+and\s+(?:bottom|lower)\s+right\b/gi, 'reaching forward symmetrically');
     }
+    if (stillPov && projected && isPartialObserverBlock(cTags)) cTags.push(...projected.requiredTags);
     return { name: ch.name, tag: dedup(expandSafeBustTags(cTags)).join(', '), nl: cleanedNl };
   });
 

@@ -45,6 +45,7 @@ export function isBackViewFrame(sceneTags: readonly string[], motionTags: readon
 }
 
 const FRONT_ONLY_DETAIL = /\b(?:necktie|bow tie|ribbon tie|ribbon bow|neck ribbon|bolo tie|brooch|lapel pin|front buttons?|buttoned front|front zipper|cleavage)\b/;
+export const isFrontOnlyAccessory = (tag: string) => FRONT_ONLY_DETAIL.test(tokenKey(tag));
 const LOWER_ONLY_ACCESSORY = /\b(?:belt|waist sash|sash|garter|anklet|leg strap|waist chain|holster|thigh strap)\b/;
 const CLOSE_ONLY_DROP_LENGTH = /\b(?:ankle[- ]length|floor[- ]length|knee[- ]length|calf[- ]length|midi|mini|full[- ]length|thigh[- ]length)\s+/gi;
 
@@ -185,6 +186,7 @@ export function compileSlotConditionTags(
 
 export function classifyOuterStructure(raw: string) {
   const key = tokenKey(raw);
+  if (/\b(?:zip[- ]up|zippered) hoodie\b/.test(key)) return 'jacket';
   if (/\b(?:waistcoat|(?:tailored|suit) vest)\b/.test(key)) return 'tailoredVest';
   if (/\bvest\b/.test(key)) return 'pulloverVest';
   if (/\bcardigan\b/.test(key)) return 'cardigan';
@@ -193,6 +195,29 @@ export function classifyOuterStructure(raw: string) {
   if (/\b(?:poncho|cape|capelet|shawl|cloak)\b/.test(key)) return 'cape';
   if (/\b(?:pullover|sweater|sweatshirt|hoodie)\b/.test(key)) return 'pullover';
   return 'unknown';
+}
+
+export function isPulloverOuter(outer: string) {
+  const kinds = outer.split(',').map(classifyOuterStructure);
+  return kinds.some(kind => kind === 'pullover' || kind === 'pulloverVest')
+    && !kinds.some(kind => ['jacket', 'coat', 'cardigan', 'tailoredVest'].includes(kind));
+}
+
+export function conflictsWithPullover(tag: string, wardrobe: WardrobeRecord | null) {
+  return /^(?:open|closed|unbuttoned|buttoned|unzipped|zipped) (?:sweater vest|vest|cardigan|jacket|hoodie|sweater)$/.test(tokenKey(tag))
+    && !!wardrobe && isPulloverOuter(wardrobe.outer) && isPulloverOuter([wardrobe.outer, wardrobe.top].join(','));
+}
+
+export function coveredByBedding(cues: readonly string[]) {
+  const text = cues.map(tokenKey).join(', ');
+  return /\b(?:under (?:the |a )?(?:covers|blanket|duvet|quilt)|blanket (?:covering (?:the |her |his )?lower body|pulled (?:up )?to (?:her |his |the )?chest))\b|盖着被子|被子盖到胸/.test(text)
+    && !/\b(?:(?:lifting|removing|pulling back|throwing off|kicking off) (?:the |a )?(?:blanket|covers|duvet|quilt)|blanket (?:lifted|pulled back)|(?:legs|lower body) (?:visible|exposed)|exposed (?:lower body|legs))\b|掀(?:开|起)?被|露出下身/.test(text);
+}
+
+export function beddingHidesTag(tag: string) {
+  const key = tokenKey(tag);
+  return LOWER_ONLY_ACCESSORY.test(key) || isConflictingTowelBottom(tag) || LOWER_INNER_RE.test(key)
+    || /\b(?:socks|stockings|pantyhose|tights|boots|shoes|sneakers|heels|sandals)\b/.test(key);
 }
 
 export function isSignatureUniformAccessory(tag: string) {
@@ -284,6 +309,7 @@ export interface CompileWardrobeFrameInput {
   lowerBare: boolean;
   visibilityCues: readonly string[];
   motionCues: readonly string[];
+  bedding?: boolean;
   castCount: number;
   requiredSlots?: readonly ConditionSlot[];
 }
@@ -484,10 +510,16 @@ export function compileWardrobeForFrame(input: CompileWardrobeFrameInput): Compi
   const conditionTags: string[] = [];
   let hasVisibleUpper = false;
 
+  const bedding = input.bedding ?? coveredByBedding([...visibilityCues, ...motionCues]);
   for (const slot of CORE_PRIORITY_SLOTS) {
     const sourceItems = (garmentItemsBySlot[slot] ?? []).map(item => item.trim()).filter(Boolean);
     if (!sourceItems.length) continue;
-    const rawItems = towelOnly ? sourceItems.filter(tag => !isConflictingTowelBottom(tag)) : sourceItems;
+    const exposed = bedding ? (['bottom', 'legwear', 'footwear'].includes(slot) ? [] : sourceItems.filter(tag => !beddingHidesTag(tag))) : sourceItems;
+    if (!exposed.length) {
+      visibility.push({ slot, level: 'HIDDEN', reason: 'covered_by_bedding' });
+      continue;
+    }
+    const rawItems = towelOnly ? exposed.filter(tag => !isConflictingTowelBottom(tag)) : exposed;
     if (!rawItems.length) {
       visibility.push({ slot, level: 'HIDDEN', reason: 'covered_by_towel' });
       continue;
@@ -651,7 +683,7 @@ export function compileWardrobeForFrame(input: CompileWardrobeFrameInput): Compi
         items = filtered;
       }
       if (backView) {
-        const filtered = items.filter(t => !FRONT_ONLY_DETAIL.test(tokenKey(t)));
+        const filtered = items.filter(t => !isFrontOnlyAccessory(t));
         if (filtered.length !== items.length) reason = reason ? `${reason}+back_view` : 'back_view_strip_front';
         items = filtered;
       }

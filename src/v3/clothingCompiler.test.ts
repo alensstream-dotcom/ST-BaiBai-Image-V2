@@ -489,3 +489,17 @@ it('制服领饰仅保护第一件可见项', () => {
   expect(compileWardrobeForFrame(input).accessories).toEqual(accessory.slice(1));
   expect(compileWardrobeForFrame({ ...input, backView: true }).tags).not.toContain(accessory[0]);
 });
+it.each(['under covers', 'tucked under blanket', 'blanket covering lower body', 'blanket pulled to chest', 'under blanket'])(
+  '%s 遮住腰部和下身，保留上身', cue => {
+    const wardrobe = mergeWardrobe(undefined, { top: 'white shirt', bottom: 'black skirt', footwear: 'red boots', legwear: 'white socks' }, 1);
+    const input = {
+      wardrobe, garmentItemsBySlot: { top: [wardrobe.top], bottom: [wardrobe.bottom], footwear: [wardrobe.footwear],
+        legwear: [wardrobe.legwear], accessory: ['brown belt', 'silver necklace'] },
+      framing: 'full body', footFocus: false, backView: false, isUndressed: false, lowerBare: false,
+      visibilityCues: [cue], motionCues: [], castCount: 1,
+    };
+    const covered = compileWardrobeForFrame(input);
+    expect(covered.tags).toContain('white shirt');
+    expect([...covered.tags, ...covered.accessories].join(', ')).not.toMatch(/skirt|boots|socks|belt/);
+    expect(compileWardrobeForFrame({ ...input, motionCues: ['legs exposed'] }).tags).toContain('black skirt');
+  });

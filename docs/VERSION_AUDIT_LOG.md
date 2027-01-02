@@ -601,7 +601,21 @@
   2. **日常手势具象化**：要求 `actors[].motion` 使用 NAI 原生具象手势短 tag（如 `hand up / finger to mouth`，禁抽象动词），从源头提升简单日常动作遵循度。
   3. **开阔/柜台背景锚防串景**：要求 `rooftop` / 柜台等场景补具象背景锚（如 `cityscape / bookshelves`），消除 `F22_5` 天台画海滩、`F66_3` 借书台画地铁幻觉。
   4. **选镜与体位微修**：强调选高张力戏剧画面、禁无事站笑凑数，并同步注明仅「卧姿骑乘」补 `lying on back`（呼应 `v3.6.3` 坐姿骑乘防躺平）。
-- **验证**：预算全绿（`V3_SINGLE_SYSTEM <= 4500`、`V3_STAGE1_SYSTEM <= 4500`、`V3_STAGE2_SYSTEM <= 3100`）、`promptSemanticContract` & `baselineRequestParity` 全绿、新增 `v3.6.5` 临时双马尾单帧覆盖单测通过、全量 `typecheck + npm test + build` + 50 楼黄金 & 64 楼回放全绿。
+- **验证**：预算全绿（`V3_SINGLE_SYSTEM <= 4500`、`V3_STAGE1_SYSTEM <= 4500`、`V3_STAGE2_SYSTEM <= 3100`）、`promptSemanticContract` & `baselineRequestParity` 全绿、新增 `v3.6.5` 临时双马尾单帧覆盖单测通过、全量 `typecheck + npm test + build` + 50 楼黄金 & 64 楼回放全绿（`088c4d1`）。
+
+### 【版本 v3.6.5 实测审计 → v3.6.6 第一包 P0 确定性事实修复】
+
+- **实测环境快照**：`副 API = pg / 抗截断-pg-gemini-4-hydrogen / v3 single` ｜ `生图模型 = nai-diffusion-4-5-full` ｜ `实测规模 = F1–F116 有效 44 楼 / 240 帧（全量脚本取证 + 16 张关键实图目审 + gpt-6.3-astra xhigh 源码沙盒共创评审）`
+- **v3.6.5 验收亮点**：`F28` 临时双马尾 **5/5 帧全中**且回校自动恢复高马尾；教室场景回归（`F3_0 / F11_0`）；跨 44 楼 0 拆世界、0 纯男帧、0 残影、已建档 8 名女角发色 100% 稳定。
+- **本包（v3.6.6）精准清零的 8 项确定性缺陷（0 动提示词与外审/传输层）**：
+  1. **POV 前景衣物与站姿被五连裁剪**（`F45_2/F45_3/F14_0`）：新增 `ObserverProjection` 贯通 single/deep 与 `lintAndFixFrame()`，有前景证据时保住 `standing / sitting / wet trousers / tight underwear / bulge / pants down` 等核心状态，严守空壳男块清零与旧 POV 防泄漏。
+  2. **高俯视背影误剥绿眼**（`F44_2`）：`frameGeometry.ts` 升级三态 `resolveBackViewEyeVisibility()`，高俯视跪趴背影走 `uncertain` 保留全系日漫核心瞳色、滤掉多余眼型高光与直视且不影响正面领结背影裁剪。
+  3. **一蹲一站漏分左右**（`F45_3`）：`frameIntent.ts` 补齐 `crouching / squatting / kneeling` 独立姿态识别，支持局部观察者同框时两女分列 `on left / on right`。
+  4. **单人道具 Base 串包**（`F46_0`）：`protocol.ts` 新增 `resolvePropOwnership()`，将唯一持有者的孤立 `lunch bag` 等从 Base 迁入角色 `holding lunch bag`，保留桌面/陈列/多人持包保守边界。
+  5. **套头毛衣背心残余脏态 & `outer/top` 重复**（`F22`）：`storyStore.ts` + `clothingCompiler.ts` 共享外套结构判定，清除套头背心残留 `outerClosure` 与上游复述开合词；新增 `reconcileGarmentLayers()` 消除 `outer/top` 同物重复并同步净化旧档与预设。
+  6. **同事件 `slotConditions` 顺序 BUG**：先解绑旧衣物失效污损再合并新补丁污损，避免同事件细化衣物 + `wet` 污损时新污损被误删。
+  7. **被褥遮挡当镜裁剪 & 举手发言留白**（`F34_1 / F3_0`）：`clothingCompiler.ts` 识别 `under covers / blanket` 裁剪被盖住的下装袜鞋腰带（不改永久衣橱）；`frameIntent.ts` 对课堂举手发言近景放宽至 `medium shot`。
+- **验证**：`npm run typecheck` 0 错、`npm test` **122/122 文件（3,778 passed | 3 skipped）**、`npm run build`（`3.6.6`）通过；50 楼黄金 298 帧回放 9/9 红线全 0；44 楼真实 `F44–F46` & `F22` E2E 重编译断言全项通过。
 
 ---
 

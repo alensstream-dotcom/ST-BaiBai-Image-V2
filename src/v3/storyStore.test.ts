@@ -1516,3 +1516,44 @@ it('diagnoses duplicate snapshot entries without overwriting evidence', () => {
   });
   expect(JSON.stringify(snap)).toBe(before);
 });
+
+describe('衣层、开合与单件污损', () => {
+  const vest = 'cream cable-knit v-neck school sweater vest';
+  const shirt = 'white collared long-sleeve shirt';
+  it.each(['pullover sweater vest', 'pullover sweater', 'non-zip hoodie'])('%s 不存开合', outer => {
+    expect(mergeWardrobe(undefined, { outer, wear: { outerClosure: 'open', sleeves: 'rolled' } }, 1).wear).toEqual({ sleeves: 'rolled' });
+  });
+  it.each(['zip-up hoodie', 'zippered hoodie', 'red cardigan'])('%s 保留开合', outer => {
+    expect(mergeWardrobe(undefined, { outer, wear: { outerClosure: 'open' } }, 1).wear?.outerClosure).toBe('open');
+  });
+  it('同色简称恢复原内搭，污损归到外层', () => {
+    const old = mergeWardrobe(undefined, { outer: vest, top: shirt, slotConditions: { outer: ['dirty'] } }, 1);
+    const next = mergeWardrobe(old, { top: 'cream sweater vest', slotConditions: { top: ['wet'] } }, 2);
+    expect(next.top).toBe(shirt);
+    expect(next.slotConditions).toEqual({ outer: ['dirty', 'wet'] });
+    expect(mergeWardrobe(undefined, { outer: vest, top: vest }, 1).top).toBe('');
+    expect(mergeWardrobe(undefined, { outer: vest, top: vest + ', ' + shirt }, 1).top).toBe(shirt);
+    expect(mergeWardrobe(undefined, { outer: vest, top: 'blue sweater vest' }, 1).top).toBe('blue sweater vest');
+  });
+  it('旧档同步清理历史和预设', () => {
+    const snap = new V3StoryStore().toSnapshot();
+    const layers = { outer: vest, top: vest, wear: { outerClosure: 'open' as const } };
+    const outfit = { ...mergeWardrobe(undefined, {}, 1), ...layers, lastClothed: { outer: vest, top: vest } };
+    snap.wardrobes.push(['C01', outfit]);
+    snap.closets = [['C01', [{ ...outfit, id: 'O01', source: 'explicit', occasion: 'daily', name: 'school' }]]];
+    const restored = V3StoryStore.fromSnapshot(snap);
+    const active = restored.wardrobes.get('C01')!;
+    expect(active.top).toBe('');
+    expect(active.lastClothed?.top).toBe('');
+    expect(active.wear).toBeUndefined();
+    expect(restored.closets.get('C01')![0].wear).toBeUndefined();
+    expect(restored.closets.get('C01')![0].top).toBe('');
+  });
+  it('换衣先解绑旧污损，再接收新污损，空槽不挂污损', () => {
+    const old = mergeWardrobe(undefined, { top: shirt, slotConditions: { top: ['dirty'] } }, 1);
+    const next = mergeWardrobe(old, { top: 'blue silk blouse', slotConditions: { top: ['wet'], bottom: ['wet'] } }, 2);
+    expect(next.slotConditions).toEqual({ top: ['wet'] });
+    expect(mergeWardrobe(next, { top: shirt }, 3).slotConditions).toBeUndefined();
+    expect(old.slotConditions).toEqual({ top: ['dirty'] });
+  });
+});

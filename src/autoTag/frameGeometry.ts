@@ -82,21 +82,62 @@ const MIRROR_TAG_RE = /^(?:(?:tall |full[- ]length |standing |vanity |bathroom |
 const REFLECTION_TAG_RE = /^(?:reflection|(?:looking (?:at|in|into) )?(?:the )?(?:mirror|reflection)|(?:seen )?in mirror|mirror (?:selfie|view|reflection)|through mirror)$/;
 export const hasFrameMirror = (scene: readonly string[]) => scene.some(tag => MIRROR_TAG_RE.test(tokenKey(tag)));
 
-export function shouldHideEyesInBackView(scene: readonly string[], actor: readonly string[], actorNl = ''): boolean {
+export function isEyeOcclusionCue(tag: string): boolean {
+  if (tag.startsWith('-') || tag.includes(',')) return false;
+  if (/^(?:covering (?:both )?(?:own )?eyes|(?:both )?hands (?:over|covering) (?:both )?(?:own )?eyes|covering (?:own )?face|hiding face in hands|face buried in hands|hands on own face)$/.test(tokenKey(tag))) return true;
+  if (/\b(?:not|no|without|another['’]s)\b|#/.test(tokenKey(tag))) return false;
+  const key = tokenKey(tag).replace(/-/g, ' ');
+  return !/\b(?:eyepatch|eye patch|one eye|single eye|left eye|right eye)\b/.test(key)
+    && /\b(?:blindfolded|blindfold|eyes covered|eyes bandaged|(?:gauze|bandage[ds]?|cloth|ribbon|strip|wrap) (?:(?:wrapped|tied|bound) )?over (?:both )?eyes)\b/.test(key);
+}
+
+export function classifyEyeVisibility(tags: readonly string[]) {
+  const keys = tags.flatMap(tag => tag.startsWith('-') ? [] : tokenKey(tag).split(/, */));
+  if (keys.includes('peeking through fingers')) return 'visible';
+  if (keys.some(tag => tokenKey(tag) !== 'hands on own face' && isEyeOcclusionCue(tag))) return 'covered';
+  return keys.includes('hands on own face') && !keys.some(k => /^(?:eyes visible|visible eyes|open eyes|eyes open|looking .+|eye contact|one eye visible)$/.test(k))
+    ? 'covered' : 'visible';
+}
+
+export const isClosedEyeCue = (tag: string) =>
+  /^(?:(?:tightly )?(?:closed|shut) eyes|eyes (?:tightly )?(?:closed|shut))$/.test(tokenKey(tag));
+
+export function resolveBackViewEyeVisibility(scene: readonly string[], actor: readonly string[], actorNl = ''): 'visible' | 'hidden' | 'uncertain' {
   const base = scene.map(tokenKey);
   const own = actor.map(tokenKey);
+  const all = [...base, ...own];
+  if (classifyEyeVisibility(all) === 'covered' || all.some(isClosedEyeCue)
+    || all.some(key => /^(?:covered eyes|hair over (?:both )?eyes)$/.test(key))) return 'hidden';
   if (own.some(key => VISIBLE_FACE_TAG_RE.test(key))
-    || /\b(?:look(?:s|ing)? back|look(?:s|ing)? over (?:the |her |his |their )?shoulder)\b/i.test(actorNl)) return false;
+    || /\b(?:look(?:s|ing)? back|look(?:s|ing)? over (?:the |her |his |their )?shoulder)\b/i.test(actorNl)) return 'visible';
   const mirror = hasFrameMirror(base);
   if (mirror && (own.some(key => REFLECTION_TAG_RE.test(key))
     || /\b(?:reflection|mirror)\b/i.test(actorNl)
-    || base.some(key => REFLECTION_TAG_RE.test(key) && !MIRROR_TAG_RE.test(key)))) return false;
-  return own.some(key => BACK_VIEW_TAG_RE.test(key))
+    || base.some(key => REFLECTION_TAG_RE.test(key) && !MIRROR_TAG_RE.test(key)))) return 'visible';
+  const back = own.some(key => BACK_VIEW_TAG_RE.test(key))
     || (!base.some(key => VISIBLE_FACE_TAG_RE.test(key)) && base.some(key => BACK_VIEW_TAG_RE.test(key)));
+  if (!back) return 'visible';
+  if (all.some(key => /^(?:walking away|back of head|facing away|away from|back turned)\b/.test(key))) return 'hidden';
+  return all.includes('from behind') && all.some(key => /^(?:high[- ]angle|from above)$/.test(key))
+    && all.some(key => /^(?:kneeling|ass up|leaning forward|on all fours|bent over)\b/.test(key)) ? 'uncertain' : 'hidden';
+}
+
+export function shouldHideEyesInBackView(scene: readonly string[], actor: readonly string[], actorNl = '') {
+  return resolveBackViewEyeVisibility(scene, actor, actorNl) === 'hidden';
+}
+
+export function keepUncertainEyeTag(tag: string) {
+  const key = tokenKey(tag);
+  const color = key.replace(
+    /^(?:(?:deep|light|bright|soft|pale|dark|vivid|rich|warm|cool) )?(?:emerald|sapphire|ruby|amethyst|turquoise|tea|cobalt|jade|garnet|topaz|cerulean|crimson|scarlet|cherry|peach|plum|indigo|obsidian|charcoal)[ -](?=[\w-]+ eyes$)/,
+    '',
+  );
+  return isColorTrait(color, 'eyes')
+    || (!isBackViewEyeDetail(key) && !/\beye highlights?\b|^looking at viewer$/.test(key));
 }
 
 export function isBackViewEyeDetail(key: string): boolean {
-  return isColorTrait(key, 'eyes') || /\b(?:irises?|pupils?|heterochrom\w*)\b/.test(key)
+  return isColorTrait(key, 'eyes') || /\beye highlights?\b/.test(key) || /\b(?:irises?|pupils?|heterochrom\w*)\b/.test(key)
     || /^(?:[\w-]+ ){0,4}(?:eyes|eyelashes)$/.test(key);
 }
 

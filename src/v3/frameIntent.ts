@@ -290,7 +290,7 @@ function positionPair(
     || /并肩(?:站|坐|走|同行|前行|而行)|并排(?:站|坐|走)/.test(prose);
   const side = slots.some(({ slot }) => slot === -1 || slot === 1);
   const independentPosture = (tags: readonly string[]) =>
-    tags.some(tag => /^(?:standing|walking|seated|sitting|arms crossed|gesturing|talking|speaking|leaning|coughing|reading|writing|holding .+)\b/.test(tokenKey(tag)));
+    tags.some(tag => /^(?:standing|walking|seated|sitting|crouching|squatting|kneeling|arms crossed|gesturing|talking|speaking|leaning|coughing|reading|writing|holding .+)\b/.test(tokenKey(tag)));
   const bothPosture = actors.every(actor => independentPosture(actor.tags));
   const distinctStanding = side && bothPosture;
   const openTwoPersonFrame = bothPosture && !keys.includes('lower body')
@@ -409,7 +409,22 @@ export function analyzeFrameIntent(
   const requirements = collectVisualRequirements(sentence, action, completed, scene);
   const fromAbove = [baseNl, ...scene].some(tag => isOverheadFraming(tokenKey(tag)));
   const framing = reconcileFraming(requested, requirements, { pov, footFocus, fromAbove });
+  const context = [sentence, action, baseNl, ...scene, ...actors.flatMap(a => [...a.tags, a.nl])].join(', ');
+  const speaking = /举手|举起(?:一只|左|右)?手.{0,8}(?:回答|发言|提问)/.test(context)
+    || (/\brais(?:e[sd]?|ing) (?:(?:a|her|his|one|left|right) ){0,2}hand\b/i.test(context)
+      && /课堂|教室|提问|回答|发言|\b(?:class(?:room)?|teacher|questions?|ask(?:ing)?|answer(?:ing)?)\b/i.test(context));
+  if (speaking && /^(?:close[- ]up|upper body)$/.test(framing.framing)
+    && !/敬礼|遮眼|挥手|捂嘴|双手|抓住.{0,6}手|\b(?:salute|saluting|shielding (?:her |his )?eyes|waving|covering (?:her |his )?mouth|both arms up|grabbing .{0,20}hand)\b/i.test(context)) {
+    framing.framing = 'medium shot';
+  }
   const travel = analyzeSharedTravel(scene, completed, sentence, pov, action);
-  const positions = assignPairPositions(travel.scene, travel.actors, pov, sentence, action, baseNl);
+  const subjects = travel.actors.filter(actor => !actor.partial);
+  const partialPov = pov && travel.actors.length === 3 && subjects.length === 2;
+  const positions = partialPov
+    ? positionPair(travel.scene.filter(t => !/^pov\b|^first[- ]person/.test(tokenKey(t))), subjects, false, sentence, action, baseNl, true)
+    : assignPairPositions(travel.scene, travel.actors, pov, sentence, action, baseNl);
+  if (partialPov) {
+    positions.actors = travel.actors.map(actor => positions.actors.find(a => a.id === actor.id) ?? actor);
+  }
   return { ...framing, scene: travel.scene, actors: positions.actors, repaired: travel.repaired, assigned: positions.assigned };
 }

@@ -2260,3 +2260,24 @@ it('下身镜头不复活肩部，非裁切的衣着状态不误删肩部', () =
     expect(render('full body', state)).toContain('bare shoulders');
   }
 });
+it.each(['lunch bag', 'shopping bag', 'paper bag', 'tote bag', 'handbag', 'purse', 'backpack'])('%s 仅迁移到唯一持有者', prop => {
+  const render = (extra: string, other = '') => lintAndFixFrame('2girls, ' + prop + extra, '', [
+    { name: 'A', tag: 'girl, holding bag', nl: '' }, { name: 'B', tag: 'girl' + other, nl: '' },
+  ], 'portrait');
+  expect(render('').characters[0].tag).toContain('holding ' + prop);
+  expect(render('').tag).not.toContain(prop);
+  expect(render('', ', holding backpack').tag).toContain(prop);
+  for (const cue of ['on table', 'on floor', 'shelf', 'rack', 'handing', 'passing']) {
+    expect(render(', ' + cue).tag).toContain(prop);
+    expect(render(', ' + cue).characters[0].tag).toBe('girl, holding bag');
+  }
+});
+
+it.each(['umbrella', 'thermos', 'lunchbox', 'cup', 'glass', 'tray'])('%s 在多人持有或摆放时保留 Base', prop => {
+  const frame = (context: string, other: string) => lintAndFixFrame('2girls, ' + prop + context, '', [
+    { name: 'A', tag: 'girl, holding ' + prop, nl: '' }, { name: 'B', tag: other, nl: '' },
+  ], 'portrait');
+  expect(frame('', 'girl').tag).not.toContain(prop);
+  expect(frame('', 'girl, carrying ' + prop).tag).toContain(prop);
+  expect(frame(', on table', 'girl').tag).toContain(prop);
+});

@@ -241,3 +241,23 @@ it.each(['nai-diffusion-4-5-full', 'nai-diffusion-5-full'])('v3.6.3: 三人隔�
   expect(coordsBefore.mode).toBe('centered');
   expect(coordsAfter).toEqual(coordsBefore);
 });
+it.each(['squatting', 'crouching', 'kneeling'])('%s 与站姿同框分配左右，保留接触负例', pose => {
+  const pair = [{ ...a, tags: [pose, 'looking down'] }, { ...b, tags: ['standing', 'looking down'] }];
+  const scene = ['2girls', 'medium shot'];
+  expect(assignPairPositions(scene, pair, false).assigned).toHaveLength(2);
+  expect(assignPairPositions(scene, pair, false, '', 'holding hands').assigned).toEqual([]);
+  const trio = [...pair, { id: 'C', canonical: 'C', partial: true, tags: ['pov hands'] }];
+  const result = analyzeFrameIntent([...scene, 'pov'], trio, 'medium shot', '', '', true, false);
+  expect(result.actors[0].tags).toContain('on left');
+  expect(result.actors[1].tags).toContain('on right');
+  expect(result.actors[2].tags).toEqual(['pov hands']);
+});
+
+it.each(['close-up', 'upper body'])('举手发言放宽 %s，排除无关手势', framing => {
+  const shot = (action: string) => analyzeFrameIntent(['classroom'], [], framing, action, '', false, false).framing;
+  expect(shot('举起手回答')).toBe('medium shot');
+  expect(shot('raising hand')).toBe('medium shot');
+  for (const cue of ['salute', 'shielding eyes', 'waving', 'covering mouth', 'both arms up', "grabbing another's hand"]) {
+    expect(shot('raising hand, ' + cue)).toBe(framing);
+  }
+});

@@ -580,7 +580,7 @@ export async function runV3FloorPipeline(params: V3FloorPipelineParams) {
     removedInvalidInteractions.push(...projected.removedInvalidInteractions.filter(tag => !removedInvalidInteractions.includes(tag)));
     const size = lockedSize ?? image.size ?? shot.size;
     const fixed = lintAndFixFrame(projected.base, baseNl, projected.characters, size, {
-      viewerId, removedEffects, removedInvalidInteractions,
+      viewerId, observerProjection: projected.observerProjection, removedEffects, removedInvalidInteractions,
     });
     const final = finalizeTranslatedCast(fixed, shot, resolveRef, id => result.nextStore.identities.get(id), projected.framing);
     const { paragraphId, sourceLine } = resolveAnchor(shot.pos || image.position, segmented);

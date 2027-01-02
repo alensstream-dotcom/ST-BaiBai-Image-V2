@@ -1,3 +1,4 @@
+import { lintAndFixFrame } from '@/autoTag/protocol';
 import { describe, expect, it } from 'vitest';
 import { finalizeTranslatedCast, projectTranslatedCast, composeFrameFromSnapshot, deriveRenderHair, isSelfHairChange, promoteActionAnchors } from './composer';
 import { buildV3SegmentedStory } from './segmenter';
@@ -2071,4 +2072,87 @@ it('v3.6.5: 临时双马尾/散发写在 motion 中时单帧无损覆盖锁定�
   expect(tag).not.toContain('high ponytail');
   expect(tag).toContain('light blue pleated sundress');
   expect(ponytailGirl.body.hair).toBe(originalHair);
+});
+describe('双流水线当镜事实', () => {
+  function both(shot: Partial<ShotSnapshot>, scene: string[], first: string[], second: string[] = []) {
+    const input = { ...snapshot, ...shot };
+    const single = compose(input, { scene, actors: [actor('C01', ...first), actor('C02', ...second)] });
+    const projected = projectTranslatedCast(input, scene.join(', '), input.characters.map(person => ({
+      name: person.canonical, tag: [person.gender, ...(person.id === 'C01' ? first : second)].join(', '), nl: '',
+    })), options.resolveRef);
+    const deep = lintAndFixFrame(projected.base, '', projected.characters, input.size, {
+      viewerId: input.viewerId, observerProjection: projected.observerProjection,
+    });
+    return [single, deep];
+  }
+  const pov = { camera: 'pov' as const, viewerId: boy.id, characters: [girl, boy] };
+  it.each(['wet trousers', 'tight underwear', 'damp shorts', 'pants down', 'lowered pants', 'unzipped', 'bulge', 'waistband', 'trouser leg'])(
+    '前景保留 %s 和当镜站姿，不补身体或固定外貌', cue => {
+      for (const frame of both(pov, ['pov'], [], ['standing', cue, 'black pants', 'black hair', 'brown eyes', 'round face'])) {
+        const observer = frame.characters.find(c => c.name === boy.canonical)!;
+        expect(observer.tag).toContain(cue);
+        expect(observer.tag).toContain('standing');
+        expect(observer.tag).not.toMatch(/arms|pov hands|hair|eyes|face|black pants|green shirt|penis/);
+      }
+    });
+  it('手臂入镜保留坐姿，不泄漏整套衣物', () => {
+    for (const frame of both(pov, ['pov'], [], ['sitting', 'pov hands', 'black pants', 'green shirt'])) {
+      const observer = frame.characters.find(c => c.name === boy.canonical)!;
+      expect(observer.tag).toContain('sitting');
+      expect(observer.tag).not.toMatch(/black pants|green shirt/);
+    }
+  });
+  it('提问镜头给单手留出空间，普通挥手不扩景', () => {
+    for (const action of ['举手发言', '举手挥手']) {
+      for (const frame of both({ action }, ['classroom', 'upper body'], ['hand up'])) {
+        expect(frame.tag).toContain(action.includes('发言') ? 'medium shot' : 'upper body');
+      }
+    }
+  });
+  it('仅姿势、普通裤子及头部出框不独立入镜', () => {
+    for (const frame of both(pov, ['pov'], [], ['sitting', 'black pants', 'head out of frame'])) {
+      expect(frame.characters).toHaveLength(1);
+      expect(frame.tag).not.toContain('1boy');
+    }
+  });
+  it('俯视跪姿只保留核心瞳色，不补视线或提拔跪姿', () => {
+    const person = { ...girl, body: { ...girl.body!, eyes: 'emerald green eyes, sharp eyes, eye highlights' } };
+    for (const frame of both({ characters: [person] }, ['from behind', 'high angle'], ['kneeling', 'sharp eyes', 'eye highlights', 'school bow tie', 'brooch'])) {
+      expect(frame.characters[0].tag).toContain('emerald green eyes');
+      expect(frame.characters[0].tag).not.toMatch(/looking back|looking at viewer|sharp eyes|eye highlights|bow tie|brooch/);
+      expect(frame.tag).not.toContain('kneeling');
+    }
+  });
+  it('高俯视有闭眼证据时保留闭眼动作，去除瞳色与高光', () => {
+    for (const frame of both({}, ['from behind', 'from above'], ['kneeling', 'gold eyes', 'closed eyes', 'eye highlights'])) {
+      expect(frame.characters[0].tag).toContain('closed eyes');
+      expect(frame.characters[0].tag).not.toMatch(/gold eyes|eye highlights/);
+    }
+  });
+  it('持有者获得具体包名', () => {
+    for (const frame of both({ characters: [girl, boy] }, ['lunch bag'], ['holding bag'])) {
+      expect(frame.tag).not.toContain('lunch bag');
+      expect(frame.characters[0].tag).toContain('holding lunch bag');
+      expect(frame.characters[1].tag).not.toContain('bag');
+    }
+  });
+  it('矛盾开合按角色清理', () => {
+    const clothes = (outer: string) => mergeWardrobe(undefined, { outer, state: ['open jacket'] }, 1);
+    const characters = [{ ...girl, wardrobe: clothes('cream pullover sweater vest') }, { ...boy, wardrobe: clothes('green cardigan') }];
+    for (const frame of both({ characters }, [], ['open sweater vest', 'open cardigan', 'open vest'], ['open cardigan'])) {
+      expect(frame.characters[0].tag).not.toMatch(/open /);
+      expect(frame.characters[1].tag).toContain('open cardigan');
+    }
+  });
+  it('分镜被褥不改变档案，掀被后重新可见', () => {
+    const wardrobe = mergeWardrobe(undefined, { top: 'white shirt', bottom: 'blue jeans', accessory: 'black belt' }, 1);
+    const shot = { characters: [{ ...girl, wardrobe }], shotSize: 'full body' };
+    for (const action of ['under covers', 'under covers, lifting blanket']) {
+      for (const frame of both({ ...shot, action }, ['full body'], ['blue jeans', 'black belt'])) {
+        expect(frame.characters[0].tag.includes('blue jeans')).toBe(action.includes('lifting'));
+        if (!action.includes('lifting')) expect(frame.characters[0].tag).not.toContain('belt');
+      }
+    }
+    expect(wardrobe.bottom).toBe('blue jeans');
+  });
 });

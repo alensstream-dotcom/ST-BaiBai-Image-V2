@@ -1,3 +1,4 @@
+import { extractGarmentColor, isPulloverOuter } from './clothingCompiler';
 import { tokenKey } from '@/autoTag/visibilityMask';
 import type { STMessage } from '@/st/context';
 import { buildAppearanceDiversityGuide, mergeBodySlotPreservingDims } from './appearancePool';
@@ -416,11 +417,51 @@ function cleanWearState(wear?: WardrobeWearState | null): WardrobeWearState | un
   return Object.keys(out).length ? out : undefined;
 }
 
+function sameLayer(outer: string, item: string) {
+  const a = words(outer), b = words(item);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const color = extractGarmentColor(a);
+  if (!color || color !== extractGarmentColor(b)) return false;
+  const noun = /\b(?:vest|sweater|hoodie|jacket|coat|cardigan|blazer|shirt)$/;
+  if (!noun.test(a) || a.match(noun)?.[0] !== b.match(noun)?.[0]) return false;
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  return short.split(' ').every(word => long.split(' ').includes(word));
+}
+
+type Layers = Partial<Pick<WardrobeRecord, 'outer' | 'top' | 'slotConditions' | 'wear'>>;
+function reconcileGarmentLayers(next: Layers, previous?: Layers) {
+  const outer = next.outer ?? '';
+  if (next.wear?.outerClosure && isPulloverOuter(outer)) {
+    next.wear = { ...next.wear };
+    delete next.wear.outerClosure;
+    if (!Object.keys(next.wear).length) delete next.wear;
+  }
+  if (!outer || !next.top) return;
+  const parts = splitVisualTags(next.top);
+  const kept = parts.filter(item => !sameLayer(outer, item));
+  if (kept.length === parts.length) return;
+  const prior = splitVisualTags(previous?.top ?? '').filter(item =>
+    !sameLayer(outer, item) && !isGenericGarment(item) && !isSpecialSceneGarment(item));
+  next.top = (kept.length ? kept : prior).join(', ');
+  const conditions = next.slotConditions;
+  if (conditions?.top?.length) {
+    conditions.outer = [...new Set([...(conditions.outer ?? []), ...conditions.top])];
+    if (!kept.length) delete conditions.top;
+  }
+  // 纠正误填并恢复原内搭时，原内搭本身没有被替换。
+  if (!kept.length && next.top && next.top === previous?.top && previous.slotConditions?.top) {
+    next.slotConditions ??= {};
+    next.slotConditions.top = [...previous.slotConditions.top];
+  }
+}
+
 /** 套装本体只保留外套天然开合与正常穿着基线，绝不把临时解开的领口、卷袖或手拿/搭肩/系腰态永久焊死到衣柜预设。 */
-function presetWear(wear?: WardrobeWearState | null): WardrobeWearState | undefined {
+function presetWear(wear?: WardrobeWearState | null, outer = ''): WardrobeWearState | undefined {
   if (!wear) return undefined;
   const out: WardrobeWearState = {};
   if (wear.outerClosure === 'open' || wear.outerClosure === 'closed') out.outerClosure = wear.outerClosure;
+  if (isPulloverOuter(outer)) delete out.outerClosure;
   if (wear.outerPlacement === 'worn') out.outerPlacement = 'worn';
   return Object.keys(out).length ? out : undefined;
 }
@@ -815,7 +856,7 @@ function mergeWardrobeDetails(
     const targetPreset = matchedPreset ?? (matchedTemplate ? templateToPreset(matchedTemplate, '') : undefined);
     if (targetPreset) {
       switchedPreset = true;
-      const baseWear = presetWear(targetPreset.wear);
+      const baseWear = presetWear(targetPreset.wear, targetPreset.outer);
       base = {
         outer: targetPreset.outer,
         dress: targetPreset.dress,
@@ -856,7 +897,7 @@ function mergeWardrobeDetails(
         reusedSameOccasionPreset = true;
         switchedPreset = true;
         resolvedMode = 'patch';
-        const baseWear = presetWear(existingSameOccasion.wear);
+        const baseWear = presetWear(existingSameOccasion.wear, existingSameOccasion.outer);
         base = {
           outer: existingSameOccasion.outer,
           dress: existingSameOccasion.dress,
@@ -993,15 +1034,18 @@ function mergeWardrobeDetails(
     else delete next.wear;
   }
 
-  // 单件污损 slotConditions 合并与清槽联动
-  if (patch.slotConditions !== undefined) {
-    const mergedConds = mergeSlotConditions(next.slotConditions, patch.slotConditions);
-    if (mergedConds) next.slotConditions = mergedConds;
-    else delete next.slotConditions;
-  }
+  // 先解绑旧衣物，再写入本次事件的污损。
   if (!revertedReplaceAll && resolvedMode !== 'replace_all') {
     syncWearAndConditionsOnSlotChange(next, switchedPreset ? base : old, cleared);
   }
+  if (patch.slotConditions !== undefined) {
+    const merged = mergeSlotConditions(next.slotConditions, patch.slotConditions);
+    if (merged) for (const slot of CONDITION_SLOTS) if (!next[slot].trim()) delete merged[slot];
+    if (merged && Object.keys(merged).length) next.slotConditions = merged;
+    else delete next.slotConditions;
+  }
+  reconcileGarmentLayers(next, base ?? old);
+  if (details.top && details.top !== next.top) details.top = next.top;
 
   // 来源标注（仅在显式提供或 observe/use_preset 升级时维护，避免污染旧快照）
   if (patch.source) {
@@ -1258,6 +1302,7 @@ function upsertClosetPreset(
       target[slot] = value;
       changed = true;
     }
+    reconcileGarmentLayers(target);
     if (changed) closetMap.set(key, existing);
     return target;
   };
@@ -1295,11 +1340,12 @@ function upsertClosetPreset(
       target[slot] = value;
       changed = true;
     }
-    const wear = presetWear(cleanWearState(patch.wear));
+    const wear = presetWear(cleanWearState(patch.wear), target.outer);
     if (wear && SOURCE_RANK[source] >= SOURCE_RANK[target.source]) {
-      target.wear = { ...presetWear(target.wear), ...wear };
+      target.wear = { ...presetWear(target.wear, target.outer), ...wear };
       changed = true;
     }
+    reconcileGarmentLayers(target);
     if (changed) {
       if (SOURCE_RANK[source] >= SOURCE_RANK[target.source]) target.source = source;
       closetMap.set(key, existing);
@@ -1339,6 +1385,7 @@ function upsertClosetPreset(
           changed = true;
         }
       }
+      reconcileGarmentLayers(current);
       if (changed) closetMap.set(key, existing);
       return current;
     }
@@ -1347,6 +1394,7 @@ function upsertClosetPreset(
 
   if (!hasCore) return undefined;
 
+  reconcileGarmentLayers(design);
   const tpl = requestedPreset ? getWardrobeTemplateById(requestedPreset) : undefined;
   const presetName = inferPresetName(design, patch.presetName ?? tpl?.name, patch.occasion ?? tpl?.occasion, existing.length);
   const occasion = inferPresetOccasion(design, patch.occasion ?? tpl?.occasion);
@@ -1362,7 +1410,7 @@ function upsertClosetPreset(
     same.name = presetName;
     same.occasion = occasion;
     same.source = SOURCE_RANK[source] >= SOURCE_RANK[same.source] ? source : same.source;
-    const savedWear = presetWear(design.wear);
+    const savedWear = presetWear(design.wear, design.outer);
     if (savedWear) same.wear = savedWear;
     else delete same.wear;
     outfit.activePresetId = same.id;
@@ -1371,7 +1419,7 @@ function upsertClosetPreset(
   }
 
   const id = allocatePresetId(existing);
-  const savedWear = presetWear(design.wear);
+  const savedWear = presetWear(design.wear, design.outer);
   const created: OutfitPreset = {
     id,
     name: presetName,
@@ -1417,7 +1465,7 @@ function migrateLegacyClosets(store: V3StoryStore) {
         footwear: outfit.footwear,
         innerwear: outfit.innerwear,
         accessory: outfit.accessory,
-        ...(presetWear(outfit.wear) && { wear: presetWear(outfit.wear) }),
+        ...(presetWear(outfit.wear, outfit.outer) && { wear: presetWear(outfit.wear, outfit.outer) }),
       });
       if (!outfit.activePresetId) outfit.activePresetId = id;
     }
@@ -1551,6 +1599,8 @@ export class V3StoryStore {
         if (cleaned) outfit.slotConditions = cleaned;
         else delete outfit.slotConditions;
       }
+      reconcileGarmentLayers(outfit);
+      if (outfit.lastClothed) reconcileGarmentLayers(outfit.lastClothed);
       if (hadDetails && !hasOutfitDetails(outfit)) store.wardrobes.delete(key);
     }
     // 旧快照若没有 closets，自动将现有服装与 lastClothed 幂等迁移为 O01/O02 命名套装；已有 closets 同步清洗被临时穿戴态污染的 wear。
@@ -1558,8 +1608,9 @@ export class V3StoryStore {
     else {
       for (const list of store.closets.values()) {
         for (const preset of list) {
+          reconcileGarmentLayers(preset);
           if (!preset.wear) continue;
-          const cleaned = presetWear(preset.wear);
+          const cleaned = presetWear(preset.wear, preset.outer);
           if (cleaned) preset.wear = cleaned;
           else delete preset.wear;
         }
