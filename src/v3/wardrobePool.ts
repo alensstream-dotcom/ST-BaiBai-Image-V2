@@ -1,3 +1,4 @@
+import { parseGarmentColor, persistentAccessories } from './clothingCompiler';
 import type { GenderKind, OutfitPreset, WardrobeRecord, WardrobeWearState, WorldEra, WorldRecord } from './types';
 
 export type WardrobeEraKey = 'modern' | 'ancient_wuxia' | 'medieval_fantasy' | 'scifi';
@@ -152,7 +153,7 @@ export const WARDROBE_TEMPLATES: readonly WardrobeTemplate[] = [
   {
     id: 'MG_D06', era: 'modern', gender: 'girl', occasion: 'daily', season: 'summer', name: '鹅黄碎花裹身连衣裙',
     primaryColor: 'yellow', silhouette: 'wrap_sundress',
-    dress: 'pale yellow floral wrap sundress', footwear: 'beige strappy sandals', accessory: 'woven straw shoulder bag',
+    dress: 'pale yellow floral wrap sundress', footwear: 'beige strappy sandals', accessory: 'woven straw hat',
   },
   {
     id: 'MG_SU01', era: 'modern', gender: 'girl', occasion: 'daily', season: 'summer', name: '奶油白方领碎花连衣裙',
@@ -238,7 +239,7 @@ export const WARDROBE_TEMPLATES: readonly WardrobeTemplate[] = [
   {
     id: 'MG_D12', era: 'modern', gender: 'girl', occasion: 'daily', season: 'winter', name: '焦糖双排扣羊毛大衣装',
     primaryColor: 'brown', silhouette: 'wool_coat_pants',
-    outer: 'camel double-breasted long wool coat', top: 'black ribbed turtleneck', bottom: 'plaid tailored wool trousers',
+    outer: 'camel double-breasted long wool coat', top: 'black ribbed turtleneck', bottom: 'gray plaid tailored wool trousers',
     footwear: 'black chelsea boots', accessory: 'cream cashmere scarf',
     wear: { outerClosure: 'closed', outerPlacement: 'worn' },
   },
@@ -1291,14 +1292,10 @@ export function inferOccasionFromContext(contextText = '', dressCode = ''): Ward
   return 'daily';
 }
 
-const COLOR_SCAN = /\b(light blue|dark blue|sky blue|pale blue|navy blue|navy|denim blue|midnight blue|blue|burgundy|crimson|wine red|dark red|red|pink|dusty pink|soft pink|lavender|purple|plum|emerald|forest green|olive green|dark green|jade green|olive|green|cream|ivory|off-white|white|camel|beige|khaki|tan|brown|charcoal|heather gray|light gray|gray|grey|black|yellow|pale yellow|orange|neon-orange|teal|cyan)\b/i;
-
 export function extractPrimaryClothingColor(wardrobe?: Pick<WardrobeRecord, 'outer' | 'dress' | 'top' | 'bottom'> | null): string {
   if (!wardrobe) return '';
   const primary = [wardrobe.outer, wardrobe.dress, wardrobe.top, wardrobe.bottom].filter(Boolean).join(', ');
-  const match = primary.match(COLOR_SCAN);
-  if (!match) return '';
-  const c = match[1].toLowerCase();
+  const c = parseGarmentColor(primary);
   if (/navy|midnight blue|dark blue/.test(c)) return 'navy';
   if (/light blue|sky blue|pale blue|denim blue/.test(c)) return 'light blue';
   if (/burgundy|crimson|wine red|dark red/.test(c)) return 'burgundy';
@@ -1418,7 +1415,12 @@ export function pickWardrobeTemplates(options: PickTemplateOptions, count = 1): 
 }
 
 export function templateToPreset(tpl: WardrobeTemplate, presetId = 'O01'): OutfitPreset {
+  const slotColorSources: OutfitPreset['slotColorSources'] = {};
+  for (const slot of ['outer', 'dress', 'top', 'bottom'] as const) {
+    if (parseGarmentColor(tpl[slot] ?? '')) slotColorSources[slot] = 'inferred';
+  }
   return {
+    ...(Object.keys(slotColorSources).length && { slotColorSources }),
     id: presetId,
     name: tpl.name,
     occasion: tpl.occasion,
@@ -1430,7 +1432,7 @@ export function templateToPreset(tpl: WardrobeTemplate, presetId = 'O01'): Outfi
     legwear: tpl.legwear ?? '',
     footwear: tpl.footwear ?? '',
     innerwear: '',
-    accessory: tpl.accessory ?? '',
+    accessory: persistentAccessories(tpl.accessory ?? ''),
     ...(tpl.wear && { wear: { ...tpl.wear } }),
   };
 }

@@ -615,7 +615,19 @@
   5. **套头毛衣背心残余脏态 & `outer/top` 重复**（`F22`）：`storyStore.ts` + `clothingCompiler.ts` 共享外套结构判定，清除套头背心残留 `outerClosure` 与上游复述开合词；新增 `reconcileGarmentLayers()` 消除 `outer/top` 同物重复并同步净化旧档与预设。
   6. **同事件 `slotConditions` 顺序 BUG**：先解绑旧衣物失效污损再合并新补丁污损，避免同事件细化衣物 + `wet` 污损时新污损被误删。
   7. **被褥遮挡当镜裁剪 & 举手发言留白**（`F34_1 / F3_0`）：`clothingCompiler.ts` 识别 `under covers / blanket` 裁剪被盖住的下装袜鞋腰带（不改永久衣橱）；`frameIntent.ts` 对课堂举手发言近景放宽至 `medium shot`。
-- **验证**：`npm run typecheck` 0 错、`npm test` **122/122 文件（3,778 passed | 3 skipped）**、`npm run build`（`3.6.6`）通过；50 楼黄金 298 帧回放 9/9 红线全 0；44 楼真实 `F44–F46` & `F22` E2E 重编译断言全项通过。
+- **验证**：`npm run typecheck` 0 错、`npm test` **122/122 文件（3,778 passed | 3 skipped）**、`npm run build`（`3.6.6`）通过；50 楼黄金 298 帧回放 9/9 红线全 0；44 楼真实 `F44–F46` & `F22` E2E 重编译断言全项通过（`5e17860`）。
+
+### 【版本 v3.6.7】第二包：跨百楼人物与服装状态机加固（独立提交，0 动提示词与外审/传输层）
+
+- **改动范围**：`src/v3/types.ts`、`src/v3/appearancePool.ts`、`src/v3/clothingCompiler.ts`、`src/v3/wardrobePool.ts`、`src/v3/hairProjection.ts`、`src/v3/storyStore.ts`、`src/v3/composer.ts`、`src/v3/pipeline.ts`、新增 `src/v3/continuity120.test.ts`。
+- **核心加固（M01–M10）**：
+  1. **孤儿女角确定性发外貌 + 维度级来源**：对有女性证据且实际入镜的未登记角色自动签发 `provisional` 稳定英文外貌（无内部 ID 泄露、隔离旧全局人物库），并引入 `dimensionSources` 按维度追踪来源，支持后续逐维升格与真名合并。
+  2. **无色主衣逐件确定性锁色 + 同楼后文回填**：统一 `parseGarmentColor()` 补全 184 套模板色词（剥离图案与辅料边），核心 4 槽缺主色时按确定性避重锁色并记录 `slotColorSources`（区分款式/颜色来源），整楼推演后支持 `observe` 静态颜色/设计细节回填本楼前镜（隔离换装与动态状态）。
+  3. **携带道具与套装饰品分层 + 旧档净化**：`classifyAccessory()` 拆分常驻穿戴物与瞬态携带道具（`backpack / badminton racket / handbag` 不再焊入永久衣橱，四入口旧档幂等净化，补修 `MG_D06`/`MG_D12`）。
+  4. **家居/睡衣场合族复用 + 同名安全防护**：`home` 与 `sleep` 纳入 `home_rest` 场合族减少重复睡衣，显式换睡裙可新建，同名但款式/颜色冲突时不粗暴覆盖旧套。
+  5. **渲染层柔化与临时扎发清冲突**：`normalizeAppearanceForRender()` 在渲染期无损柔化 `loose low ponytail → low ponytail`、`petite slender build → slender build`（不毁旧档）；`hairProjection.ts` 临时扎发同步清 `long flowing hair / voluminous loose waves` 披散冲突。
+  6. **120 楼连续性集成测试**：新增 `continuity120.test.ts`（39 测试，覆盖 120 楼逐楼序列化恢复）。
+- **验证**：`npm run typecheck` 0 错、`npm test` **123/123 文件（3,817 passed | 3 skipped）**、`npm run build`（`3.6.7`）通过；50 楼黄金 + 44 楼 `v3.6.6` & `v3.6.7` 三重真实回放全绿（F116 快照自愈清零 `backpack/racket/handbag` 保领带、F1 孤儿两帧同脸、F7 双女自动锁出米白+酒红 vs 象牙白、`F46_S1` 渲染柔化 `low ponytail` & `slender build`）。
 
 ---
 

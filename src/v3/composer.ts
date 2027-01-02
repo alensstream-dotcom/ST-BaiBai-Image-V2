@@ -8,10 +8,10 @@ import {
 import { reconcileBodyCrop, isClosedEyeCue, isBackViewEyeDetail, parseHorizontalSlot, resolveBackViewEyeVisibility, keepUncertainEyeTag } from '@/autoTag/frameGeometry';
 import { isColorTrait, tokenKey } from '@/autoTag/visibilityMask';
 import { scrubVisualNl, scrubVisualTags } from '@/autoTag/visualEffects';
-import { expandSafeBustTags, explicitHairLength, hairLength, inferTiedHairAnchor } from './appearancePool';
+import { normalizeAppearanceForRender, expandSafeBustTags, explicitHairLength, hairLength, inferTiedHairAnchor } from './appearancePool';
 import { rewriteActorNames } from './actorNameRewriter';
 import { assignObservedPairTextPositions, assignTrioPositions, analyzeFrameIntent, isFramingTag as isShot, isOverheadFraming, selectedSentence } from './frameIntent';
-import { deriveRenderHair, hasNativeHairAnchor, frameHair, hasTiedHairChange, isLooseHairChange, isLooseHairTip, isSelfHairChange } from './hairProjection';
+import { cleanTiedHairContour, deriveRenderHair, hasNativeHairAnchor, frameHair, hasTiedHairChange, isLooseHairChange, isLooseHairTip, isSelfHairChange } from './hairProjection';
 import type { Orientation } from '@/backends/size';
 import { FORBIDDEN_SUBTAG } from '@/st/imageTagRegex';
 import { budgetCharacterCaption, groupWeightedTags } from './captionBudget';
@@ -732,13 +732,13 @@ export function projectTranslatedCast(
           return kept.length ? [group ? group[1] + kept.join(', ') + '::' : kept.join(', ')] : [];
         });
       }
+      const tiedChange = hasTiedHairChange([...(person.wardrobe?.state ?? []), ...tags.filter(t => !t.startsWith('-'))]);
+      if (tiedChange) tags = tags.map(cleanTiedHairContour).filter(Boolean);
       const translatedHair = tags.filter(tag => !tag.startsWith('-') && (isSelfHairChange(tag) || explicitHairLength(tag) || hairColor(tokenKey(tag))));
       const anchored = deriveRenderHair(fixedHair || translatedHair.join(', '),
         [...(person.wardrobe?.state ?? []), ...translatedHair.filter(tag => isSelfHairChange(tag) || explicitHairLength(tag))]);
       const tiedKnown = !!inferTiedHairAnchor(frameHair(fixedHair, []).filter(tag => !explicitHairLength(tag)));
       const tiedTranslated = !!inferTiedHairAnchor(translatedHair.filter(tag => !explicitHairLength(tag)));
-      const tiedChange = hasTiedHairChange([...(person.wardrobe?.state ?? []), ...translatedHair]);
-      if (tiedChange) tags = tags.filter(tag => !isLooseHairTip(tag));
       const locked = anchored.tags.find(tag => hasNativeHairAnchor([tag]));
       const length = locked && explicitHairLength(locked);
       const matches = length && translatedHair.some(tag => hasNativeHairAnchor([tag]) && explicitHairLength(tag) === length);
@@ -781,7 +781,7 @@ export function projectTranslatedCast(
   })));
   const ownedScene = resolvePropOwnership(ownership.scene, ownership.actors, baseNl);
   const compacted = rendered.map(({ ch, person, nl, hair, clothing, requiredOutfit, partial }, index) => {
-    const tags = reconcileBodyCrop(finalScene, ownership.actors[index].tags);
+    const tags = normalizeAppearanceForRender(reconcileBodyCrop(finalScene, ownership.actors[index].tags));
     if (pov || partial || !hasFemaleSubject(shot) || person?.gender !== 'boy') return { ...ch, nl, tag: joinTags(tags) };
     const eyes = tags.filter(t => !isEyeOcclusionCue(t) && !/^looking /.test(tokenKey(t))
       && (isBackViewEyeDetail(tokenKey(t)) || /\beye highlights?\b/.test(tokenKey(t))));
@@ -904,9 +904,9 @@ function characterTags(
     keepEyesTogether: true,
     castCount, supportingMale,
     lead: lead === 'other' ? '' : lead,
-    hair: hair.filter(visible),
+    hair: normalizeAppearanceForRender(hair.filter(visible)),
     eyes: !closed && !projection?.hideEyes && body ? split(body.eyes).map(safeEye).filter(visible) : [],
-    body: expandSafeBustTags(normalizeBodySkinTags(cleanBodyFragments(body?.body))).filter(visible),
+    body: normalizeAppearanceForRender(expandSafeBustTags(normalizeBodySkinTags(cleanBodyFragments(body?.body))).filter(visible)),
     extra: cleanBodyFragments(body?.extra).filter(visible),
     outfit: outfit.filter(visible),
     accessories: compiledOutfit.accessories,

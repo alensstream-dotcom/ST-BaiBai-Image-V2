@@ -411,7 +411,7 @@ function applyPlan(
   for (const update of delta.bodyUpdates) {
     const person = nextStore.identities.get(update.id);
     const body = nextStore.bodies.get(update.id + '@' + update.worldId);
-    if (!person || !body) continue;
+    if (!person || person.provisional || !body) continue;
     const { hair, eyes, body: figure, extra } = body;
     if (!hair && !eyes && !figure && !extra) continue;
     const sex = person.gender === 'other' ? '' : '1' + person.gender;

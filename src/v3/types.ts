@@ -32,6 +32,7 @@ export type SlotConditionMap = Partial<Record<ConditionSlot, string[]>>;
 
 /** 命名套装预设：用于跨数十/数百楼 100% 精准复现校服、运动服、睡衣、常服等 */
 export interface OutfitPreset {
+  slotColorSources?: Partial<Record<'outer' | 'dress' | 'top' | 'bottom', BodySource>>;
   id: string;
   name: string;
   occasion?: string;
@@ -60,6 +61,8 @@ export interface WorldRecord {
 }
 
 export interface IdentityRecord {
+  provisional?: boolean;
+  provisionalSource?: 'visible_orphan';
   id: string;
   canonical: string;
   aliases: string[];
@@ -68,6 +71,7 @@ export interface IdentityRecord {
 }
 
 export interface BodyRecord {
+  dimensionSources?: Partial<Record<'hairColor' | 'hairStyle' | 'hairLength' | 'eyeColor' | 'eyeShape' | 'build' | 'extra', BodySource>>;
   hair: string;
   eyes: string;
   body: string;
@@ -76,6 +80,7 @@ export interface BodyRecord {
 }
 
 export interface WardrobeRecord {
+  slotColorSources?: OutfitPreset['slotColorSources'];
   outer: string;
   dress: string;
   top: string;

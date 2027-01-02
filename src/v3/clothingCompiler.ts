@@ -56,16 +56,24 @@ const OUTER_COVERING_ANY = /\b(?:coat|jacket|blazer|hoodie|parka|windbreaker|tre
 const OUTER_LONG_SKIRT_COVER = /\b(?:long coat|trench coat|overcoat|cloak|cape|ankle[- ]length coat|floor[- ]length coat)\b/;
 
 const OUTER_NOUN = /\b(trench coat|wool coat|winter coat|overcoat|raincoat|long coat|coat|blazer|cardigan|leather jacket|denim jacket|track jacket|bomber jacket|windbreaker|jacket|hoodie|parka|cloak|cape|overshirt|robe|vest)\b/i;
-const GARMENT_COLOR_WORD = /\b(light blue|dark blue|sky blue|pale blue|navy blue|navy|midnight blue|blue|burgundy|crimson|wine red|dark red|red|pink|soft pink|dusty pink|lavender|purple|plum|emerald|forest green|olive green|dark green|jade green|olive|green|cream|ivory|off-white|white|camel|beige|khaki|tan|brown|charcoal|heather gray|light gray|gray|grey|black|yellow|pale yellow|orange|teal|cyan|silver|gold|plaid|striped)\b/i;
+const GARMENT_COLOR_WORD = /\b(light blue|dark blue|sky blue|pale blue|navy blue|navy|denim blue|midnight blue|blue|burgundy|crimson|wine red|dark red|red|pink|soft pink|dusty pink|lavender|purple|plum|emerald|forest green|olive green|dark green|jade green|olive|green|cream|ivory|off-white|white|camel|beige|khaki|tan|brown|charcoal|heather gray|light gray|gray|grey|black|yellow|pale yellow|orange|teal|cyan|silver|golden-amber|amber|dark wash|gold|indigo|oatmeal|sage|champagne|dusty rose|wine|coral|peach|turquoise|violet|mint|sky|denim|mocha|mauve|lilac|apricot|mustard|rust|maroon|slate|bronze|rose|aqua|jade|sand|taupe|ochre|cobalt|lemon|chocolate|coffee|copper|scarlet)\b/gi;
 
 export function extractOuterNoun(outer: string): string {
   const m = outer.match(OUTER_NOUN);
   return m ? m[1].toLowerCase() : 'jacket';
 }
 
-export function extractGarmentColor(garment: string): string {
-  const m = garment.match(GARMENT_COLOR_WORD);
-  return m ? m[1].toLowerCase() : '';
+export const extractGarmentColor = parseGarmentColor;
+
+export function parseGarmentColor(raw: string): string {
+  // Skip only the color attached to trim. Keep scanning for the garment itself.
+  const rest = raw.toLowerCase();
+  for (const match of rest.matchAll(GARMENT_COLOR_WORD)) {
+    const tail = rest.slice(match.index! + match[0].length);
+    if (/^\s+(?:lace\s+)?(?:buttons?(?!-)|embroidery|trim|collars?|ribbons?|piping|edging|buckles?|accents?)\b/.test(tail)) continue;
+    return match[0];
+  }
+  return '';
 }
 
 /**
@@ -898,4 +906,19 @@ export function sanitizeNlClothingConflicts(
       .trim();
   }
   return { text, removed };
+}
+
+export function classifyAccessory(tag: string): 'wearable' | 'carried' | 'temporary_wearable' | 'unknown' {
+  const key = tag.toLowerCase().replace(/[-_]/g, ' ');
+  if (/\b(?:backpack|bag|handbag|purse|tote|briefcase|satchel|duffel|racket|racquet|umbrella|phone|smartphone|lunchbox|lunch box|water bottle|book|notebook|clipboard|camera|towel|luggage|suitcase)s?\b/.test(key)) return 'carried';
+  if (/\b(?:luxury jewelry|ornate jewelry|tiara|flower crown)\b/.test(key)) return 'temporary_wearable';
+  if (/\b(?:necktie|tie|belt|brooch|sash|name tag|scarf|choker|collar|apron|earrings?|necklace|bracelet|gloves?|hat|ribbon)\b/.test(key)) return 'wearable';
+  return 'unknown';
+}
+
+export function persistentAccessories(raw: string, dailyPatch = false) {
+  return raw.split(/[,，;；\n]+/).map(t => t.trim()).filter(tag => {
+    const kind = classifyAccessory(tag);
+    return tag && kind !== 'carried' && !(dailyPatch && kind === 'temporary_wearable');
+  }).join(', ');
 }

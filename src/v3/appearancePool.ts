@@ -512,7 +512,7 @@ function classifyFragment(slot: 'hair' | 'eyes' | 'body' | 'extra', raw: string)
     if (HAIR_COLOR_RE.test(key)) dims.push('color');
     if (HAIR_LENGTH_RE.test(key) || hairLength(key)) dims.push('length');
     if (HAIR_BANGS_RE.test(key)) dims.push('bangs');
-    if (HAIR_STYLE_RE.test(key)) dims.push('style');
+    if (HAIR_STYLE_RE.test(key) || /\bstraight\b.*\bhair\b/.test(key)) dims.push('style');
   } else if (slot === 'eyes') {
     if (EYE_COLOR_RE.test(key)) dims.push('color');
     if (EYE_SHAPE_RE.test(key)) dims.push('shape');
@@ -584,10 +584,112 @@ export function mergeBodySlotPreservingDims(
       }
       continue;
     }
-    if (dims.some(d => nextDims.has(d))) continue;
+    if (dims.some(d => nextDims.has(d))) {
+      if (slot === 'hair' && dims.includes('color') && nextDims.has('color')) {
+        for (const [dim, pattern] of hairFeatures) {
+          const match = k.match(pattern);
+          if (!nextDims.has(dim) && match && !seenKeys.has(match[0] + ' hair')) {
+            result.push(match[0] + ' hair');
+            seenKeys.add(match[0] + ' hair');
+          }
+        }
+      }
+      continue;
+    }
     seenKeys.add(k);
     result.push(part);
   }
 
   return result.join(', ');
+}
+
+const hairFeatures = [
+  ['length', /\b(?:(?:very |extra )?long|medium|short|(?:waist|shoulder|hip|chin)[- ]length)\b/],
+  ['style', /\b(?:straight|wavy|curly|layered|flowing)\b/],
+] as const;
+
+type LookSlot = 'hair' | 'eyes' | 'body' | 'extra';
+type Dimension = keyof NonNullable<BodyRecord['dimensionSources']>;
+export const dimensions = ['hairColor', 'hairStyle', 'hairLength', 'eyeColor', 'eyeShape', 'build', 'extra'] as const;
+
+export function appearanceDimensions(slot: LookSlot, tag: string): Dimension[] {
+  const dims = classifyFragment(slot, tag);
+  if (slot === 'extra') return ['extra'];
+  if (slot === 'body') return dims.includes('build') ? ['build'] : [];
+  if (slot === 'eyes') return dimensions.filter(d => d === 'eyeColor' && dims.includes('color')
+    || d === 'eyeShape' && dims.includes('shape'));
+  return dimensions.filter(d => d === 'hairColor' && dims.includes('color')
+    || d === 'hairStyle' && (dims.includes('style') || hairFeatures[1][1].test(tokenKey(tag)))
+    || d === 'hairLength' && (dims.includes('length') || hairFeatures[0][1].test(tokenKey(tag))));
+}
+
+// Split a compound hair tag only when one of its dimensions is already locked.
+export function unlockedAppearanceParts(slot: LookSlot, tag: string, sources: NonNullable<BodyRecord['dimensionSources']>) {
+  const dims = appearanceDimensions(slot, tag);
+  if (!dims.some(dim => sources[dim] === 'explicit')) return [tag];
+  if (slot !== 'hair' || dims.every(dim => sources[dim] === 'explicit')) return [];
+  const parts: string[] = [];
+  let remainder = tokenKey(tag);
+  for (const [dim, pattern] of hairFeatures) {
+    const feature = remainder.match(pattern);
+    if (!feature) continue;
+    const key = dim === 'length' ? 'hairLength' : 'hairStyle';
+    if (sources[key] !== 'explicit') parts.push(feature[0] + ' hair');
+    remainder = remainder.replace(pattern, '').replace(/\s+/g, ' ').trim();
+  }
+  if (sources.hairColor !== 'explicit' && HAIR_COLOR_RE.test(remainder)) parts.push(remainder);
+  return parts;
+}
+
+export function stableIndex(seed: string, size: number) {
+  let hash = 2166136261;
+  for (const ch of seed) hash = Math.imul(hash ^ ch.charCodeAt(0), 16777619);
+  return (hash >>> 0) % size;
+}
+
+const families: Record<string, RegExp> = {
+  black: /\b(?:black|charcoal|ebony)\b/, brown: /\b(?:brown|chestnut|espresso|chocolate|caramel)\b/,
+  blonde: /\b(?:blonde?|golden|platinum)\b/, silver: /\b(?:silver|white|gr[ae]y)\b/,
+  blue: /\b(?:blue|navy|sapphire)\b/, green: /\b(?:green|emerald)\b/, violet: /\b(?:violet|purple|amethyst)\b/,
+  wavy: /\b(?:wavy|waves)\b/, curly: /\b(?:curly|curls|ringlets)\b/,
+};
+
+type Fragments = Partial<Record<LookSlot, string | readonly string[]>>;
+export function inferFallbackAppearance({ worldId, characterId, occupiedAppearances, explicitFragments = {} }: {
+  worldId: string; characterId: string; occupiedAppearances: readonly Fragments[]; explicitFragments?: Fragments;
+}): BodyRecord {
+  const dimensionSources: NonNullable<BodyRecord['dimensionSources']> = {};
+  const result: BodyRecord = { hair: '', eyes: '', body: '', extra: '', source: 'inferred', dimensionSources };
+  const seed = worldId + '|' + characterId;
+  const fill = (slot: LookSlot, dim: Dimension, pool: string[]) => {
+    if (dimensionSources[dim]) return;
+    const occupied = occupiedAppearances.map(a => String(a[slot] ?? '').toLowerCase()).join(', ');
+    const free = pool.filter(tag => {
+      const first = tag.split(' ')[0];
+      return dim === 'extra' ? !occupied.includes(tag.split(' ')[1]) : !(families[first]?.test(occupied) ?? occupied.includes(first));
+    });
+    const choices = free.length ? free : pool;
+    const tag = choices[stableIndex(seed, choices.length)];
+    result[slot] = [result[slot], tag].filter(Boolean).join(', ');
+    dimensionSources[dim] = 'inferred';
+  };
+  for (const slot of ['hair', 'eyes', 'body', 'extra'] as const) {
+    const tags = String(explicitFragments[slot] ?? '').split(/[,，;；\n]/).map(t => t.trim())
+      .filter(t => /^[ -~]+$/.test(t) && /[a-z]/i.test(t));
+    result[slot] = tags.join(', ');
+    for (const tag of tags) for (const dim of appearanceDimensions(slot, tag)) dimensionSources[dim] = 'explicit';
+  }
+  fill('hair', 'hairColor', ['black hair', 'brown hair', 'blonde hair', 'auburn hair', 'silver hair', 'blue hair']);
+  fill('hair', 'hairLength', ['long hair', 'medium hair', 'short hair']);
+  fill('hair', 'hairStyle', ['straight hair', 'wavy hair', 'curly hair', 'layered hair', 'tousled hair']);
+  fill('eyes', 'eyeColor', ['brown eyes', 'blue eyes', 'green eyes', 'amber eyes', 'gray eyes', 'violet eyes', 'hazel eyes']);
+  fill('eyes', 'eyeShape', ['almond eyes', 'round eyes', 'upturned eyes']);
+  fill('body', 'build', ['slender build', 'athletic build', 'curvy figure']);
+  fill('extra', 'extra', ['pearl earrings', 'star hairpin', 'round glasses', 'silver earrings', 'ribbon hairclip']);
+  return result;
+}
+
+export function normalizeAppearanceForRender(tags: readonly string[]): string[] {
+  return tags.map(tag => tag.replace(/\bloose low ponytail\b/gi, 'low ponytail')
+    .replace(/\bpetite(?: slender)?(?= (?:build|figure|body|physique|stature)\b|$|,)/gi, 'slender'));
 }

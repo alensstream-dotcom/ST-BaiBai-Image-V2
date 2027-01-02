@@ -23,10 +23,17 @@ export const hasTiedHairChange = (changes: readonly string[]) =>
 
 const DESCRIPTIVE_LENGTH = /\b(?:collarbone|shoulder|chin|ear|waist|hip|floor|back|thigh)[- ]length\b/;
 
+export function cleanTiedHairContour(tag: string) {
+  if (isLooseHairTip(tag)) return '';
+  const cleaned = tag.replace(/\b(?:voluminous )?loose waves\b/gi, 'wavy hair')
+    .replace(/\b(?:flowing|loose) hair\b(?! strands)/gi, 'hair');
+  return tokenKey(cleaned) === 'hair' || HAIR_DOWN.test(tokenKey(cleaned)) ? '' : cleaned;
+}
+
 export function frameHair(hair: string, changes: readonly string[]) {
   const tiedChange = hasTiedHairChange(changes);
   const fixed = groupWeightedTags(hair.split(/[,\uFF0C;\uFF1B\n]+/).map(part => part.trim()).filter(Boolean))
-    .filter(tag => !tiedChange || !isLooseHairTip(tag));
+    .map(tag => tiedChange ? cleanTiedHairContour(tag) : tag).filter(Boolean);
   const styleKey = (tag: string) => tokenKey(tag).replace(/-/g, ' ');
   const styles = changes.filter(isSelfHairChange).map(styleKey);
   const tied = styles.map(key => key.match(HAIR_UP)?.[0]).filter(Boolean);

@@ -1,7 +1,10 @@
-import { extractGarmentColor, isPulloverOuter } from './clothingCompiler';
+import { persistentAccessories, extractGarmentColor, isPulloverOuter } from './clothingCompiler';
 import { tokenKey } from '@/autoTag/visibilityMask';
 import type { STMessage } from '@/st/context';
-import { buildAppearanceDiversityGuide, mergeBodySlotPreservingDims } from './appearancePool';
+import {
+  appearanceDimensions, dimensions, inferFallbackAppearance, normalizeAppearanceForRender, stableIndex, unlockedAppearanceParts,
+  buildAppearanceDiversityGuide, mergeBodySlotPreservingDims,
+} from './appearancePool';
 import { collectVisualRequirements, isFramingTag, isOverheadFraming, reconcileFraming, selectedSentence } from './frameIntent';
 import { deriveRenderHair } from './hairProjection';
 import type {
@@ -98,13 +101,14 @@ function writeIdentity(identities: Map<string, IdentityRecord>, id: string, upda
     && !isPlaceholderCanonical(name)
     && !isSharedTitleAlias(person.canonical)
     && aliases.includes(person.canonical);
-  const shouldPromote = !!person && !!name && !isPlaceholderCanonical(name)
+  const shouldPromote = !!person && !!name && (person.provisional || !isPlaceholderCanonical(name))
     && (isPlaceholderCanonical(person.canonical) || exactOldAliasPromote);
   const canonical = person && !shouldPromote && person.canonical !== shortName(name) ? person.canonical : (name || person?.canonical || '');
   if (!canonical) throw new TypeError('新角色缺少 canonical');
   // 替换记录，避免改到正在用于现实时间线的同一对象。
   identities.set(id, {
     id, canonical,
+    ...(person?.provisional && !name && { provisional: true, provisionalSource: person.provisionalSource }),
     aliases: unique([...(person?.aliases ?? []), person?.canonical ?? '', name, ...aliases, shortName(canonical)])
       .filter(a => a !== canonical),
     gender: normalizeUpdateGender(update, person),
@@ -139,6 +143,7 @@ function register(
     if (requested && batch.some(other => other.id && other.id !== requested && other.canonical && other.canonical !== name
       && (remap.get(other.id) === candidate.id || other.canonical === candidate.canonical))) return false;
     if (candidate.canonical === name) return true;
+    if (candidate.provisional && candidate === byId && sameOrCompatibleGender(candidate)) return true;
     // 无名描述/关系/代号占位（如「目标一」「马尾女学生」「盈盈妈妈」）揭晓真名时原地合并升格，
     // 要求同性别且由非共享泛称别名或同 ID 指向，绝不误并两个不同真名的双胞胎。
     const canPromotePlaceholder = isPlaceholderCanonical(candidate.canonical)
@@ -349,6 +354,17 @@ function mergeBody(
       const oldEnglish = splitVisualTags(oldValue).filter(isEnglishVisualTag).join(', ');
       next[key] = oldEnglish ? mergeBodySlotPreservingDims(value, oldEnglish, key) : value;
       if (patch.source === 'explicit') next.source = 'explicit';
+      continue;
+    }
+    if (next.dimensionSources) {
+      if (patch.source !== 'explicit') continue;
+      const sources = { ...next.dimensionSources };
+      const accepted = splitVisualTags(value).flatMap(tag => unlockedAppearanceParts(key, tag, sources));
+      if (!accepted.length) continue;
+      for (const tag of accepted) for (const dim of appearanceDimensions(key, tag)) sources[dim] = 'explicit';
+      next.dimensionSources = sources;
+      next[key] = mergeBodySlotPreservingDims(oldValue, accepted.join(', '), key);
+      next.source = 'explicit';
       continue;
     }
     if (preserveHairEyes && (key === 'hair' || key === 'eyes') && next[key]) continue;
@@ -575,6 +591,7 @@ function applyAccessoryDelta(current: string, add?: string[], remove?: string[])
 function clonePreset(preset: OutfitPreset): OutfitPreset {
   return {
     ...preset,
+    ...(preset.slotColorSources && { slotColorSources: { ...preset.slotColorSources } }),
     ...(preset.wear && { wear: { ...preset.wear } }),
   };
 }
@@ -637,6 +654,9 @@ export function inferPresetOccasion(
   if (/\b(?:business suit|pencil skirt|office)\b|职场/.test(all)) return 'work';
   return 'daily';
 }
+
+const CORE = ['outer', 'dress', 'top', 'bottom'] as const;
+const occasionFamily = (occasion = '') => /^(home|sleep)$/.test(occasion) ? 'home_rest' : occasion;
 
 function samePresetSignature(a: Pick<OutfitPreset, typeof SLOTS[number]>, b: Pick<OutfitPreset, typeof SLOTS[number]>): boolean {
   return (['outer', 'dress', 'top', 'bottom'] as const).every(k => words(a[k]) === words(b[k]));
@@ -866,6 +886,7 @@ function mergeWardrobeDetails(
         footwear: targetPreset.footwear,
         innerwear: targetPreset.innerwear,
         accessory: targetPreset.accessory,
+        ...(targetPreset.slotColorSources && { slotColorSources: { ...targetPreset.slotColorSources } }),
         state: [],
         updatedAt: floor,
         ...(targetPreset.id && { activePresetId: targetPreset.id }),
@@ -891,7 +912,7 @@ function mergeWardrobeDetails(
       const canReuseOccasion = (patch.source === 'inferred' && /^(?:sleep|home|school|gym|hospital)$/.test(incomingOccasion))
         || /^(?:sleep|home)$/.test(incomingOccasion);
       const existingSameOccasion = canReuseOccasion
-        ? closet.find(p => p.occasion === incomingOccasion)
+        ? closet.find(p => occasionFamily(p.occasion) === occasionFamily(incomingOccasion))
         : undefined;
       if (existingSameOccasion) {
         reusedSameOccasionPreset = true;
@@ -907,6 +928,7 @@ function mergeWardrobeDetails(
           footwear: existingSameOccasion.footwear,
           innerwear: existingSameOccasion.innerwear,
           accessory: existingSameOccasion.accessory,
+          ...(existingSameOccasion.slotColorSources && { slotColorSources: { ...existingSameOccasion.slotColorSources } }),
           state: [],
           updatedAt: floor,
           activePresetId: existingSameOccasion.id,
@@ -950,8 +972,21 @@ function mergeWardrobeDetails(
         && !isSpecialSceneGarment(next[slot])) return;
     }
     const cleaned = repairsLanguage ? splitVisualTags(garment).filter(isEnglishVisualTag).join(', ') : garment;
-    const value = slot === 'dress' && effectiveMode !== 'use_preset'
-      ? anchorDressSilhouette(cleaned, era, next.dress || old?.dress || '') : cleaned;
+    const color = extractGarmentColor(cleaned);
+    const oldColor = extractGarmentColor(next[slot]);
+    const reveal = (effectiveMode === 'observe' || effectiveMode === 'patch')
+      && isCore(slot) && next.slotColorSources?.[slot] === 'inferred' && oldColor && color
+      && patch.source !== 'inferred' && patch.source !== 'template';
+    const structure = cleaned.toLowerCase().replace(color, '').trim();
+    const retainColor = effectiveMode === 'observe' && !color && oldColor && isCore(slot) && next.slotColorSources?.[slot]
+      && /[a-z]/i.test(cleaned);
+    let value = cleaned;
+    if (retainColor) value = oldColor + ' ' + cleaned;
+    else if (reveal && (!structure || next[slot].toLowerCase().endsWith(structure))) {
+      value = next[slot].replace(new RegExp('\\b' + oldColor + '\\b', 'i'), color);
+    } else if (slot === 'dress' && effectiveMode !== 'use_preset') {
+      value = anchorDressSilhouette(cleaned, era, next.dress || old?.dress || '');
+    }
     next[slot] = value;
     details[slot] = value;
     repairedLanguage ||= repairsLanguage;
@@ -1190,7 +1225,7 @@ function returningWorld(
   if ([...actors].some(id => !identities.has(id))) return;
   const cast = [...actors].filter(id => {
     const person = identities.get(id);
-    return !resident.has(id) && populated.has(id + '@' + firstWorld.get(id))
+    return !person?.provisional && !store.identities.get(id)?.provisional && !resident.has(id) && populated.has(id + '@' + firstWorld.get(id))
       && ![person?.canonical ?? id, ...(person?.aliases ?? [])]
       .some(name => markers.some(marker => name.toLowerCase().includes(marker)));
   });
@@ -1233,7 +1268,7 @@ export function buildStage2Payload(
       const projectedBody = body && { ...body, hair: deriveRenderHair(body.hair, wardrobe?.state ?? []).tags.join(', ') };
       return {
         canonical, gender,
-        fixedLook: visible(describe(projectedBody, LOOK)),
+        fixedLook: visible(normalizeAppearanceForRender([describe(projectedBody, LOOK)])[0]),
         currentOutfit: visible(describe(wardrobe, SLOTS)),
         currentState: (wardrobe?.state ?? []).filter(tag => !eyewearOff || !hasEyewear(tag)),
       };
@@ -1280,6 +1315,107 @@ function addLook(
   const patches = plan.looks.get(id) ?? [];
   patches.push({ patch, preserveHairEyes, allowExplicitOverwrite });
   plan.looks.set(id, patches);
+}
+
+type DesignChange = {
+  key: string;
+  patch: WardrobePatchInput;
+  old?: WardrobeRecord;
+  outfit: WardrobeRecord;
+  details: WardrobeDetails;
+};
+
+const dynamicDesign = /\b(?:wet|dirty|torn|muddy|unbuttoned|rolled|soaked|ripped|stained|unzipped|damp|bloodied)\b/i;
+const isCore = (slot: typeof SLOTS[number]): slot is typeof CORE[number] => CORE.some(k => k === slot);
+
+// Track each garment independently. Only snapshot clones are edited, never the simulated state.
+function backfillDesigns(plans: EventPlan[], changes: Map<EventPlan, DesignChange[]>, shots: ShotSnapshot[]) {
+  const earlier = new Map<string, WardrobeRecord[]>();
+  for (const plan of plans) {
+    if (plan.event.timeline !== 'present') continue;
+    for (const { key, patch, old, outfit, details } of changes.get(plan) ?? []) {
+      const switched = patch.mode === 'replace_all' || patch.mode === 'use_preset' || patch.usePreset
+        || patch.mode === 'undress_all';
+      for (const slot of SLOTS) {
+        const historyKey = key + ':' + slot;
+        if (switched || patch.clearSlots?.includes(slot) || patch[slot] === null || !outfit[slot]
+          || (patch.mode !== 'observe' && old?.[slot] !== outfit[slot])) earlier.delete(historyKey);
+        if (patch.mode !== 'observe' || !details[slot] || !outfit[slot] || slot === 'accessory'
+          || dynamicDesign.test(outfit[slot])) continue;
+        const color = extractGarmentColor(outfit[slot]);
+        for (const prior of earlier.get(historyKey) ?? []) {
+          const revealsColor = color && (color !== extractGarmentColor(prior[slot])
+            || (isCore(slot) && prior.slotColorSources?.[slot] === 'inferred' && outfit.slotColorSources?.[slot] === 'explicit'));
+          if (!revealsColor && outfit[slot].length <= prior[slot].length) continue;
+          prior[slot] = outfit[slot];
+          if (isCore(slot) && outfit.slotColorSources?.[slot]) {
+            (prior.slotColorSources ??= {})[slot] = outfit.slotColorSources[slot];
+          }
+        }
+      }
+    }
+    for (const index of plan.indices) for (const { id, wardrobe } of shots[index].characters) {
+      if (!wardrobe) continue;
+      for (const slot of SLOTS) if (wardrobe[slot]) {
+        const key = id + '@' + plan.worldId + ':' + slot;
+        const list = earlier.get(key) ?? [];
+        list.push(wardrobe);
+        earlier.set(key, list);
+      }
+    }
+  }
+}
+
+function finalizeColors(
+  key: string, era: string, outfit: WardrobeRecord, preset: OutfitPreset | undefined,
+  patch: WardrobePatchInput, details: WardrobeDetails, used: Set<string>,
+) {
+  const [character, world] = key.split('@');
+  const occasion = occasionFamily(preset?.occasion ?? inferPresetOccasion(outfit, patch.occasion));
+  const pool = occasion === 'home_rest' ? ['cream', 'lavender', 'pink', 'sky blue', 'mint']
+    : occasion === 'school' ? ['navy', 'white', 'gray', 'burgundy', 'black']
+    : /ancient|medieval/.test(era) ? ['ivory', 'jade green', 'crimson', 'indigo', 'brown']
+    : ['burgundy', 'navy', 'ivory', 'beige', 'teal', 'sage', 'cream', 'blue', 'olive', 'gray', 'white', 'black'];
+  for (const slot of CORE) used.add(extractGarmentColor(outfit[slot]));
+  const sources = { ...outfit.slotColorSources };
+  for (const slot of CORE) {
+    const raw = outfit[slot];
+    if (!raw) { delete sources[slot]; continue; }
+    if (!details[slot]) {
+      if (preset && preset[slot] === raw && sources[slot]) (preset.slotColorSources ??= {})[slot] = sources[slot];
+      continue;
+    }
+    const color = extractGarmentColor(raw);
+    if (!color) {
+      if (/^(?:casual|torn|plain|basic|simple) \w+$/i.test(raw) || trim(patch[slot] ?? '') === 'dress'
+        || !/^[a-z][a-z '-]*\s[a-z'-]+$/i.test(raw) || !isSpecificGarment(raw)
+        || !/(?:shirt|blouse|sweater|cardigan|hoodie|jacket|coat|vest|tee|top|dress|blazer|uniform|polo|camisole|kimono|robe|suit|skirt|pants|jeans|shorts|trousers|leggings|slacks|nightgown)\b/i.test(raw)) {
+        delete sources[slot];
+        continue;
+      }
+      const free = pool.filter(c => !used.has(c));
+      const choices = free.length ? free : pool;
+      const seed = [world, character, outfit.activePresetId ?? 'O01', slot].join('|');
+      const chosen = choices[stableIndex(seed, choices.length)];
+      outfit[slot] = chosen + ' ' + raw;
+      used.add(chosen);
+      sources[slot] = 'inferred';
+    } else if (!sources[slot] || extractGarmentColor(patch[slot] ?? '')) {
+      sources[slot] = patch.source === 'inferred' || patch.source === 'template' ? 'inferred' : 'explicit';
+    }
+    if (preset && (preset[slot] === raw || (preset.slotColorSources?.[slot] === 'inferred'
+      && sources[slot] === 'explicit' && patch.mode !== 'use_preset'))) {
+      preset[slot] = outfit[slot];
+      (preset.slotColorSources ??= {})[slot] = sources[slot];
+    }
+  }
+  if (outfit.lastClothed && !specialOutfit(outfit)) {
+    for (const slot of CORE) if (details[slot] && outfit.lastClothed[slot] === details[slot]) {
+      outfit.lastClothed[slot] = outfit[slot];
+    }
+  }
+  if (Object.keys(sources).length) outfit.slotColorSources = sources;
+  else delete outfit.slotColorSources;
 }
 
 function upsertClosetPreset(
@@ -1401,8 +1537,24 @@ function upsertClosetPreset(
   const source: WardrobeSource = design.source ?? (tpl ? 'template' : patch.source ?? 'inferred');
 
   // 若已有同名或核心 4 槽完全相同的套装，原地更新并复用 ID（防止重复刷出一堆一模一样的 O01..O12）
+  // A repeated colorless description of the same design keeps its issued color.
+  const repeat = existing.find(p => CORE.every(slot => {
+    if (p[slot] === design[slot]) return true;
+    if (p.slotColorSources?.[slot] !== 'inferred' || !design[slot]) return false;
+    const color = extractGarmentColor(p[slot]);
+    return !!color && p[slot] === color + ' ' + design[slot];
+  }) && (!patch.presetName || p.name === presetName));
+  if (repeat) {
+    for (const slot of CORE) if (repeat[slot] !== design[slot]) {
+      design[slot] = outfit[slot] = repeat[slot];
+      (outfit.slotColorSources ??= {})[slot] = 'inferred';
+    }
+  }
   const same = existing.find(p =>
-    (trim(patch.presetName) && p.name.toLowerCase() === presetName.toLowerCase())
+    (trim(patch.presetName) && p.name.toLowerCase() === presetName.toLowerCase()
+      && CORE.some(slot => p[slot] && design[slot])
+      && !CORE.some(slot => p[slot] && design[slot] && words(p[slot]) !== words(design[slot]))
+      && !((p.dress && (design.top || design.bottom)) || (design.dress && (p.top || p.bottom))))
     || samePresetSignature(p, design),
   );
   if (same) {
@@ -1464,7 +1616,8 @@ function migrateLegacyClosets(store: V3StoryStore) {
         legwear: outfit.legwear,
         footwear: outfit.footwear,
         innerwear: outfit.innerwear,
-        accessory: outfit.accessory,
+        accessory: persistentAccessories(outfit.accessory),
+        ...(outfit.slotColorSources && { slotColorSources: { ...outfit.slotColorSources } }),
         ...(presetWear(outfit.wear, outfit.outer) && { wear: presetWear(outfit.wear, outfit.outer) }),
       });
       if (!outfit.activePresetId) outfit.activePresetId = id;
@@ -1541,9 +1694,10 @@ export class V3StoryStore {
       version: 3,
       worlds: [...this.worlds].map(([key, world]) => [key, { ...world }]),
       identities: [...this.identities].map(([key, person]) => [key, { ...person, aliases: [...person.aliases] }]),
-      bodies: [...this.bodies].map(([key, body]) => [key, { ...body }]),
+      bodies: [...this.bodies].map(([key, body]) => [key, { ...body, ...(body.dimensionSources && { dimensionSources: { ...body.dimensionSources } }) }]),
       wardrobes: [...this.wardrobes].map(([key, outfit]) => [key, {
         ...outfit,
+        ...(outfit.slotColorSources && { slotColorSources: { ...outfit.slotColorSources } }),
         state: [...outfit.state],
         ...(outfit.lastClothed && { lastClothed: { ...outfit.lastClothed } }),
         ...(outfit.wear && { wear: { ...outfit.wear } }),
@@ -1588,6 +1742,7 @@ export class V3StoryStore {
     for (const [key, outfit] of store.wardrobes) {
       const hadDetails = hasOutfitDetails(outfit);
       for (const slot of SLOTS) outfit[slot] = cleanLook(outfit[slot], slot);
+      outfit.accessory = persistentAccessories(outfit.accessory);
       outfit.state = outfit.state.flatMap(stableStateTags);
       if (outfit.wear) {
         const cleaned = cleanWearState(outfit.wear);
@@ -1608,6 +1763,7 @@ export class V3StoryStore {
     else {
       for (const list of store.closets.values()) {
         for (const preset of list) {
+          preset.accessory = persistentAccessories(preset.accessory);
           reconcileGarmentLayers(preset);
           if (!preset.wear) continue;
           const cleaned = presetWear(preset.wear, preset.outer);
@@ -1921,12 +2077,91 @@ export class V3StoryStore {
       if (persist) bodyUpdates.push({ id, worldId: plan?.worldId ?? updateWorld, pos: plan?.event.pos });
     }
 
+    // Collect evidence across present events, but only issue IDs actually visible in a shot.
+    const visibleOrphans = new Map<string, { cue: boolean; aliases: Set<string> }>();
+    for (const { event, indices, worldId } of plans) {
+      if (event.timeline !== 'present') continue;
+      for (const index of indices) {
+        const shot = shots[index];
+        const visible = unique((shot.visible ?? []).map(resolve));
+        for (const id of visible) {
+          if (!/^C\d+$/.test(id) || identities.has(id) || (shot.viewer && resolve(shot.viewer) === id)) continue;
+          const key = id + '@' + worldId;
+          const text = [shot.action, shot.evidence, event.evidence, event.summary].join(' ');
+          const cue = visible.length === 1 && /她|女孩|女人|女朋友|女士|女生/.test(text) && !/他|男孩|男人/.test(text);
+          const evidence = visibleOrphans.get(key) ?? { cue: false, aliases: new Set<string>() };
+          if (cue) {
+            evidence.cue = true;
+            const features = text.match(/(?:[黑白金银红蓝紫棕粉栗]色?(?:长发|短发|发|马尾)|双马尾|马尾|戴眼镜的?)(?:女学生|女孩|女生|女士|女人)/g);
+            for (const feature of features ?? []) evidence.aliases.add(feature);
+          }
+          visibleOrphans.set(key, evidence);
+        }
+      }
+    }
+    for (const [key, { cue, aliases }] of visibleOrphans) {
+      const [id, worldId] = key.split('@');
+      const fragments = { hair: '', eyes: '', body: '', extra: '' };
+      const prior = this.bodies.get(key);
+      const inferred = new Set<typeof dimensions[number]>();
+      if (prior) for (const slot of LOOK) {
+        fragments[slot] = prior[slot];
+        if (prior.source === 'inferred') for (const dim of appearanceDimensions(slot, prior[slot])) inferred.add(dim);
+      }
+      let female = cue;
+      for (const plan of plans) {
+        if (plan.worldId !== worldId || plan.event.timeline !== 'present') continue;
+        const patch = plan.event.bodyPatch?.[id];
+        if (patch && (!patch.timeline || patch.timeline === 'present')) {
+          for (const slot of LOOK) {
+            const value = cleanLook(patch[slot], slot);
+            if (!value) continue;
+            if (patch.source === 'inferred') {
+              for (const dim of appearanceDimensions(slot, value)) {
+                if (!appearanceDimensions(slot, fragments[slot]).includes(dim)) inferred.add(dim);
+              }
+              fragments[slot] = mergeBodySlotPreservingDims(value, fragments[slot], slot);
+            } else {
+              for (const dim of appearanceDimensions(slot, value)) inferred.delete(dim);
+              fragments[slot] = mergeBodySlotPreservingDims(fragments[slot], value, slot);
+            }
+          }
+        }
+        const clothes = plan.event.wardrobePatch?.[id];
+        if (clothes && clothes.mode !== 'undress_all') {
+          const evidence = [clothes.top, clothes.bottom, clothes.innerwear, clothes.legwear].join(', ');
+          if (cleanLook(clothes.dress ?? '', 'dress')
+            || /\b(?:(?:mini|maxi)?skirt|bra|panties|pantyhose)\b|裙|胸罩/i.test(evidence)) female = true;
+        }
+      }
+      const text = Object.values(fragments).join(', ').toLowerCase();
+      if (MALE_LOOK_CUE.test(text) || !(female || FEMALE_LOOK_CUE.test(text) || /女性|女孩|女人/.test(text))) continue;
+      const person: IdentityRecord = { id, canonical: '待登记女孩' + (id.replace(/^C0*/i, '') || '1'), aliases: [...aliases], gender: 'girl', notes: '',
+        provisional: true, provisionalSource: 'visible_orphan' };
+      identities.set(id, person);
+      this.identities.set(id, person);
+      const body = inferFallbackAppearance({
+        worldId, characterId: id, explicitFragments: fragments,
+        occupiedAppearances: [...this.bodies].filter(([k]) => k.endsWith('@' + worldId)).map(([, b]) => b),
+      });
+      if (body.dimensionSources) for (const dim of inferred) body.dimensionSources[dim] = 'inferred';
+      this.bodies.set(key, body);
+    }
+
+    const changes = new Map<EventPlan, DesignChange[]>();
+    const forgetCarried = () => {
+      for (const [key, outfit] of this.wardrobes) {
+        const accessory = persistentAccessories(outfit.accessory);
+        if (accessory !== outfit.accessory) this.wardrobes.set(key, { ...outfit, accessory });
+      }
+    };
     let scene = { ...this.lastScene };
     if (!events.length) {
       this.worlds.set(defaultId, getWorld(defaultId));
       if (scene.worldId !== defaultId) scene = emptyScene(defaultId);
     }
     const shotSnapshots = new Array<ShotSnapshot>(shots.length);
+    let propLocation = scene.location;
     for (const plan of plans) {
       const { event, indices, worldId, looks } = plan;
       const present = event.timeline === 'present';
@@ -1935,9 +2170,23 @@ export class V3StoryStore {
       for (const key of SCENE) if (trim(event[key])) eventScene[key] = trim(event[key]);
 
       // 单事件临时增量，非现实分支取镜后直接丢弃。
+      if (present) {
+        const location = event.location || shots[indices[0]]?.location || propLocation;
+        if (scene.worldId !== worldId || propLocation !== location) forgetCarried();
+        propLocation = location;
+      }
       const bodies = new Map<string, BodyRecord>();
       const outfits = new Map<string, WardrobeRecord>();
       const eventClosets = new Map<string, OutfitPreset[]>();
+      const usedColors = new Set<string>();
+      if (event.wardrobePatch) {
+        const collect = (item: WardrobePatchInput | OutfitPreset) => {
+          for (const slot of CORE) usedColors.add(extractGarmentColor(item[slot] ?? ''));
+        };
+        for (const [key, list] of this.closets) if (key.endsWith('@' + worldId)) list.forEach(collect);
+        for (const [key, wardrobe] of this.wardrobes) if (key.endsWith('@' + worldId)) collect(wardrobe);
+        Object.values(event.wardrobePatch).forEach(collect);
+      }
       const eyewearOff = new Set<string>();
       for (const [ref, patch] of Object.entries(event.bodyPatch ?? {})) addLook(plan, resolve(ref), patch, false, true);
       for (const [id, patches] of looks) {
@@ -1959,8 +2208,21 @@ export class V3StoryStore {
           if (!eventClosets.has(key) && currentCloset) {
             eventClosets.set(key, currentCloset.map(clonePreset));
           }
-          upsertClosetPreset(eventClosets, key, outfit, patch, details, reusedSameOccasionPreset);
-          // 若当前无 lastClothed 或当前为非日常特殊服，尝试从衣橱找到最近日常套装兜底，防止公共场景回穿残缺
+          const active = currentCloset?.find(p => p.id === outfit.activePresetId);
+          const updating = !!active && (!patch.mode || patch.mode === 'patch' || patch.mode === 'observe');
+          const accessory = outfit.accessory;
+          outfit.accessory = persistentAccessories(accessory, updating) || (updating ? active?.accessory ?? '' : '');
+          if (details.accessory) details.accessory = persistentAccessories(details.accessory, updating);
+          const preset = upsertClosetPreset(eventClosets, key, outfit, patch, details, reusedSameOccasionPreset);
+          outfit.accessory = accessory;
+          // The upsert may return a detached clone when only the color source changes.
+          const saved = eventClosets.get(key)?.find(p => p.id === preset?.id);
+          finalizeColors(key, current.era, outfit, saved, patch, details, usedColors);
+          if (present) {
+            const list = changes.get(plan) ?? [];
+            list.push({ key, patch, old, outfit, details });
+            changes.set(plan, list);
+          }
           const updatedCloset = eventClosets.get(key) ?? currentCloset;
           if (!outfit.lastClothed && updatedCloset?.length) {
             const dailyPreset = [...updatedCloset].reverse().find(p =>
@@ -2012,6 +2274,8 @@ export class V3StoryStore {
       for (const key of SCENE) if (trim(sceneEnd[key])) scene[key] = trim(sceneEnd[key]);
       this.lastScene = scene;
     }
+    backfillDesigns(plans, changes, shotSnapshots);
+    forgetCarried();
     this.currentFloor = floor;
     return { worldId: this.lastScene.worldId, shotSnapshots, bodyUpdates, resolveRef: resolve };
   }
@@ -2050,13 +2314,18 @@ function validWardrobeSource(v: unknown): boolean {
   return v === undefined || v === 'explicit' || v === 'inferred' || v === 'template';
 }
 
+function validSources(value: unknown, keys: readonly string[]) {
+  return value === undefined || (object(value) && Object.entries(value).every(([key, source]) =>
+    keys.includes(key) && (source === 'explicit' || source === 'inferred')));
+}
+
 function validPreset(v: unknown): boolean {
   return object(v)
     && typeof v.id === 'string' && !!v.id
     && typeof v.name === 'string'
     && (v.occasion === undefined || typeof v.occasion === 'string')
     && (v.source === 'explicit' || v.source === 'inferred' || v.source === 'template')
-    && fields(v, SLOTS)
+    && fields(v, SLOTS) && validSources(v.slotColorSources, CORE)
     && validWear(v.wear);
 }
 
@@ -2072,9 +2341,11 @@ function validSnapshot(s: unknown): s is V3StoryStoreSnapshot {
   return object(s) && s.version === 3 && object(s.lastScene) && fields(s.lastScene, ['worldId', ...SCENE]) &&
     validRows(s.worlds, (w, id) => w.id === id && fields(w, ['name', 'era', 'dressCode', 'summary'])) &&
     validRows(s.identities, (p, id) => p.id === id && fields(p, ['canonical', 'notes']) && strings(p.aliases) &&
+      (p.provisional === undefined || typeof p.provisional === 'boolean') &&
+      (p.provisionalSource === undefined || p.provisionalSource === 'visible_orphan') &&
       (p.gender === 'girl' || p.gender === 'boy' || p.gender === 'other')) &&
-    validRows(s.bodies, b => fields(b, LOOK) && (b.source === 'explicit' || b.source === 'inferred')) &&
-    validRows(s.wardrobes, w => fields(w, SLOTS) && index(w.updatedAt) && strings(w.state)
+    validRows(s.bodies, b => fields(b, LOOK) && validSources(b.dimensionSources, dimensions) && (b.source === 'explicit' || b.source === 'inferred')) &&
+    validRows(s.wardrobes, w => fields(w, SLOTS) && validSources(w.slotColorSources, CORE) && index(w.updatedAt) && strings(w.state)
       && (w.stateUpdatedAt === undefined || index(w.stateUpdatedAt))
       && (w.lastClothed === undefined || (object(w.lastClothed) && Object.values(w.lastClothed).every(v => typeof v === 'string')))
       && validWardrobeSource(w.source)
