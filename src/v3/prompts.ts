@@ -27,7 +27,7 @@ export const V3_STAGE1_SYSTEM = `你是专业中文长篇小说「连续性场�
 5. **纯女焦距 + 单核心静止瞬间 + 剧情五要素**：
    - **仅选现场女性高张力画面（禁无事站笑凑数）**：优先女性亲密/NSFW 高光 > 强情绪冲突与肢体张力 > 重要登场；纯男段落照记 \`events/sceneEnd\` 但 \`shots\` 返回 \`[]\`；避开必崩题材（具体汉字/屏显/多人抢物/空中双物碰撞）。
    - **单核心 0.1 秒清晰定格**：每镜绑 1 主 eventId + pos + 1 句原文 evidence，只选 1 个当下已发生的核心动作，严禁跨句拼帧或快进未接触动作；快速挥击/甩手取原文已有的清晰停姿或接触后反应，**严禁残影/速度线/运动模糊**。
-   - **\`shots[].action\`**：按必见部位反推景别，写清可见状态、具象背景锚（天台配楼景/柜台配书架）、承托面与方位、唯一动作接触点、关键道具及归属、可见手位、表情视线（未写不编造，禁泛泛站桩）。
+   - **\`shots[].action\`**：按必见部位反推景别，写清谁在何处（具象背景锚与承托面/高低方位）→手位与唯一动作接触点→关键道具及归属→可见状态与表情视线（未写不编造，禁泛泛站桩）。
 6. **沉浸机位决策树（POV 优先、男角退让）**：
    - **互动默认 POV**：面对面、**摸头/擦泪/捧脸**及手足交互默认男主 \`camera="pov"\`（\`viewer\` 填观察者 charId），纯看不进 \`visible\`，接触仅露前景手/袖/下身（禁 \`full body\`）；两人散步默认落后半步看她回眸（0 男身），交谈牵手再切正面 POV。
    - **旁观/独处/自拍**：旁观他人或偷窥/监控（\`viewer\` 仍记观察者，不挂互动 \`pov\`）——暗中跟踪/门窗/监控用前景遮挡或高位+无察觉，公开路过用通透中远景交代同向动态；无人独处自然偷拍感不盯镜头；自拍/视频切前置 \`selfie\` POV 单臂出画；女主在男身后用前上高俯拍让其全脸越肩露出。
@@ -60,7 +60,7 @@ export const V3_STAGE2_SYSTEM = `你是专精 NovelAI V4.5 Full 多角色语法�
    - 必须把快照的 \`location / lighting / action\` 里的场地物件、承托面、核心道具、动作接触点、可见手位与情绪 100% 翻全（未写手位不编造），禁丢道具或换姿势；古风/西幻禁现代词（car seat, monitor, jeans, t-shirt）。
    - 严格沿用快照的 fixedLook 与 currentOutfit；nude/topless 配 close-up/upper body 必写 \`bare shoulders\` 防脑补白衬衫；快照写临时扎发/散发直接落角色 tag。
 3. **Tag 与极简 Base.nl 分工**：
-   - \`tag\` 写人数、POV/景别、全局主动作、环境（天台/柜台补cityscape/bookshelves背景锚）与关键道具；角色写具象手势（禁抽象动词）、姿势、表情与成对 \`source#/target#\`。
+   - \`tag\` 写人数、POV/景别、共享动作、环境（天台/柜台补cityscape/bookshelves背景锚）与环境物件；角色写方位、独持道具、具象手势（禁抽象动词）、姿势表情、成对 \`source#/target#\`。
    - \`Base.nl\` 限 **1 句简洁平实英文（约 18～28 词，禁套双引号）**，只写空间高低前后、谁对谁动作与道具归属，**禁重复环境光影、固定发瞳衣色或次要表情**；角色 \`nl\` 默认留空 \`""\`。
 4. **POV/第三人称与亲密男主下身锚点**：
    - 互动 \`camera="pov"\`：面对面、摸头/擦泪/捧脸、手足互动及自拍（\`selfie, pov, one arm extended toward viewer\`）写 \`pov\`（禁 \`full body\`）；**纯看0男块**，手触极简 \`boy, head out of frame, ...\`（单手禁 \`pov hands\`），禁男发型全身。
@@ -82,10 +82,10 @@ export const V3_STAGE2_SYSTEM = `你是专精 NovelAI V4.5 Full 多角色语法�
       "shotId": "S1",
       "position": "P12.2",
       "size": "portrait|landscape",
-      "tag": "1girl, solo, pov, upper body, indoor cafe, warm window light, coffee cup on table, looking at viewer",
-      "nl": "Across the cafe table, she leans forward with both hands around a warm coffee cup, meeting the viewer's gaze.",
+      "tag": "1girl, solo, pov, upper body, dining room, wooden table, warm window light",
+      "nl": "Across the table, she sprays water from her mouth toward the tabletop, her glass held below her chin.",
       "characters": [
-        { "name": "角色规范名", "tag": "girl, 固定外貌, 当前衣着, sitting, leaning forward, holding cup, gentle smile, looking at viewer", "nl": "" }
+        { "name": "角色规范名", "tag": "girl, 固定外貌, 当前衣着, sitting, holding glass, wide eyes, spitting water, surprised", "nl": "" }
       ]
     }
   ]
@@ -122,7 +122,9 @@ export function buildStage1Messages(options: Stage1PromptOptions): ChatMsg[] {
       ? `请恰好精选 ${options.maxShots} 个镜头`
       : options.minShots > 0
         ? `请精选 ${options.minShots}～${options.maxShots} 个镜头`
-        : `最多精选 ${options.maxShots} 个镜头（宁缺毋滥，无合格现场女性画面允许少画或返回空数组 shots: []，但仍需如实记录 events 与 sceneEnd）`;
+        : options.maxShots === 0
+          ? '本楼仅做连续性场记，shots 返回空数组 []，仍须完整记录 events 与 sceneEnd'
+          : `最多精选 ${options.maxShots} 个镜头（可少可空，绝不凑数！先通读全楼挑无台词也能看懂的女性动作/情绪/道具转折，同场同人同姿无新结果只留最强；仍须如实记录 events 与 sceneEnd）`;
 
   const taskLines = [`镜头数量要求：${shotRange}。`];
   if (options.taskMode === 'slot' && options.taskHint?.trim()) {
@@ -195,7 +197,7 @@ export const V3_SINGLE_SYSTEM = `你是「长篇小说场记+NAI 4.5视觉导演
 4. 纯女焦距与单核心静止帧(禁残影、禁脑补)：
 - 仅选现场女性戏剧画面(亲密/NSFW高光>情绪冲突>登场，禁无事站笑凑数)，纯男段照记events/sceneEnd但shots与visual返回[]；避汉字/屏显/抢物/空中碰撞。
 - 每镜绑1 eventId+pos+1句evidence，只选1当下动作，禁跨句拼帧快进；快动作选停姿或反应，禁残影/速度线/运动模糊。
-- action按必见部位反推景别，写清可见状态、承托面与方位、接触点、关键剧情道具及归属、手位与表情视线(未写不编造，禁站桩)。
+- action按必见部位反推景别：谁在何处(承托面/高低)→手位与唯一接触点→可见状态/表情视线，标关键剧情道具及归属(未写不编造，禁站桩)。
 5. 沉浸机位(POV优先、男角退让)：
 - 互动POV：面对面、摸头/擦泪/捧脸及手足交互默认camera="pov"(viewer填观察者ID)，纯看0男块，接触仅露前景手/下身(禁full body)；两人散步落后半步看回眸，交谈牵手切正面POV。
 - 旁观/独处/自拍：旁观他人或偷窥监控(记viewer，禁互动pov)——门窗/监控用遮挡或高位+无察觉，路过用通透中远景；独处自然偷拍不盯镜头；自拍切selfie POV单臂出画；女主在男身后切前上高俯拍越肩露全脸。
@@ -204,8 +206,8 @@ export const V3_SINGLE_SYSTEM = `你是「长篇小说场记+NAI 4.5视觉导演
 ### 下半场：NAI 4.5 忠实直译
 6. 1:1 忠实直译 shots(禁残影)：shotId按S1..同序，actors[].ref填visible的charId。shots场地物件、承托面、关键剧情道具、接触点、手位、情绪与可见状态逐项落tag(未写不编造)；禁motion lines/speed lines/motion blur/afterimage/dynamic angle；范例仅契合时借机位。
 7. Tag与nl分工(主动承受+男下身)：
-- scene(英文短词)：机位景别、主动作、时代环境(天台/柜台补具象背景锚如cityscape/bookshelves防串景)、关键剧情道具、光影(古风西幻禁现代词；加-1::extra people, crowd::；轻落红禁bloodstain on bedsheets)。
-- actors[].motion：姿势、具象手势tag(如hand up/finger to mouth，禁抽象动词)、临时发型、表情视线、衣态与交互。**主动/承受铁律**：仅原生交互(kiss/hug/headpat/wiping/pulling/fellatio/handjob/footjob/paizuri/cunnilingus/breast sucking/breast grab/sex/vaginal)加source#/target#/mutual#，禁给情绪词或自造短语加前缀；source#=施动方、target#=承受方(POV女主擦/拉/侍奉男时，女source#、男target#，禁默认观察者source#)。2女1男用cooperative fellatio，leg lock互斥spread legs。
+- scene(英文短词)：机位景别、共享动作、时代环境(天台/柜台补cityscape/bookshelves防串景)、场景物件与光影(古风西幻禁现代词；加-1::extra people, crowd::；轻落红禁bloodstain on bedsheets)。
+- actors[].motion：方位、独持道具、姿势、具象手势tag(hand up/finger to mouth，禁抽象动词)、临时发型、表情视线、衣态与交互。**主动/承受铁律**：仅原生交互(kiss/hug/headpat/wiping/pulling/fellatio/handjob/footjob/paizuri/cunnilingus/breast sucking/breast grab/sex/vaginal)加source#/target#/mutual#，禁给情绪词或自造短语加前缀；source#=施动方、target#=承受方(POV女主擦/拉/侍奉男时，女source#、男target#，禁默认观察者source#)。2女1男用cooperative fellatio，leg lock互斥spread legs。
 - **亲密不丢男下身**：pov纯看0男块，手触极简["head out of frame",...]；骑乘/传教士/后入/口手足乳交，POV男写\`pov crotch, penis\`(卧姿骑乘补lying on back)，第三人称男写nude, penis与底座(faceless male, head out of frame, lying on back)，Base带体位与penis。旁观/门窗/监控禁pov(无察觉禁looking at viewer)；third_person吻舔吮侧角男profile，后入/俯拍男推边露女主脸。
 - nl限1句18~28词英文(禁双引号)，写方位、动作与道具归属，禁重复光影发瞳衣色；actors[].nl默认""。
 
@@ -215,8 +217,8 @@ export const V3_SINGLE_SYSTEM = `你是「长篇小说场记+NAI 4.5视觉导演
  "sceneEnd":{"location":"地点","timeOfDay":"时段","summary":"30字现状"},
  "identityUpdates":[{"id":"C02","canonical":"规范名","aliases":["简称"],"gender":"girl|boy","body":{"hair":"silver white hair, long straight, blunt bangs","eyes":"amethyst violet eyes, almond, glossy pupils","body":"young woman, fair skin, oval face, slender build, modest breasts","extra":"pearl hairpin","source":"explicit"}}],
  "events":[{"id":"E1","pos":"P12.2","world":"W1","timeline":"present","type":"outfit_change|interaction|scene_change|state_change","actors":["C01","C02"],"wardrobePatch":{"C02":{"mode":"patch","usePreset":"O01","presetName":"短名","source":"explicit","outer":"coat","dress":"","top":"white shirt","bottom":"skirt","legwear":"socks","footwear":"loafers","innerwear":"bra","accessory":"necklace","addAccessory":[],"removeAccessory":[],"wear":{"outerClosure":"open","outerPlacement":"worn","sleeves":"normal","collar":"normal"},"slotConditions":{"outer":["wet"]},"clearSlots":[],"state":[]}},"summary":"事件","evidence":"原文≤40字"}],
- "shots":[{"id":"S1","eventId":"E1","pos":"P12.2","location":"窗边","lighting":"暖光","viewer":"C01","visible":["C02"],"camera":"pov","shotSize":"upper body","size":"portrait","action":"桌对面坐姿前倾+双手捧杯+望向观察者微笑","evidence":"原文1句"}],
- "visual":[{"shotId":"S1","scene":["pov","upper body","cafe","wooden table","coffee cup"],"nl":"Across the table, she leans forward holding a coffee cup and smiles at the viewer.","actors":[{"ref":"C02","motion":["sitting","leaning forward","holding cup","smile","looking at viewer"],"nl":""}]}]
+ "shots":[{"id":"S1","eventId":"E1","pos":"P12.2","location":"餐厅","lighting":"暖光","viewer":"C01","visible":["C02"],"camera":"pov","shotSize":"upper body","size":"portrait","action":"餐桌对面坐姿→水杯停在下巴下→瞪眼把水喷向桌面","evidence":"原文1句"}],
+ "visual":[{"shotId":"S1","scene":["pov","upper body","dining room","table","warm light"],"nl":"Across the table, she sprays water onto the tabletop, her glass held below her chin.","actors":[{"ref":"C02","motion":["sitting","holding glass","wide eyes","spitting water","surprised"],"nl":""}]}]
 }`;
 
 export function buildSingleCallMessages(options: SingleCallPromptOptions): ChatMsg[] {
@@ -250,7 +252,9 @@ export function buildSingleCallMessages(options: SingleCallPromptOptions): ChatM
       ? `请恰好精选 ${options.maxShots} 个镜头`
       : options.minShots > 0
         ? `请精选 ${options.minShots}～${options.maxShots} 个镜头`
-        : `最多精选 ${options.maxShots} 个镜头（宁缺毋滥，无合格现场女性画面允许少画或返回空 shots 与空 visual，仍须记录 events 与 sceneEnd）`;
+        : options.maxShots === 0
+          ? '本楼仅做连续性场记，shots 与 visual 返回空数组 []，仍须完整记录 events 与 sceneEnd'
+          : `最多精选 ${options.maxShots} 个镜头（可少可空，绝不凑数！先通读全楼挑无台词也能看懂的女性动作/情绪/道具转折，同场同人同姿无新结果只留最强；仍须完整记录 events 与 sceneEnd）`;
 
   const constraints = [`镜头数量要求：${shotRange}。`];
   if (!options.nlOn) {

@@ -46,7 +46,7 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
     id: 'D01_solo_run_fall',
     title: '单人奔跑回眸 / 踉跄跌倒（运动惯性与衣发流向）',
     priority: 6,
-    anyMatchers: [/(?:狂奔|奔跑|拔腿就跑|仓皇逃|跌倒|摔倒|滑倒|踉跄|绊倒|回眸一瞥|回头望)/],
+    anyMatchers: [/(?:狂奔|奔跑|拔腿就跑|仓皇逃|跌倒|摔倒|滑倒|绊倒|回眸一瞥|回头望|踉跄(?!.{0,12}(?:泼|洒|溅|打翻|饮料|茶水|咖啡|杯子)))/],
     size: 'portrait',
     directorNote: '离散姿势与机位必须用 tag(running, looking back, dynamic pose)，用 1 句 Base.nl 交代进行中运动方向与衣角发丝反向飘动惯性；摔倒时交代撑地手位与地面接触点。',
     baseTag: '1girl, solo, running, looking back, dynamic pose, cowboy shot, slight low angle, outdoors, rain-wet street, warm twilight glow',
@@ -493,9 +493,9 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
   },
   {
     id: 'D30_obj_smash_splash_hold',
-    title: '摔碎手机/杯子（高角全身真实地板透视）/ 泼水 / 拔刀',
+    title: '摔碎手机/杯碗落地（高角全身真实地板透视）',
     priority: 8,
-    anyMatchers: [/(?:摔|砸|扔).{0,6}(?:手机|杯子|碗|盘|玻璃|地上)/, /(?:泼|浇).{0,6}(?:水|酒|茶|脸上)/, /(?:拔剑|拔刀|出鞘|握刀架势)/],
+    anyMatchers: [/(?:摔|砸|扔).{0,6}(?:手机|杯子|碗|盘|玻璃|地上)/],
     size: 'landscape',
     directorNote: '摔碎物件透视铁律：严禁用 medium shot(手机会飘到手掌同一近景平面变巨大！)——必用 full body, high angle, wide shot 完整拍出两人站立与木地板，让 small shattered smartphone 老老实实平躺在两人脚边地板上！',
     baseTag: '1girl, 1boy, broken smartphone on floor, cracked screen, full body, high angle, wide shot, indoors, bright modern living room, wooden floor, daylight',
@@ -1643,6 +1643,56 @@ export const DIRECTOR_EXEMPLARS: readonly DirectorExemplar[] = [
     chars: [
       '女主(仰躺抱腿惊慌): girl, <固定外貌与可见衣着>, lying on back, hugging own legs, legs up, folded legs, soles, panties aside, pussy, clitoris, sweat, blush, surprised, open mouth',
       '男主(前景手与下身): boy, head out of frame, pov crotch, pov hand, spread pussy, penis, erection, imminent penetration',
+    ],
+  },
+  // ===================== 十、高频日常戏剧瞬间（3 套：泼洒/呛水/举手留白） =====================
+  {
+    id: 'D94_spill_drink_splash',
+    title: '端杯踉跄泼洒饮料（侧拍完整交代杯沿、液体轨迹与裤腿落点）',
+    priority: 9,
+    anyMatchers: [/(?:泼|洒|浇|溅).{0,10}(?:裤|裙|衣|腿|身上|一脸|脸上)/, /(?:打翻|洒了|泼了|泼到).{0,8}(?:茶|水|饮料|咖啡|酒|汤)/],
+    cooccurMatchers: [
+      [/(?:踉跄|绊|端着|托盘|玻璃杯|水杯)/, /(?:泼|洒|溅|湿透|水渍)/],
+    ],
+    size: 'landscape',
+    directorNote: '泼洒液体若用近景 POV 极易漏掉杯子或落点，优先切 landscape, full body, from side 完整框住左侧倾杯施动方与右侧受溅裤腿；杯子写进持有者角色块，Base 只写共享 splashing，由 Base.nl 写清液体飞行方向与落点，严禁速度线。',
+    baseTag: '1girl, 1boy, hetero, full body, from side, splashing, indoors, clothing store, tiled floor, indoor lighting',
+    baseNl: 'Seen from the side, amber tea splashes out of the tilted glass in the stumbling woman\'s hand on the left onto the standing man\'s dark trousers on the right.',
+    chars: [
+      '泼洒方(左): girl, <固定外貌与可见衣物>, on left, leaning forward, stumbling, holding tilted glass cup, wide eyes, panicked, open mouth',
+      '被溅方(右): boy, head out of frame, on right, standing, dark trousers, wet stain on trousers',
+    ],
+  },
+  {
+    id: 'D95_spit_take_choke',
+    title: '餐桌闻言呛水喷出（杯停下巴下方 + 瞪眼喷水喜剧瞬间）',
+    priority: 8,
+    anyMatchers: [/(?:喷了出来|喷出|一口水喷|呛了一口水|呛水|呛得|噗的一声喷)/],
+    cooccurMatchers: [
+      [/(?:喝水|喝茶|喝了口|水杯|茶杯|果汁)/, /(?:呛|喷出|咳咳|咳嗽)/],
+    ],
+    size: 'portrait',
+    directorNote: '经典闻言喷水喜剧瞬间用 portrait, pov, upper body 即可完整容纳嘴部、杯子与桌面：水杯归属角色块（holding glass）不写进 Base，用 Base.nl 交代水杯停在下巴下方、水花从口中喷向桌面。',
+    baseTag: '1girl, solo, pov, upper body, indoors, dining room, wooden table, warm indoor lighting',
+    baseNl: 'Across the dining table, she sprays water from her mouth toward the tabletop in shock, her drinking glass frozen just below her chin.',
+    chars: [
+      '主体: girl, <固定外貌与可见衣物>, sitting, holding glass, wide eyes, spitting water, surprised, open mouth, blush',
+    ],
+  },
+  {
+    id: 'D96_classroom_raise_hand',
+    title: '教室举手提问发言（medium shot 留足头顶空间防折额头敬礼）',
+    priority: 8,
+    anyMatchers: [/(?:举手.{0,8}(?:回答|提问|发言)|举起(?:一只|右|左)?手.{0,8}(?:回答|提问|发言)|课堂.{0,12}举手|教室.{0,12}举手)/],
+    cooccurMatchers: [
+      [/(?:教室|课堂|课桌|黑板|讲台|回答问题)/, /(?:举手|举起手)/],
+    ],
+    size: 'portrait',
+    directorNote: '教室举手提问严禁用 upper body 紧裁头顶（手臂举不上去会折在额头前像敬礼！），必用 portrait, medium shot 留出头顶上方空间，角色写 sitting at desk, arm up, hand up, open hand，并用 Base.nl 明确前臂竖直、手掌清晰高于头顶。',
+    baseTag: '1girl, solo, pov, medium shot, arm up, hand up, indoors, classroom, wooden school desk, blackboard, daylight',
+    baseNl: 'Seated behind her wooden desk in the sunlit classroom, she holds one forearm straight upright with her open hand raised clearly above her head to answer.',
+    chars: [
+      '主体: girl, <固定外貌与可见衣物>, sitting at desk, arm up, hand up, open hand, earnest expression, looking at viewer',
     ],
   },
 ];

@@ -9,10 +9,36 @@ import {
 import { analyzeNonInteractiveObserver, normalizeInteractionTag } from './protocol';
 
 describe('directorExemplarLibrary', () => {
-  it('ships 93 distinct single-prototype director exemplars with unique ids', () => {
-    expect(DIRECTOR_EXEMPLARS).toHaveLength(93);
+  it('ships 96 distinct single-prototype director exemplars with unique ids', () => {
+    expect(DIRECTOR_EXEMPLARS).toHaveLength(96);
     const ids = new Set(DIRECTOR_EXEMPLARS.map(e => e.id));
     expect(ids.size).toBe(DIRECTOR_EXEMPLARS.length);
+  });
+
+  it('routes spilling drinks, spit-take choking, and classroom raising hand cleanly without D30/D01 mismatch', () => {
+    const spill = scanDirectorExemplars({
+      targetStoryText: '店员端着玻璃杯走过来假装一个踉跄，整杯冰红茶全都泼洒到了他的裤子上。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(spill.matchedIds[0]).toBe('D94_spill_drink_splash');
+    expect(spill.matchedIds).not.toContain('D30_obj_smash_splash_hold');
+    expect(spill.matchedIds).not.toContain('D01_solo_run_fall');
+
+    const spit = scanDirectorExemplars({
+      targetStoryText: '她刚喝了一口水，听到那个称呼噗的一声就把水喷了出来。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(spit.matchedIds).toContain('D95_spit_take_choke');
+
+    const raiseHand = scanDirectorExemplars({
+      targetStoryText: '教室里同学们都很安静，只有坐在课桌后的她举手回答问题。',
+      nlOn: true,
+      lockedSize: null,
+    });
+    expect(raiseHand.matchedIds).toContain('D96_classroom_raise_hand');
+    expect(raiseHand.text).toContain('above her head');
   });
 
   it('matches compound actions (single-hand pin + grope, face-to-face hug + grope + kiss, behind hug + grope + neck)', () => {
@@ -154,10 +180,10 @@ describe('directorExemplarLibrary', () => {
     expect(deepKiss.text).toContain('three-quarter view');
   });
 
-  it('round-trips all 93 built-in exemplars via editable text and applies custom cards / wildcards / raw notes', () => {
+  it('round-trips all 96 built-in exemplars via editable text and applies custom cards / wildcards / raw notes', () => {
     expect(DEFAULT_DIRECTOR_EXEMPLARS_TEXT).toBe(serializeDirectorExemplarsToText());
     const parsed = parseDirectorExemplarsText(DEFAULT_DIRECTOR_EXEMPLARS_TEXT);
-    expect(parsed.exemplars).toHaveLength(93);
+    expect(parsed.exemplars).toHaveLength(96);
     expect(parsed.preamble.length).toBeGreaterThanOrEqual(4);
 
     // 自定义新增一张姿势范例卡（支持普通中文词 + * 必中）

@@ -627,7 +627,17 @@
   4. **家居/睡衣场合族复用 + 同名安全防护**：`home` 与 `sleep` 纳入 `home_rest` 场合族减少重复睡衣，显式换睡裙可新建，同名但款式/颜色冲突时不粗暴覆盖旧套。
   5. **渲染层柔化与临时扎发清冲突**：`normalizeAppearanceForRender()` 在渲染期无损柔化 `loose low ponytail → low ponytail`、`petite slender build → slender build`（不毁旧档）；`hairProjection.ts` 临时扎发同步清 `long flowing hair / voluminous loose waves` 披散冲突。
   6. **120 楼连续性集成测试**：新增 `continuity120.test.ts`（39 测试，覆盖 120 楼逐楼序列化恢复）。
-- **验证**：`npm run typecheck` 0 错、`npm test` **123/123 文件（3,817 passed | 3 skipped）**、`npm run build`（`3.6.7`）通过；50 楼黄金 + 44 楼 `v3.6.6` & `v3.6.7` 三重真实回放全绿（F116 快照自愈清零 `backpack/racket/handbag` 保领带、F1 孤儿两帧同脸、F7 双女自动锁出米白+酒红 vs 象牙白、`F46_S1` 渲染柔化 `low ponytail` & `slender build`）。
+- **验证**：`npm run typecheck` 0 错、`npm test` **123/123 文件（3,817 passed | 3 skipped）**、`npm run build`（`3.6.7`）通过；50 楼黄金 + 44 楼 `v3.6.6` & `v3.6.7` 三重真实回放全绿（`8713143`）。
+
+### 【版本 v3.6.8】第三包：选镜导演心法升级、导演范例库纠偏与低信息连拍保守去重（独立提交）
+
+- **改动范围**：`src/v3/prompts.ts`、`src/autoTag/directorExemplarLibrary.ts`、`src/autoTag/directorExemplarLibrary.test.ts`、`src/v3/shotQuality.ts`（新建）、`src/v3/shotQuality.test.ts`（新建）、`src/v3/pipeline.ts`。
+- **核心升级**：
+  1. **动态选镜纪律（0 常驻预算增长）**：`buildSingleCallMessages` / `buildStage1Messages` 在 `minShots=0` 时显式要求通读全楼挑无台词可懂的动作/情绪/道具转折、同场同人同姿无新结果只留最强、绝不凑数。
+  2. **高张力单帧样板 & 单句映画结构**：将 `V3_SINGLE_SYSTEM` 与 `V3_STAGE2_SYSTEM` 的平淡“咖啡馆坐姿捧杯微笑”示范替换为“餐桌闻言喷水”单帧停姿样板（水杯进角色块、Base 只留共享场景）；同步升级三份系统提示词的 `action` 电影单帧压缩句式与 Base 共享 vs 角色独持道具分工（严守 `4491/4481/3062` 预算与 21/21 golden 合同零删）。
+  3. **导演范例库纠偏与扩容（93 → 96 套，Top-K ≤ 3）**：收窄 `D30` 专注摔碎物件落地、`D01` 避让液体泼洒不再错配；新增 `D94_spill_drink_splash`（端杯踉跄泼洒饮料）、`D95_spit_take_choke`（餐桌闻言呛水喷出）、`D96_classroom_raise_hand`（教室举手 `medium shot` 头顶留白）。
+  4. **低信息同场同姿连拍诊断与高置信保守去重**：新建 `src/v3/shotQuality.ts` 接入 `pipeline.ts`，仅在整楼模式下对同世界同场同人同机位同景别同服装且双方均无动作/道具/情绪转折的重复站坐照删后者（不回滚任何状态，不跌破 `minShots`），诊断记录入 `stats.redundantShotsSkipped`。
+- **验证**：预算全绿（`4491/4481/3062`）、21/21 `promptSemanticContract` & 24/24 `baselineRequestParity` 全绿、`npm run typecheck` 0 错、`npm test` 全绿、`npm run build`（`3.6.8`）通过、三重真实回放零退化。
 
 ---
 

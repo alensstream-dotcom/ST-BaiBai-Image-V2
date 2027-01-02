@@ -14,6 +14,7 @@ import { FORBIDDEN_SUBTAG } from '@/st/imageTagRegex';
 import { cleanVisualNl, composeFrameFromSnapshot, finalizeTranslatedCast, projectTranslatedCast } from './composer';
 import { scrubVisualNl, scrubVisualTags } from '@/autoTag/visualEffects';
 import { allowMaleOnly, evaluateShotPolicy, isRenderedMaleOnlyFrame } from './shotPolicy';
+import { pruneRedundantLowInfoShots } from './shotQuality';
 import { buildSingleCallMessages, buildStage1Messages, buildStage2Messages } from './prompts';
 import { buildV3SegmentedStory, normalizeV3Anchor, resolveAnchor } from './segmenter';
 import {
@@ -385,23 +386,26 @@ function prepareFloor(params: V3FloorPipelineParams) {
 }
 
 function applyPlan(
-  { storeBefore, floor, protagonistName, taskMode = 'whole', userNote, maxShots }: V3FloorPipelineParams,
+  { storeBefore, floor, protagonistName, taskMode = 'whole', userNote, minShots, maxShots }: V3FloorPipelineParams,
   stage1: Stage1Output, segmented: V3SegmentedStory,
 ) {
   const nextStore = storeBefore.clone();
   const delta = nextStore.applyStage1Delta(floor, stage1, { protagonistName });
   const { worldId } = delta;
   const skippedMaleOnly: string[] = [];
-  const shots = delta.shotSnapshots.filter(shot => {
+  const policyKept = delta.shotSnapshots.filter(shot => {
     if (shot.timeline !== 'present' && taskMode === 'whole') return false;
     const policy = evaluateShotPolicy(shot, { taskMode, userNote });
     if (policy.skip) skippedMaleOnly.push(shot.shotId);
     return !policy.skip;
-  }).slice(0, Math.max(0, maxShots));
+  });
+  const { kept: qualityKept, droppedIds: redundantShotsSkipped } = pruneRedundantLowInfoShots(policyKept, { minShots, taskMode });
+  const shots = qualityKept.slice(0, Math.max(0, maxShots));
   const counters = {
     stage1Calls: 1, stage2Calls: 0, missingRetries: 0, planned: shots.length,
     missingShotIds: [] as string[], exemplarIds: [] as string[],
     ...(skippedMaleOnly.length ? { skippedMaleOnly } : {}),
+    ...(redundantShotsSkipped.length ? { redundantShotsSkipped } : {}),
   };
 
   const stats: typeof counters & { visualAlignment?: { duplicateShotIds: string[]; unknownShotIds: string[] } } = counters;
