@@ -1,4 +1,4 @@
-import { tokenKey } from '@/autoTag/visibilityMask';
+import { isColorTrait, tokenKey } from '@/autoTag/visibilityMask';
 import type { BodyRecord, IdentityRecord, WorldRecord } from './types';
 
 export interface AppearanceTrait {
@@ -297,10 +297,18 @@ const LENGTH_PARTS: ReadonlyArray<[HairLength, RegExp]> = [
 ];
 const MIXED_HAIR = /\b(?:jellyfish[- ](?:cut|haircut)|two[- ]tiered hair)\b|水母头/;
 
+export function isMixedHairLength(pieces: readonly string[]): boolean {
+  const parts = pieces.flatMap(piece => tokenKey(piece).split(','));
+  const layers = parts.filter(piece => /\b(?:inner|outer) hair$/.test(piece));
+  return parts.some(part => MIXED_HAIR.test(part))
+    || LENGTH_PARTS.filter(([, re]) => layers.some(piece => re.test(piece))).length > 1;
+}
+
 export function explicitHairLength(raw: string): HairLength | undefined {
   const chunks = tokenKey(raw).split(',').map(part => tokenKey(part)
     .replace(/\bhair (?:tied|gathered|pulled|styled|bound|pinned|worn|in)\b.*$/, 'hair'));
-  const overall = chunks.filter(part => /\b(?:hair|bob cut|pixie cut)$/.test(part)
+  const overall = chunks.filter(part => !(/^medium[- ]/.test(part) && isColorTrait(part.slice(7), 'hair'))
+    && /\b(?:hair|bob cut|pixie cut)$/.test(part)
     && !/\b(?:inner|outer|side|front|back|facial|body|arm|leg|pubic|baby) hair$/.test(part));
   return LENGTH_PARTS.find(([, re]) => overall.some(part => re.test(part)))?.[0]
     ?? (chunks.some(part => MIXED_HAIR.test(part)) ? 'long' : undefined)
@@ -318,10 +326,8 @@ const TIED_LENGTHS = ([
 }))).sort((a, b) => b.phrase.length - a.phrase.length);
 
 export function inferTiedHairAnchor(pieces: readonly string[]): { length: HairLength; tag: `${HairLength} hair`; inferred: boolean } | undefined {
-  if (pieces.some(piece => explicitHairLength(piece) || MIXED_HAIR.test(tokenKey(piece)))) return;
+  if (pieces.some(explicitHairLength) || isMixedHairLength(pieces)) return;
   const parts = pieces.flatMap(piece => tokenKey(piece).split(','));
-  const layers = parts.filter(piece => /\b(?:inner|outer) hair$/.test(piece));
-  if (LENGTH_PARTS.filter(([, re]) => layers.some(piece => re.test(piece))).length > 1) return;
   const text = parts
     .filter(piece => !/\b(?:another['’]s|hair pulling)\b/.test(piece)
       && (!/\b(?:hairpins?|ribbons?|scrunchies?)\b/.test(piece)

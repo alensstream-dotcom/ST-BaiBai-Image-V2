@@ -46,7 +46,8 @@
 - **脱敏边界**：防外审自然脱敏仅作用于发往上游的临时 `user` 消息副本，不得修改聊天正文、`system` 提示词或本地 `V3StoryStore`；命中后按 `chatId|channel` 记住生效档位避免重复白撞计费。
 
 ### 构建、测试与发布纪律
-- 每次提交前必须全部通过：`npm run typecheck`、`npm test`（含 `promptBudget.test.ts` 与回归测试）、`npm run build`。
+- **🏆 历史黄金基线锚点**：`v3.5.8`（commit `065413f` / git tag `golden-v3.5.8`）已通过 50 楼 298 张实图全量验收。任何新版本均须通过 `promptSemanticContract.test.ts`（锁死黄金三份系统提示词语义）与 `baselineRequestParity.test.ts`（锁死默认请求体字节级一致），且不得把传输层改动与渲染/提示词改动混在一个版本里打包发布。
+- 每次提交前必须全部通过：`npm run typecheck`、`npm test`（含 `promptBudget.test.ts`、`promptSemanticContract.test.ts`、`baselineRequestParity.test.ts` 与回归测试）、`npm run build`。
 - **严禁手动拷贝 `dist/*` 到 SillyTavern 插件目录**（会弄脏 ST 扩展仓库工作区导致内置「更新插件」报错）；统一提交推送至 GitHub `main`，由 ST 自动拉取更新。
 
 ---
@@ -63,6 +64,7 @@
 | 全通道 `Base.nl` 服装冲突清洗（`clothingCompiler.ts`） | 误删合法一致穿着描写或多人中另一人衣服 | 验证与在场任意角色衣橱匹配的穿戴从句 100% 放行，仅全员锁定且确凿矛盾时摘除 |
 | 静默 0 图软拒答自动补投（`pipeline.ts`/`runner.ts`） | 误把真正无画面的短过渡楼无限重试 | 验证短楼或明确 `maxShots=0` 或无互动纯叙述楼不触发误重投，且最多补投 1 次 |
 | 调整默认破限提示词（`settings.ts`） | 触发上游模型防越狱警觉导致拒答率上升 | 严禁删除 `<nvwa_safety_guardrails>` 结构块，只做增量任务类型授权 |
+| 逐镜坐标/视觉后处理（`composer.ts`/`frameGeometry.ts`/`nai.ts`） | 整帧信号跨角色误伤；`sortFrameCast` 提前重排污染 V5；全局强加 `faceless male` 破坏合影与表情 | 严禁整帧信号跨角色改衣/改动作；V5 保持原顺序与居中；`analyzePovObserverPair` 必须验 POV 证据与 `slot === null` |
 
 ---
 
@@ -73,6 +75,7 @@
 3. **❌ 在防外审脱敏中使用生硬占位词（如把称呼/场景替换成突兀无语义词）或漏掉英文复数**：生硬替换会被推理模型识破为词替换伪装直接拒答；英文标签必须同时覆盖单复数（`school uniforms?`、`backpacks?`）与无「岁」字的低龄数字表达。
 4. **❌ 在 `V3` 恢复器里对无 `{` 响应一刀切报 `单次分工计划不完整`**：会掩盖外审拦截与模型拒答，导致排错失明。
 5. **❌ 手动向 SillyTavern 扩展目录覆盖 `dist/` 文件**：破坏 git fast-forward，导致用户点击更新插件直接失败。
+6. **❌ 将传输层/破限改动、系统提示词改写与渲染编译修改混在同一版本打包发布，或靠删减 `V3_SINGLE_SYSTEM` 原有导演铁律（禁快进/禁站桩/可见状态）腾字数**：`v3.5.9–v3.6.1` 已验证多变量耦合会导致质量大滑坡且难以归因；必须一次只动一个正交维度并用独立合同单测锁死基线。
 
 ---
 
@@ -98,3 +101,4 @@
 - [x] **v3.5.6 导演范例库扩容升级（59 → 87 套，Top-K ≤ 3 零常驻预算膨胀）**：基于三批 37 张 NAI 实图与底层原词，本地升级 `D37/D38/D40/D42/D45/D46/D49` 并新增 `D60`–`D87` 共 28 套稀缺动作与高难机位单原型范例（全库剔除画师串/气泡文字/残影词/高权重污染，单测校验全部 87 套 0 残影、往返可编辑解析无损、且新增原生交互词与撞破直视判定 100% 兼容 `protocol.ts`）。
 - [x] **v3.5.7 21 楼 115 图全量目审闭环：防伪拆世界换头、原生发长与泛称裙型锚定、双人上身坐标防裂变、衣橱景别净化、强迫语境预检脱敏与最终全男闸门**：双大脑协作落地——① `outerFilter.ts` 保护记忆首行 `Worlds:` 目录不被脱敏改名、大幅补全非共识/强迫语境视觉等价转写与英文高危兜底并新增 `detectRecommendedOuterFilterTier()` 事前预检（`runner.ts` 首次请求直达免撞墙）；`directorExemplarLibrary.ts` 保留全部 87 套几何姿势并去毒 `D40/D70/D72/D76/D80/D82` 审核红线词、将 `D60`–`D87` 优先级归位 `<=10` 且收紧 `D81` 误触；② `storyStore.ts` 防止同 `era` 世界名微调拆出 `W2`（含 `returningWorld` 兼容 `inferred` 档案）并增加跨世界 `body` 安全回落、首次写入泛称 `<color> dress` 按时代锁死具体版型、跨楼换回日常常服清零瞬态下身暴露词；③ `hairProjection.ts` 为 `collarbone/shoulder/chin/waist-length hair` 补原生 `medium/short/long hair` 强锚点且临时扎发清 `flipped ends`；④ `clothingCompiler.ts` + `composer.ts` 完善上身景别下身暴露清扫、有下装无上衣自动补 `topless`、完整下装清矛盾 `nude below waist`、空景别默认裁鞋、`cowboy shot` 裁短袜、浴巾与下装互斥；⑤ `frameIntent.ts` + `nai.ts` 为独立双人 `upper body` 补 `on left/on right` 与 NAI 4.5 `0.30/0.70` 坐标防叠裂三人，高俯视 POV 与普通扶腰拥抱不再误扩 `cowboy shot`；⑥ `protocol.ts` 放行 `mutual#69` 与 `nipple sucking -> breast sucking`、扩展单手识别、单女无察觉偷看剥 `pov`；`shotPolicy.ts` + `pipeline.ts` 新增成图前 `isRenderedMaleOnlyFrame()` 最终全男兜底闸门。
 - [x] **v3.5.8 26 楼 144 图实测三大顽疾根治（外观多样性与独立胸型 × 主动承受防乱配对 × 亲密观察者局部与体位实体锚定 × 范例库扩容至 89 套）**：双大脑协作落地——① `appearancePool.ts` 统一自然黑棕发与自然黑棕瞳配额（≤2 人即隐藏整桶）且彩发/彩瞳恒排首位、特殊花纹瞳按 30%–40% 动态点缀不泛滥、将 `BODY_BUILDS` 剥离胸型并拆出独立人设 `BUST_SIZES` 维度（方案 A：上游用 `modest breasts / slender chest` 零撞 `outerFilter`，本地经 `expandSafeBustTags()` 还原 `small breasts`，合并保留独立 `bust` 维度）；② `protocol.ts` 保护带逗号负权重组免受 `bloodOnBed` 误替换、拦截情绪形容词与非原生双动词防 `syncPair()` 互相污染、加入 `canMirrorAction()` 定向交互白名单并内置异性双人固定不对称交互方向硬纠偏（中性 `oral` 不误翻）；③ `composer.ts` 为 `observerDetail` 放行亲密下身锚点彻底根治 POV 观察者块被削空删成 `solo`，并新增 `ensureIntimateMaleAnchors()` 在 POV/第三人称亲密体位自动保底实体与下身锚点（豁免隔衣/隔裤隆起）；④ `prompts.ts` 放宽预算（`<= 4500 / 2800`）清晰写入主动承受方向铁律、人设胸型梯度与亲密下身锚点，并升级 `directorExemplarLibrary.ts` 至 89 套（强化 `D37/D38` + 新增 `D88/D89`）；`npm test` 118/118 文件 3,553 通过 + 26 楼实测回放全项清零。
+- [x] **v3.6.2 第 1 批纯工程确定性视觉提质与防退化合同锁（双大脑协作，`prompts.ts` 与传输/破限层 100% 保持 `golden-v3.5.8` 原样）**：经 `gpt-6.3-astra (xhigh)` 深度盲审 `v3.5.9–v3.6.1` 并由 `gpt-6.3-astra (low)` 在隔离 worktree 实施纯工程主体 + 米米验收润色与本地增补——① `segmenter.ts` + `frameIntent.ts` 统一 `lookupSegmentedSentence()` 句级锚点归一化与 O(1) 查询，修补 `[P12.2]/p12.2/P 12.2` 丢失原文服装/动作证据的隐藏缺陷；② `pipeline.ts` 新增只读 `visualAlignment` 诊断、`storyStore.ts` 新增只读 `diagnoseSnapshotIntegrity()`、`nai.ts` 对齐 `analyzeNaiFrameBudget()` 真实坐标；③ `appearancePool.ts` + `hairProjection.ts` + `composer.ts` 统一 `medium-<color>` 排除口径、补齐复合发长原生锚点与双棒错误发长纠偏（保护同义加权组）；④ `clothingCompiler.ts` + `composer.ts` 落地逐角色独立 `hasLowerFocus` 与 `isOffFrameLowerGarmentState()` 双层过滤（扩齐 `leggings/sweatpants`、同步 `trimCroppedBaseState()`、去整帧传染并保留 `unzipped jacket` 与道具操作）；⑤ `visualEffects.ts` + `protocol.ts` 落地监控机位规范化（保护实体设备与加权组）与按成员幂等 UI 负权抑制；⑥ `frameGeometry.ts` + `nai.ts` 落地 NAI 4.5 `pov-observer-pair`（严验 POV 证据与 `slot===null`、放行常见手持道具、不提前重排保证 V5 零变动）；⑦ 本地 `composer.ts` + `frameIntent.ts` 补齐男角非仰卧姿势防冲突（修 `F38_5`）与严窄半水下别名归一纳入 `frameIntent` 统一景别仲裁（含 `medium close-up`、不误改全水下 `underwater view`、修掉双棒 `widened` 归零 bug），`directorExemplarLibrary.ts` 扩容至 93 套（新增 `D90`–`D93`）；⑧ 新增 `promptSemanticContract.test.ts` 与 `baselineRequestParity.test.ts`（24 组合逐字节锁）；`npm test` 121/121 文件 3,629 通过 + 50 楼 298 帧黄金回放 9/9 红线全 0。

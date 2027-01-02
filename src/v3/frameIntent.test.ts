@@ -11,7 +11,7 @@ const outside = { pov: false, footFocus: false };
 describe('逐镜视觉意图', () => {
   it('只查找精确句锚点，拒绝段落、最近位置与部分匹配', () => {
     const story = buildV3SegmentedStory([{ id: 'P2', sourceLine: 3, text: '她系鞋带。她站直。' }]);
-    expect(selectedSentence('P2.2', story)).toBe('她站直。');
+    for (const pos of ['P2.2', '[P2.2]', 'p2.2', 'P 2.2', 'P2.2 ']) expect(selectedSentence(pos, story)).toBe('她站直。');
     for (const pos of ['P2', 'P2.20', 'P3.2', 'any P2.2', 'P2.2-3']) expect(selectedSentence(pos, story)).toBeUndefined();
   });
 

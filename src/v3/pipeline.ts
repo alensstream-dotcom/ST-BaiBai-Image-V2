@@ -398,11 +398,13 @@ function applyPlan(
     if (policy.skip) skippedMaleOnly.push(shot.shotId);
     return !policy.skip;
   }).slice(0, Math.max(0, maxShots));
-  const stats = {
+  const counters = {
     stage1Calls: 1, stage2Calls: 0, missingRetries: 0, planned: shots.length,
     missingShotIds: [] as string[], exemplarIds: [] as string[],
     ...(skippedMaleOnly.length ? { skippedMaleOnly } : {}),
   };
+
+  const stats: typeof counters & { visualAlignment?: { duplicateShotIds: string[]; unknownShotIds: string[] } } = counters;
 
   // 旧角色库只接收本楼获准写入的固定外貌，不回放梦境，也不把衣橱写成永久特征。
   const changes: CharChange[] = [];
@@ -478,8 +480,16 @@ export async function runV3SingleCallPipeline(params: V3FloorPipelineParams) {
   const { output, result, shots, resolveRef } = await requestOnce(params, messages, 'V3单次分工', parse);
   result.stats.exemplarIds = exemplars.matchedIds;
   const visualByShotId = new Map<string, SingleVisualShot>();
+  const known = new Set((output.shots ?? []).map(shot => shot.id));
+  const duplicate = new Set<string>();
+  const unknown = new Set<string>();
   for (const visual of output.visual ?? []) {
-    if (!visualByShotId.has(visual.shotId)) visualByShotId.set(visual.shotId, visual);
+    if (!known.has(visual.shotId)) unknown.add(visual.shotId);
+    if (visualByShotId.has(visual.shotId)) duplicate.add(visual.shotId);
+    else visualByShotId.set(visual.shotId, visual);
+  }
+  if (duplicate.size || unknown.size) {
+    result.stats.visualAlignment = { duplicateShotIds: [...duplicate], unknownShotIds: [...unknown] };
   }
   for (const shot of shots) {
     const visual = visualByShotId.get(shot.shotId);

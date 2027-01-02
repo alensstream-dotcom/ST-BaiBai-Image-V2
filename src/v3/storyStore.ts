@@ -1456,6 +1456,29 @@ function migrateLegacyClosets(store: V3StoryStore) {
   }
 }
 
+export function diagnoseSnapshotIntegrity(snapshot: V3StoryStoreSnapshot) {
+  function duplicates(ids: string[]) {
+    const seen = new Set<string>();
+    const repeated = new Set<string>();
+    for (const id of ids) {
+      if (seen.has(id)) repeated.add(id);
+      seen.add(id);
+    }
+    return [...repeated];
+  }
+  const closets = new Map(snapshot.closets ?? []);
+  return {
+    duplicateIdentityIds: duplicates(snapshot.identities.map(([id]) => id)),
+    duplicateBodyKeys: duplicates(snapshot.bodies.map(([key]) => key)),
+    duplicateWardrobeKeys: duplicates(snapshot.wardrobes.map(([key]) => key)),
+    duplicateClosetKeys: duplicates((snapshot.closets ?? []).map(([key]) => key)),
+    duplicatePresetIds: (snapshot.closets ?? []).flatMap(([key, list]) =>
+      duplicates(list.map(p => p.id)).map(id => ({ key, id }))),
+    danglingActivePresetIds: snapshot.wardrobes.flatMap(([key, { activePresetId: id }]) =>
+      id && !closets.get(key)?.some(p => p.id === id) ? [{ key, id }] : []),
+  };
+}
+
 export class V3StoryStore {
   private currentFloor = 0;
   worlds = new Map<string, WorldRecord>();

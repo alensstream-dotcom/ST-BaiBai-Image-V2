@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { composeFrameFromSnapshot, deriveRenderHair, isSelfHairChange, promoteActionAnchors } from './composer';
+import { projectTranslatedCast, composeFrameFromSnapshot, deriveRenderHair, isSelfHairChange, promoteActionAnchors } from './composer';
 import { buildV3SegmentedStory } from './segmenter';
 import { mergeWardrobe } from './storyStore';
 import type { ShotCharacterSnapshot, ShotSnapshot, SingleVisualShot } from './types';
@@ -1861,4 +1861,91 @@ describe('Hair length and wardrobe visibility', () => {
     expect(bulgeFrame.tag).toContain('solo');
     expect(bulgeFrame.tag).not.toContain('penis');
   });
+});
+
+it('keeps translated positive hair weights when a native length is already present', () => {
+  const characters = [{ ...girl, body: { ...girl.body!, hair: 'long straight hair' } }];
+  const tag = 'girl, 1.3::long hair, straight hair::, waving';
+  const projected = projectTranslatedCast({ ...snapshot, characters }, 'upper body',
+    [{ name: girl.canonical, tag: tag + ', short hair', nl: '' }], options.resolveRef);
+  expect(projected.characters[0].tag).toBe(tag);
+});
+it.each(['short hair', 'straight hair'])('restores locked length over %s', translated => {
+  const characters = [{ ...girl, body: { ...girl.body!, hair: 'long straight hair' } }];
+  const frame = projectTranslatedCast({ ...snapshot, characters }, 'upper body',
+    [{ name: girl.canonical, tag: 'girl, ' + translated, nl: '' }], options.resolveRef);
+  expect(frame.characters[0].tag).toContain('long hair');
+  expect(frame.characters[0].tag).not.toContain('short hair');
+});
+
+it('isolates lower focus per actor and keeps jacket details', () => {
+  const frame = projectTranslatedCast({ ...snapshot, characters: [girl, boy] }, 'upper body, wet leggings', [
+    { name: girl.canonical, tag: 'girl, wet leggings, unzipped jacket', nl: '' },
+    { name: boy.canonical, tag: 'boy, wet sweatpants', nl: 'crotch focus' },
+  ], options.resolveRef);
+  expect(frame.base).not.toContain('wet leggings');
+  expect(frame.characters[0].tag).not.toContain('wet leggings');
+  expect(frame.characters[0].tag).toContain('unzipped jacket');
+  expect(frame.characters[1].tag).toContain('wet sweatpants');
+});
+
+it('normalizes split underwater aliases into frameIntent framing arbitration without misclassifying full underwater view', () => {
+  const swimsuitGirl = {
+    ...girl,
+    wardrobe: { ...girl.wardrobe!, top: 'white bikini top', bottom: 'blue bikini bottom', dress: '', outer: '', innerwear: '' },
+  };
+  const single = compose(
+    { camera: 'third_person', characters: [swimsuitGirl, boy], shotSize: 'medium close-up' },
+    {
+      scene: ['medium close-up', 'underwater view edge', 'swimming pool'],
+      actors: [
+        actor('C01', 'partially submerged', 'source#handjob'),
+        actor('C02', 'partially submerged', 'target#handjob'),
+      ],
+    },
+  );
+  expect(single.tag).toContain('partially underwater shot');
+  expect(single.tag).toContain('caustics');
+  expect(single.tag).toContain('cowboy shot');
+  expect(single.tag).not.toContain('medium close-up');
+  expect(single.characters[0].tag).toContain('blue bikini bottom');
+
+  const dual = projectTranslatedCast(
+    { ...snapshot, characters: [swimsuitGirl, boy], shotSize: 'medium close-up' },
+    'medium close-up, underwater view edge, swimming pool',
+    [
+      { name: swimsuitGirl.canonical, tag: 'girl, white bikini top, partially submerged, source#handjob', nl: '' },
+      { name: boy.canonical, tag: 'boy, partially submerged, target#handjob', nl: '' },
+    ],
+    options.resolveRef,
+  );
+  expect(dual.framing).toBe('cowboy shot');
+  expect(dual.base).toContain('partially underwater shot');
+  expect(dual.base).toContain('caustics');
+  expect(dual.base).toContain('cowboy shot');
+  expect(dual.characters[0].tag).toContain('blue bikini bottom');
+
+  // Full underwater view must NOT be forced into partially underwater shot
+  const fullUnderwater = compose(
+    { camera: 'third_person', characters: [swimsuitGirl], shotSize: 'upper body' },
+    { scene: ['upper body', 'underwater view', 'swimming pool'], actors: [actor('C01', 'swimming')] },
+  );
+  expect(fullUnderwater.tag).toContain('underwater view');
+  expect(fullUnderwater.tag).not.toContain('partially underwater shot');
+});
+
+it('does not force lying on back when cowgirl male actor already has sitting posture', () => {
+  const sittingCowgirl = compose(
+    { camera: 'third_person', characters: [girl, { ...boy, wardrobe: null }], shotSize: 'cowboy shot' },
+    {
+      scene: ['cowboy shot', 'cowgirl position', 'sex', 'sofa'],
+      actors: [
+        actor('C01', 'nude', 'straddling', 'source#sex'),
+        actor('C02', 'sitting', 'head out of frame', 'nude', 'target#sex'),
+      ],
+    },
+  );
+  const male = sittingCowgirl.characters.find(c => c.name === boy.canonical)!;
+  expect(male.tag).toContain('sitting');
+  expect(male.tag).not.toContain('lying on back');
 });

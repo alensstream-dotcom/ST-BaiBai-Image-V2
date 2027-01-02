@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BBI_V3_STATE_EXTRA_KEY, buildStage2Payload, cleanBodyFragments, isGenericGarment, isSpecialSceneGarment, makeV3FloorStateExtra, mergeWardrobe,
+  diagnoseSnapshotIntegrity, BBI_V3_STATE_EXTRA_KEY, buildStage2Payload, cleanBodyFragments, isGenericGarment, isSpecialSceneGarment, makeV3FloorStateExtra, mergeWardrobe,
   isKinshipClonePhrase, isTransientMark, readV3FloorState, readV3StoreBeforeFloor, V3StoryStore,
 } from './storyStore';
 import type { IdentityUpdateInput, Stage1EventInput, Stage1ShotInput, WorldRecord } from './types';
@@ -1497,4 +1497,22 @@ describe('World continuity and wardrobe writes', () => {
     expect(mergeWardrobe(previous, { top: 'white shirt', bottom: 'dark jeans', state: ['pants down'] }, 2).state)
       .toEqual(['pants down']);
   });
+});
+
+it('diagnoses duplicate snapshot entries without overwriting evidence', () => {
+  const snap = setup().toSnapshot();
+  snap.identities.push(snap.identities[0]);
+  snap.bodies.push(snap.bodies[0]);
+  snap.wardrobes.push(snap.wardrobes[0]);
+  const [key, wardrobe] = snap.wardrobes[0];
+  wardrobe.activePresetId = 'missing';
+  const [owner, presets] = snap.closets![0];
+  presets.push(presets[0]);
+  const before = JSON.stringify(snap);
+  expect(diagnoseSnapshotIntegrity(snap)).toMatchObject({
+    duplicateIdentityIds: [snap.identities[0][0]], duplicateBodyKeys: [snap.bodies[0][0]],
+    duplicateWardrobeKeys: [key], duplicatePresetIds: [{ key: owner, id: presets[0].id }],
+    danglingActivePresetIds: expect.arrayContaining([{ key, id: 'missing' }]),
+  });
+  expect(JSON.stringify(snap)).toBe(before);
 });

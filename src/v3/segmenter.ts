@@ -5,6 +5,7 @@ import type { V3SegmentedStory } from './types';
 const SENTENCE_END = /(?:[。！？!?]|(?<!\d)\.|\.(?!\d))+[”’」』"'）)】\]》〉〕〗}］｝]*/gu;
 
 export function buildV3SegmentedStory(segments: readonly TargetSegment[]): V3SegmentedStory {
+  const sentences = new Map<string, string>();
   const anchors: V3SegmentedStory['anchors'] = [];
   const anchorMap: V3SegmentedStory['anchorMap'] = new Map();
   for (const { id: paragraphId, sourceLine, text } of segments) {
@@ -17,16 +18,34 @@ export function buildV3SegmentedStory(segments: readonly TargetSegment[]): V3Seg
       if (!sentence) return;
       const id = `${paragraphId}.${++index}`;
       anchors.push({ id, ...target, text: sentence });
+      sentences.set(id, sentence);
       anchorMap.set(id, target);
       anchorMap.set(paragraphId, target);
     };
     for (const match of text.matchAll(SENTENCE_END)) append(match.index + match[0].length);
     append(text.length);
   }
-  return {
+  const story = {
     anchors, anchorMap,
     formattedText: anchors.map(({ id, text }) => `[${id}] ${text}`).join('\n'),
   };
+  indexes.set(story, sentences);
+  return story;
+}
+
+const indexes = new WeakMap<V3SegmentedStory, ReadonlyMap<string, string>>();
+
+export function lookupSegmentedSentence(pos: string, story?: V3SegmentedStory) {
+  const raw = pos.normalize('NFKC').replace(/\s+/g, '');
+  if (!/^(?:P\d+\.\d+|\[P\d+\.\d+\])$/i.test(raw)) return;
+  const id = normalizeV3Anchor(raw);
+  if (!story || !id?.includes('.')) return;
+  let index = indexes.get(story);
+  if (!index) {
+    index = new Map(story.anchors.map(a => [a.id, a.text]));
+    indexes.set(story, index);
+  }
+  return index.get(id);
 }
 
 export function normalizeV3Anchor(pos?: string) {

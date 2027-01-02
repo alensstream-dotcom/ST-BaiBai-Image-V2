@@ -4,7 +4,7 @@ import type { TargetSegment } from '@/autoTag/clean';
 import { witnessesEnabled, nextEnabled, isColorTrait, tokenKey } from '@/autoTag/visibilityMask';
 import { storyBeats, isOtherWorld } from '@/autoTag/wardrobeScene';
 import { scrubVisualNl, scrubVisualTags } from './visualEffects';
-import { hasFrameMirror, isBackViewEyeDetail, shouldHideEyesInBackView, stripBackViewEyeNl } from './frameGeometry';
+import { markedObserver, isPartialObserverBlock, hasFrameMirror, isBackViewEyeDetail, shouldHideEyesInBackView, stripBackViewEyeNl } from './frameGeometry';
 import { expandSafeBustTags } from '@/v3/appearancePool';
 import { FORBIDDEN_SUBTAG, serializeImageTag } from '@/st/imageTagRegex';
 import {
@@ -668,10 +668,7 @@ export function isSingleHand(tags: string[], nl = '') {
   return /\b(?:(?:single|one|right|left) (?:male )?(?:hand|arm)|(?:extending|outstretched|reaching|raised) (?:an? |one )?(?:male )?arm|(?:a|his|her|male|foreground) (?:male )?hand|hand (?:covered in|holding|on))\b/.test(text);
 }
 
-const markedObserver = (tags: readonly string[]) =>
-  tags.some(t => /^(?:head out of frame|pov crotch|pov penis|pov hands?|pov arms?)$/.test(tokenKey(t)));
-export const isPartialObserverBlock = (tags: readonly string[]) => markedObserver(tags)
-  || tags.some(t => /(?:forearms?|hands?|arms?)\s+reaching|neck visible at lower edge/i.test(t));
+export { markedObserver, isPartialObserverBlock } from './frameGeometry';
 const OUT_OF_FRAME_CUE = /\b(?:out of frame|implied)\b/;
 
 const REMOTE_VOYEUR_FRAMING_RE = /\b(?:(?:looking|peeking|watching|seen|viewed|watched)(?: across| in| inside)? through (?:(?:a|an|the) )?(?:open |half[- ]open )?(?:window|door|doorway|crack|gap)|cracked door(?: foreground)?|door crack|peeping|voyeur|security camera|surveillance(?: camera)?|cctv|hidden camera|spy cam|corner camera|distant view|watched from a distance|seen from (?:behind at )?a distance|from afar|binoculars|telescope)\b/i;
@@ -1499,6 +1496,19 @@ export function lintAndFixFrame(
     return { name: ch.name, tag: dedup(expandSafeBustTags(cTags)).join(', '), nl: cleanedNl };
   });
 
+  // Positive groups can span multiple split tags. Negative groups remain atomic.
+  const cameraView = /^(?:security camera view|surveillance footage|cctv footage)$/;
+  const positiveMembers = new Set<string>();
+  const negativeMembers = new Set<string>();
+  for (const tag of baseTags) {
+    const members = tag.startsWith('-') ? negativeMembers : positiveMembers;
+    for (const part of tag.replace(/^[+-]?[\d.]+::|::$/g, '').split(',')) members.add(tokenKey(part));
+  }
+  if ([...positiveMembers].some(key => cameraView.test(key))) {
+    const missing = ['timestamp', 'watermark', 'ui', 'overlay']
+      .filter(key => !positiveMembers.has(key) && !negativeMembers.has(key));
+    if (missing.length) baseTags.push('-1::' + missing.join(', ') + '::');
+  }
   return { tag: dedup(baseTags).join(', '), nl: baseNl, characters: fixedChars, size };
 }
 

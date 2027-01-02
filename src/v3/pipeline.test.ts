@@ -312,11 +312,11 @@ describe('W2 连楼和逐镜回归', () => {
     expect(callLlm).toHaveBeenCalledOnce();
     expect(plan.images).toMatchObject([
       { tag: '1girl, solo, pov, upper body', characters: [{
-        name: '小青', tag: 'girl, ' + hair + ', refined delicate face, gentle beauty, white shirt, looking at another, arms crossed',
+        name: '小青', tag: 'girl, ' + hair + ', long hair, refined delicate face, gentle beauty, white shirt, looking at another, arms crossed',
       }] },
       { tag: '1girl, 1boy, hetero, girl focus, pov, upper body', characters: [
         { name: '陆辰东', tag: 'boy, head out of frame, right hand passing thermos cup, blue sleeves' },
-        { name: '小青', tag: 'girl, long wavy dark brown hair, refined delicate face, gentle beauty, white shirt, hair down, holding thermos cup, crying' },
+        { name: '小青', tag: 'girl, long wavy dark brown hair, long hair, refined delicate face, gentle beauty, white shirt, hair down, holding thermos cup, crying' },
       ] },
     ]);
     expect(JSON.parse(plan.changes[0].value)).toMatchObject({ hair, body: 'refined delicate face', extra: 'gentle beauty' });
@@ -385,9 +385,9 @@ describe('W3 连楼和逐镜回归', () => {
     const { plan, nextStore } = await runV3SingleCallPipeline({ ...params, floor: 30 });
     expect(callLlm).toHaveBeenCalledOnce();
     expect(plan.images.map(f => f.characters[0].tag)).toEqual([
-      'girl, ' + hair + ', nude, bare shoulders, gold earrings, nipples',
-      'girl, long black hair, nude, black stockings, red heels, gold earrings, hair spread on pillow, nipples',
-      'girl, ' + hair + ', blue short-sleeved knee-length dress, black stockings, gold earrings',
+      'girl, ' + hair + ', long hair, nude, bare shoulders, gold earrings, nipples',
+      'girl, long black hair, long hair, nude, black stockings, red heels, gold earrings, hair spread on pillow, nipples',
+      'girl, ' + hair + ', long hair, blue short-sleeved knee-length dress, black stockings, gold earrings',
     ]);
     expect(storeBefore.wardrobes.get('C03@W1')?.dress).toBe('white short-sleeved knee-length dress');
     expect(nextStore.wardrobes.get('C03@W1')).toMatchObject({ dress: 'blue short-sleeved knee-length dress', footwear: 'red heels', state: [] });
@@ -568,6 +568,7 @@ describe('V3 单次分工编排', () => {
     expect(buildStage2Messages).not.toHaveBeenCalled();
     expect(stats).toEqual({
       stage1Calls: 1, stage2Calls: 0, missingRetries: 0, planned: 3, missingShotIds: ['s1'], exemplarIds: ['card'],
+      visualAlignment: { duplicateShotIds: ['s0'], unknownShotIds: ['unknown'] },
     });
     expect(plan.images).toMatchObject([
       { position: 'P1', sourceLine: 0, size: 'portrait', tag: '1girl, solo, rain', nl: '',

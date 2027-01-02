@@ -540,6 +540,26 @@
 - **用户侧注意**：`v3.5.9+` 曾把设置里的旧 NVWA 破限词清空；`v3.5.8` 遇空破限词会自动回落内置默认 `DEFAULT_JAILBREAK_PROMPT`，行为与原 `v3.5.8` 实测一致。`autoTag.bypass` 设置字段在 `v3.5.8` 中不被读取，无副作用。
 - **后续**：`v3.5.9`–`v3.6.1` 的改动（抗拦截传输引擎、93 套范例、`v3.6.0` 工程修复）保留在 git 历史中；再次引入前须逐项拆分、单独实测，确认不低于黄金基线再合入。
 
+### 【版本 v3.6.2】第 1 批纯工程确定性视觉提质与防退化合同锁（双大脑协作 · 0 动提示词与传输层）
+
+- **基于基线**：`golden-v3.5.8`（`f4761d8`）
+- **协作分工**：`gpt-6.3-astra (xhigh)` 深度盲审 `v3.5.9–v3.6.1` 全部工程差异并剔除全部 C 级副作用改动（取消全局强制主角 `faceless male`、取消整帧信号跨角色改衣/改动作、取消无证据合成角色、完整保留 `golden-v3.5.8` 三份系统提示词与 `shotRange` 原文及原始请求体）→ `gpt-6.3-astra (low)` 在隔离 worktree 实现 7 项纯工程确定性升级与防退化合同单测 → 米米逐行验 diff 合入并本地补齐坐/站姿防冲突、半水下统一景别仲裁与 `D90`–`D93` 范例。
+- **核心改动**：
+  1. **统一句级锚点解析与 O(1) 查询**（`segmenter.ts`、`frameIntent.ts`）：`lookupSegmentedSentence()` 复用 `normalizeV3Anchor()`，补齐 `[P12.2]/p12.2/P 12.2` 等合法写法的精确原句匹配，杜绝插图定位成功却丢失原文服装/动作/景别证据的隐性退化。
+  2. **只读对齐与完整性诊断**（`pipeline.ts`、`storyStore.ts`、`nai.ts`）：新增只读 `visualAlignment` 诊断、`diagnoseSnapshotIntegrity()` 快照体检，并将 `analyzeNaiFrameBudget()` 的 `coordsRisk` 对齐真实 `resolveNaiCoords()`。
+  3. **复合发长原生锚点与双棒错锚纠正**（`appearancePool.ts`、`hairProjection.ts`、`composer.ts`）：统一 `medium-<color>` 颜色排除口径与混合发长判定，修补 `medium silver hair, high ponytail` 判据分裂与双棒 `short hair` 错锚漏修（66 帧补原生锚点）。
+  4. **上身景别下装状态逐角色净化**（`clothingCompiler.ts`、`composer.ts`）：`hasLowerFocus` 改为逐角色独立（彻底消除整帧跨角色传染），`LOWER_GARMENT` 补齐 `leggings/sweatpants/track pants`，同步清扫 `Base` 通道并放行 `unzipped jacket` 及道具手持操作（`F18_4/F19_0` 等 6 帧清零）。
+  5. **监控机位规范化 + 幂等 UI 负权抑制**（`visualEffects.ts`、`protocol.ts`）：加权候选优先不吞权重、实体安装上下文免误改、按成员幂等补齐 `-1::timestamp, watermark, ui, overlay::` 并尊重显式正向需求（35 帧规范化）。
+  6. **NAI 4.5「1 观察者 + 2 互补左右主体」统一坐标决策**（`frameGeometry.ts`、`nai.ts`）：严验 POV 证据与 `slot === null`，放行常见手持道具（书/杯/包/伞/信纸等），不提前重排角色数组确保 V5 与居中帧 **100% 零变动**（精准解锁 `F49_2` `[0.5, 0.7, 0.3]`）。
+  7. **坐/站姿骑乘防冲突 + 半水下统一并入 `frameIntent` 景别仲裁 + 93 套导演范例库**（`composer.ts`、`frameIntent.ts`、`directorExemplarLibrary.ts`）：男角已有坐/站/跪/俯/侧卧姿势禁补 `lying on back`（修 `F38_5`）；严窄半水下别名归一（不误改全水下 `underwater view`）纳入 `reconcileFraming()` 彻底修掉双棒 `widened` 归零漏补衣服 bug（修 `F52_4`）；吸纳 4 套法典新范例 `D90`–`D93`（Top-K ≤ 3，0 占常驻预算）。
+  8. **防退化铁壁合同锁**：新增 `promptSemanticContract.test.ts`（锁死黄金版三份系统词核心导演条款）与 `baselineRequestParity.test.ts`（24 组合锁死默认请求体字节级一致，为下批破限层隔离打底）。
+- **验证数据**：
+  - `npm run typecheck` **0 errors**；
+  - `npm test` **121/121 文件、3,629 passed | 3 skipped**；
+  - `npm run build` 同步 `3.6.2` 构建通过；
+  - **50 楼 298 帧 `golden-v3.5.8` 防退化全量回放**：9/9 红线全 **0**（含 `v5PovCoordsMisused=0`、`v5CastReordered=0`、`snapshotIssues=0`），`hairLongAnchorAdded=66`、`securityCamNormalized=35`、`upperBodyLowerStateCleaned=6`、`underwaterFixed=1 (F52_4)`、`povPairCoordsUnlocked=1 (F49_2)`、`Direct F38_5` 全部精准通过；
+  - **零动红线核验**：`src/v3/prompts.ts`、`src/api/client.ts`、`src/api/outerFilter.ts`、`src/autoTag/runner.ts`、`src/state/settings.ts` 与 `golden-v3.5.8` 逐字节一致。
+
 ---
 
 ## 五、新版本实测追加模板（下次实测直接复制使用）

@@ -31,3 +31,18 @@ describe('正向画面特效清洗', () => {
     expect(scrubVisualNl(expected, [])).toBe(expected);
   });
 });
+
+it('normalizes only positive scene camera entities, retaining group weight and props', () => {
+  const source = '1.2::rain, CCTV_camera::, surveillance-camera, security camera view, -1::cctv, ui::';
+  expect(scrubVisualTags(source, [], true)).toBe('1.2::rain, security camera view::, -1::cctv, ui::');
+  expect(scrubVisualTags(source, [])).toBe(source);
+  expect(scrubVisualTags('CCTV, 1.5::security camera view::', [], true)).toBe('1.5::security camera view::');
+  const props = 'holding camera, broken security camera, security camera on wall';
+  expect(scrubVisualTags(props, [], true)).toBe(props);
+  expect(scrubVisualNl('A surveillance camera.', [])).toBe('A surveillance camera.');
+});
+
+it('prefers weighted camera members and preserves mounted hardware', () => {
+  expect(scrubVisualTags('CCTV, 1.4::rain, surveillance camera::', [], true)).toBe('1.4::rain, security camera view::');
+  expect(scrubVisualTags('CCTV, wall mounted', [], true)).toBe('CCTV, wall mounted');
+});

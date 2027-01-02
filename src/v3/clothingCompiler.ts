@@ -391,7 +391,15 @@ const SHORT_SOCKS = /\b(?:socks?)\b/;
 const TALL_LEGWEAR = /\b(?:thigh[- ]?highs?|over[- ]the[- ]knee|knee[- ]highs?|pantyhose|tights|stockings?|garter straps?)\b/;
 const SHOES = /\b(?:boots?|heels?|loafers?|sneakers?|shoes?|sandals?|slippers?|pumps|ballet flats)\b/;
 const WAIST_TOWEL = /\b(?:bath towel|towel (?:wrapped |tied )?around (?:the |his |her |their )?waist)\b/;
-export const LOWER_GARMENT = /\b(?:shorts|pants|trousers|jeans|skirts?|miniskirt|slacks|culottes)\b/;
+export const LOWER_GARMENT = /\b(?:shorts|pants|trousers|jeans|skirts?|miniskirt|slacks|culottes|leggings|sweatpants|track pants)\b/;
+
+export function isOffFrameLowerGarmentState(tag: string): boolean {
+  const key = tokenKey(tag);
+  if (tag.trim().startsWith('-')) return false;
+  if (!LOWER_GARMENT.test(key) && !LOWER_INNER_RE.test(key)) return false;
+  if (/\b(?:holding|carrying|helping|grabbing|clutching|showing|folding|washing|drying|hanging)\b/.test(key)) return false;
+  return /\b(?:unbuttoned|unzipped|unfastened|open|wet|damp|soaked|stained|dirty|soiled|aside|lifted|raised|down|lowered|pulled up|hiked up|rolled up|removed)\b/.test(key);
+}
 export const BARE_COVERAGE = /^(?:nude|topless|bare shoulders)$/;
 
 export function wardrobeFraming(framing: string, footFocus: boolean, requiredSlots: readonly ConditionSlot[], castCount: number) {

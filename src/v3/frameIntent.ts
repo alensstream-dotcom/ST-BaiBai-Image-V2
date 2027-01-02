@@ -3,17 +3,17 @@ import {
   PAIR_TIGHT_GEOMETRY_RE, parseHorizontalSlot, REMOTE_COMPOSITION_RE,
 } from '@/autoTag/frameGeometry';
 import { isRemoteObserverFraming } from '@/autoTag/protocol';
+import { lookupSegmentedSentence } from './segmenter';
 import { tokenKey } from '@/autoTag/visibilityMask';
 import type { ConditionSlot, V3SegmentedStory } from './types';
 
 export { shouldHideEyesInBackView } from '@/autoTag/frameGeometry';
 
 export function selectedSentence(pos: string, segmented?: V3SegmentedStory): string | undefined {
-  const key = pos.trim().normalize('NFKC').toUpperCase();
-  return segmented?.anchors.find(anchor => anchor.id === key)?.text;
+  return lookupSegmentedSentence(pos, segmented);
 }
 
-const CLOSE = /^(?:(?:extreme )?close[ -]?up|portrait)$/;
+const CLOSE = /^(?:(?:extreme |medium )?close[ -]?up|portrait)$/;
 const MID = /^(?:cowboy shot|(?:wide )?medium shot)$/;
 export const isFramingTag = (key: string) => CLOSE.test(key) || MID.test(key) || /^(?:upper body|lower body|full body|wide shot|long shot)$/.test(key);
 const WALK = /\bwalk(?:ing|s|ed)?\b/;
@@ -55,6 +55,7 @@ const COLLAR_OPEN = /\b(?:unbuttoned (?:her |his |the )?collar|collar (?:is |was
 const DOWNBLOUSE_CUE = /(?:弯(?:下)?腰|俯身|俯下身).{0,24}(?:乳球|乳沟|胸口|酥胸|白嫩)|(?:乳球|乳沟).{0,12}(?:看的一清二楚|看到了|映入眼帘)/;
 const VISIBLE_BRA_CUE = /(?:解开|松开|敞开|拉开).{0,14}(?:衬衫|衣领|扣子).{0,14}(?:内衣|胸罩|文胸|乳沟)|露出.{0,8}(?:内衣|胸罩|文胸)/;
 const SQUIRT_SPREAD_CUE = /(?:私处|花穴|下体).{0,12}(?:喷出|喷涌|激流)|(?:拔出|抽出).{0,8}(?:震动棒|自慰棒).{0,16}(?:喷出|喷涌|激流)/;
+const PARTIAL_UNDERWATER_LOWER = /\b(?:handjob|penis|pussy|pov crotch|sex|vaginal|reaching underwater|touching underwater|groping)\b|水下.{0,6}(?:手交|撸动|套弄|握住|摸|爱抚|进入|交合)/i;
 
 // Quoted speech, comparisons and negated or hypothetical predicates cannot supply visual evidence.
 function observableText(text: string): string {
@@ -100,9 +101,17 @@ export function collectVisualRequirements(
     if (/^(?:unbuttoned collar|open collar|barefoot)$/.test(key) || STATIC_LOWER_STATE.test(key)) return [];
     return requirementFor(key, 'contact', full.length === 1 ? full[0].id : undefined, romantic);
   });
+  const hasPartialUnderwater = scene.some(tag => tokenKey(tag) === 'partially underwater shot');
+  const underwaterSignals = [
+    observableText(sentence ?? ''), observableText(action),
+    ...scene.map(tokenKey), ...actors.flatMap(actor => actor.tags.map(tokenKey)),
+  ].join(', ');
+  const underwaterWaistReq: VisualRequirement[] = hasPartialUnderwater && PARTIAL_UNDERWATER_LOWER.test(underwaterSignals)
+    ? [{ region: 'waist', slots: ['bottom', 'dress'], evidence: 'contact', explicitWaist: true }]
+    : [];
   return [
     ...prose(sentence ?? '', 'sentence'), ...prose(action, 'shot-action'),
-    ...sceneReqs,
+    ...sceneReqs, ...underwaterWaistReq,
     ...actors.flatMap(actor => actor.tags.flatMap<VisualRequirement>(tag => {
       const key = tokenKey(tag);
       if (/^target#/.test(key)) return [];

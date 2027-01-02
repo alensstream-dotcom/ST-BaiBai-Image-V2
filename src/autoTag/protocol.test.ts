@@ -2017,7 +2017,7 @@ describe('v3.5.3 旁观检测与视线清理', () => {
       [{ ...woman, nl: "She puts the book on the desk, looking directly at the camera, then folds her hands. Meeting the viewer’s gaze." }],
       'portrait', { viewerId: 'C09' },
     );
-    expect(result.tag).toBe('security camera view');
+    expect(result.tag).toBe('security camera view, -1::timestamp, watermark, ui, overlay::');
     expect(result.nl).toBe(event + ' She picks up a book. The clock ticks.');
     expect(result.characters[0]).toMatchObject({
       tag: 'girl', nl: 'She puts the book on the desk, then folds her hands.',
@@ -2183,4 +2183,19 @@ describe('v3.5.8 交互前缀清洗、负权重保护与固定不对称方向硬
     const frame = pair('slender chest, modest breasts, tall athletic build', 'modest breasts, flat chest');
     expect(frame.characters.map(c => c.tag)).toEqual(['boy, small breasts, tall athletic build', 'girl, flat chest']);
   });
+});
+
+it.each(['security camera', 'surveillance footage', 'CCTV footage', '1.2::rain, CCTV::'])(
+  'suppresses camera UI once for %s', scene => {
+    const once = lintAndFixFrame(scene, '', [], 'portrait');
+    const twice = lintAndFixFrame(once.tag, '', [], 'portrait');
+    expect(once.tag).toContain('-1::timestamp, watermark, ui, overlay::');
+    expect(twice.tag).toBe(once.tag);
+  },
+);
+
+it('respects explicit UI and partial negative weights', () => {
+  const once = lintAndFixFrame('cctv footage, timestamp, -1.5::UI, watermark::', '', [], 'portrait');
+  expect(once.tag).toContain('-1::overlay::');
+  expect(lintAndFixFrame(once.tag, '', [], 'portrait').tag).toBe(once.tag);
 });
